@@ -1,8 +1,12 @@
 import SafeScreen from "@/components/SafeScreen";
-import { Stack } from "expo-router";
+import {  Stack } from "expo-router";
+import * as SplashScreen from 'expo-splash-screen'
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '../global.css';
+import { useEffect } from "react";
+
+SplashScreen.preventAutoHideAsync();
 
 // Create a client
 const queryClient = new QueryClient({
@@ -17,6 +21,10 @@ const queryClient = new QueryClient({
 });
 
 export default function RootLayout() {
+  
+  useEffect(()=>{
+    SplashScreen.hideAsync();
+  },[])
   return (
     <QueryClientProvider client={queryClient}>
       <GestureHandlerRootView style={{flex : 1}}>

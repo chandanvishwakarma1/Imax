@@ -1,9 +1,10 @@
 import { ContentItem, SeasonInfo, EpisodeInfo, CastMember } from '@/api/getProviders';
 import { useTVSeriesDetails, useSeasonEpisodes, useContentCredits } from '@/hooks/useProviders';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
+import DownloadModal from '@/components/DownloadModal';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, Calendar, ChevronDown, ChevronUp, Film, Globe, Play, Star, Tv, Clock, Users } from 'lucide-react-native';
+import { ArrowLeft, Calendar, ChevronDown, ChevronUp, Film, Globe, Play, Star, Tv, Clock, Users, ArrowDown } from 'lucide-react-native';
 import React, { useCallback, useState } from 'react';
 import {
     ActivityIndicator,
@@ -56,6 +57,7 @@ export default function ContentDetail() {
     const [expandedSeasons, setExpandedSeasons] = useState<Record<number, boolean>>({});
     const [playerVisible, setPlayerVisible] = useState(false);
     const [playerUrl, setPlayerUrl] = useState('');
+    const [downloadModalVisible, setDownloadModalVisible] = useState(false);
 
     // Fetch TV series details for shows
     const isSeries = content?.media_type === 'tv';
@@ -134,7 +136,7 @@ export default function ContentDetail() {
         );
     }
 
-    const title = content.media_type === 'movie' ? content.title : content.name;
+    const title = content.media_type === 'movie' ? content.title : (content.name || content.title);
 
     // Cast section component
     const CastSection = () => {
@@ -256,6 +258,9 @@ export default function ContentDetail() {
                     <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
                         <ArrowLeft size={24} color="#ffffff" />
                     </TouchableOpacity>
+                    {/* <TouchableOpacity style={styles.downBtn} onPress={() => setDownloadModalVisible(true)}>
+                        <ArrowDown size={24} color="#ffffff" />
+                    </TouchableOpacity> */}
                 </View>
 
 
@@ -379,6 +384,18 @@ export default function ContentDetail() {
                 onClose={closePlayer}
                 mediaType={content.media_type}
                 contentId={content.id}
+                title={title}
+            />
+
+            {/* Download Modal */}
+            <DownloadModal
+                visible={downloadModalVisible}
+                onClose={() => setDownloadModalVisible(false)}
+                contentId={content.id}
+                title={title}
+                posterPath={content.poster_path}
+                isSeries={isSeries}
+                seriesDetails={seriesDetails}
             />
         </View>
     );
@@ -409,6 +426,14 @@ const styles = StyleSheet.create({
         position: 'absolute',
         top: 20,
         left: 16,
+        padding: 8,
+        backgroundColor: 'rgba(0,0,0,0.5)',
+        borderRadius: 20,
+    },
+    downBtn: {
+        position: 'absolute',
+        top: 20,
+        right: 16,
         padding: 8,
         backgroundColor: 'rgba(0,0,0,0.5)',
         borderRadius: 20,

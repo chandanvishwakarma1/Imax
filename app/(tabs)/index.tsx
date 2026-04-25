@@ -1,4 +1,5 @@
 import { ContentItem } from '@/api/getProviders'
+import HeroBanner from '@/components/HeroBanner'
 import {
   useNetflixTop10,
   useNewReleases,
@@ -22,7 +23,6 @@ import {
   TouchableOpacity,
   View
 } from 'react-native'
-import WebView from 'react-native-webview'
 
 const { width } = Dimensions.get('window')
 const POSTER_WIDTH = 120
@@ -167,21 +167,25 @@ export default function Index() {
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>IMAX</Text>
-        <Pressable onPress={() => router.push('/(tabs)/search')} style={styles.searchButton}>
-          <Search size={24} color="#374151" />
-        </Pressable>
+        <View style={styles.headerActions}>
+          {/* <Pressable onPress={() => router.push('/(tabs)/downloads')} style={styles.iconButton}>
+            <Download size={24} color="#374151" />
+          </Pressable> */}
+          <Pressable onPress={() => router.push('/(tabs)/search')} style={styles.iconButton}>
+            <Search size={24} color="#374151" />
+          </Pressable>
+        </View>
       </View>
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
         {/* Featured Hero Banner */}
-        <View style={styles.heroBanner}>
-          <View style={styles.heroContent}>
-            <Text style={styles.heroTitle}>Trending Now</Text>
-            <Text style={styles.heroSubtitle}>Watch the hottest movies and shows</Text>
-          </View>
-        </View>
+        <HeroBanner
+          item={netflixTop10[0] ?? newReleases[0] ?? null}
+          onPress={handleContentPress}
+          onPlay={handleContentPress}
+        />
 
         {/* Top 10 */}
         <HorizontalSection
@@ -271,7 +275,12 @@ const styles = StyleSheet.create({
     color: '#e50914',
     letterSpacing: -1,
   },
-  searchButton: {
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  iconButton: {
     padding: 8,
   },
   scrollContent: {

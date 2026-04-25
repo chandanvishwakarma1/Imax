@@ -1,31 +1,31 @@
+import { ContentItem } from '@/api/getProviders';
+import { useNetflixTop10, useNewReleases, usePopularMovies, usePopularSeries, useTopInIndia, useTopKDramas } from '@/hooks/useProviders';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { ArrowLeft, Star } from 'lucide-react-native';
 import React, { useMemo } from 'react';
 import {
     ActivityIndicator,
+    Dimensions,
     FlatList,
     Image,
     StyleSheet,
     Text,
     TouchableOpacity,
     View,
-    Dimensions,
 } from 'react-native';
-import { ArrowLeft, Star, Calendar, Film, Tv } from 'lucide-react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useNetflixTop10, useNewReleases, useTopKDramas, usePopularSeries, usePopularMovies, useTopInIndia } from '@/hooks/useProviders';
-import { ContentItem } from '@/api/getProviders';
 
 const { width } = Dimensions.get('window');
 const POSTER_WIDTH = (width - 48) / 3;
 const POSTER_HEIGHT = POSTER_WIDTH * 1.5;
 
 // Content card for grid layout
-const ContentCard = React.memo(({ item, index }: { item: ContentItem; index: number }) => {
+const ContentCard = React.memo(({ item, onPress }: { item: ContentItem; onPress: () => void }) => {
     const baseUrl = "https://image.tmdb.org/t/p/w200";
     const title = item.media_type === 'movie' ? item.title : item.name;
     const date = item.media_type === 'movie' ? item.release_date : item.first_air_date;
 
     return (
-        <TouchableOpacity style={styles.card} activeOpacity={0.7}>
+        <TouchableOpacity style={styles.card} activeOpacity={0.7} onPress={onPress}>
             <Image
                 source={{ uri: item.poster_path ? baseUrl + item.poster_path : undefined }}
                 style={styles.poster}
@@ -70,7 +70,7 @@ export default function ViewAll() {
             case 'top-india':
                 return { title: 'Top 10 in India', data: indiaData || [], isLoading: indiaLoading, isError: indiaError };
             default:
-                return { title: 'Content', data: [], isLoading: false, isError: true };
+                return { title: 'Content', data: [] as ContentItem[], isLoading: false, isError: true };
         }
     }, [sectionType, netflixData, releasesData, kdramaData, seriesData, moviesData, indiaData, netflixLoading, releasesLoading, kdramaLoading, seriesLoading, moviesLoading, indiaLoading, netflixError, releasesError, kdramaError, seriesError, moviesError, indiaError]);
 
@@ -108,7 +108,15 @@ export default function ViewAll() {
             {/* Content Grid */}
             <FlatList
                 data={data}
-                renderItem={({ item, index }) => <ContentCard item={item} index={index} />}
+                renderItem={({ item }) => (
+                    <ContentCard
+                        item={item}
+                        onPress={() => router.push({
+                            pathname: '/ContentDetail',
+                            params: { content: JSON.stringify(item) }
+                        })}
+                    />
+                )}
                 keyExtractor={(item) => `viewall-${item.id}`}
                 numColumns={3}
                 contentContainerStyle={styles.list}

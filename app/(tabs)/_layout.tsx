@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router'
-import { Home, Search, Tv, Sparkles } from 'lucide-react-native'
+import { Home, Search, Tv, Sparkles, Download } from 'lucide-react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 export default function TabLayout() {
@@ -8,16 +8,15 @@ export default function TabLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: '#007bff',
+        tabBarActiveTintColor: 'red',
         headerTitleStyle: {
-          // color: COLORS.light.text.primary,
           fontWeight: "600",
         },
         headerShadowVisible: false,
+        
         tabBarStyle: {
-          // backgroundColor: COLORS.light.background.main,
+          backgroundColor: "#000",
           borderTopWidth: 1,
-          // borderTopColor: COLORS.light.border.subtle,
           paddingTop: 6,
           paddingBottom: insets.bottom,
           height: 60 + insets.bottom,
@@ -42,6 +41,13 @@ export default function TabLayout() {
         title: "Anime",
         tabBarIcon: ({ color, size }) => (
           <Sparkles size={size} color={color} />
+        )
+      }}>
+      </Tabs.Screen>
+      <Tabs.Screen name='downloads' options={{
+        title: "Downloads",
+        tabBarIcon: ({ color, size }) => (
+          <Download size={size} color={color} />
         )
       }}>
       </Tabs.Screen>

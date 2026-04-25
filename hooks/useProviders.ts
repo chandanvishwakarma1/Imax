@@ -27,7 +27,8 @@ import {
   APIError,
   TVSeriesDetails,
   EpisodeInfo,
-  CastMember
+  CastMember,
+  ContentItem
 } from '@/api/getProviders';
 
 // Query keys
@@ -137,7 +138,7 @@ export function useTrending(timeWindow: 'day' | 'week' = 'week') {
 
 // Hook to fetch Netflix top 10
 export function useNetflixTop10() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'netflix', 'top10'],
     queryFn: getNetflixTop10,
     staleTime: 1000 * 60 * 30, // 30 minutes
@@ -146,7 +147,7 @@ export function useNetflixTop10() {
 
 // Hook to fetch new releases
 export function useNewReleases() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'newReleases'],
     queryFn: getNewReleases,
     staleTime: 1000 * 60 * 30, // 30 minutes
@@ -155,7 +156,7 @@ export function useNewReleases() {
 
 // Hook to fetch top K-Dramas
 export function useTopKDramas() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'kdrama', 'top10'],
     queryFn: getTopKDramas,
     staleTime: 1000 * 60 * 30, // 30 minutes
@@ -164,7 +165,7 @@ export function useTopKDramas() {
 
 // Hook to fetch popular series
 export function usePopularSeries() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'series', 'popular'],
     queryFn: getPopularSeries,
     staleTime: 1000 * 60 * 30, // 30 minutes
@@ -173,7 +174,7 @@ export function usePopularSeries() {
 
 // Hook to fetch popular movies
 export function usePopularMovies() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'movies', 'popular'],
     queryFn: getPopularMovies,
     staleTime: 1000 * 60 * 30, // 30 minutes
@@ -182,7 +183,7 @@ export function usePopularMovies() {
 
 // Hook to fetch top content in India
 export function useTopInIndia() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'india', 'top10'],
     queryFn: getTopInIndia,
     staleTime: 1000 * 60 * 30, // 30 minutes
@@ -191,7 +192,7 @@ export function useTopInIndia() {
 
 // Hook to fetch top Anime
 export function useTopAnime() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'anime', 'top'],
     queryFn: getTopAnime,
     staleTime: 1000 * 60 * 30, // 30 minutes
@@ -200,7 +201,7 @@ export function useTopAnime() {
 
 // Hook to fetch trending K-Dramas this week
 export function useTrendingKDramas() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'kdrama', 'trending'],
     queryFn: getTrendingKDramas,
     staleTime: 1000 * 60 * 30,
@@ -209,7 +210,7 @@ export function useTrendingKDramas() {
 
 // Hook to fetch new K-Drama releases
 export function useNewKDramaReleases() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'kdrama', 'new'],
     queryFn: getNewKDramaReleases,
     staleTime: 1000 * 60 * 30,
@@ -218,7 +219,7 @@ export function useNewKDramaReleases() {
 
 // Hook to fetch popular K-Dramas
 export function usePopularKDramas() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'kdrama', 'popular'],
     queryFn: getPopularKDramas,
     staleTime: 1000 * 60 * 30,
@@ -227,7 +228,7 @@ export function usePopularKDramas() {
 
 // Hook to fetch top K-Dramas in India
 export function useTopKDramasInIndia() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'kdrama', 'india'],
     queryFn: getTopKDramasInIndia,
     staleTime: 1000 * 60 * 30,
@@ -236,7 +237,7 @@ export function useTopKDramasInIndia() {
 
 // Hook to fetch trending Anime this week
 export function useTrendingAnime() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'anime', 'trending'],
     queryFn: getTrendingAnime,
     staleTime: 1000 * 60 * 30,
@@ -245,7 +246,7 @@ export function useTrendingAnime() {
 
 // Hook to fetch new Anime releases
 export function useNewAnimeReleases() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'anime', 'new'],
     queryFn: getNewAnimeReleases,
     staleTime: 1000 * 60 * 30,
@@ -254,7 +255,7 @@ export function useNewAnimeReleases() {
 
 // Hook to fetch popular Anime
 export function usePopularAnime() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'anime', 'popular'],
     queryFn: getPopularAnime,
     staleTime: 1000 * 60 * 30,
@@ -263,7 +264,7 @@ export function usePopularAnime() {
 
 // Hook to fetch top Anime in India
 export function useTopAnimeInIndia() {
-  return useQuery({
+  return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'anime', 'india'],
     queryFn: getTopAnimeInIndia,
     staleTime: 1000 * 60 * 30,

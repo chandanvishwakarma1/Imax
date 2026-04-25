@@ -1,4 +1,5 @@
 import { ContentItem } from '@/api/getProviders'
+import HeroBanner from '@/components/HeroBanner'
 import {
   useNewKDramaReleases,
   usePopularKDramas,
@@ -155,12 +156,11 @@ export default function KDramaScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        <View style={styles.heroBanner}>
-          <View style={styles.heroContent}>
-            <Text style={styles.heroTitle}>Top K-Dramas</Text>
-            <Text style={styles.heroSubtitle}>Best Korean TV shows</Text>
-          </View>
-        </View>
+        <HeroBanner
+          item={trending[0] ?? popular[0] ?? null}
+          onPress={handleContentPress}
+          onPlay={handleContentPress}
+        />
 
         <HorizontalSection
           title="Top 10 This Week"

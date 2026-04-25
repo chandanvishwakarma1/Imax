@@ -182,9 +182,9 @@ export default function SearchScreen() {
                             {title}
                         </Text>
                         {item.media_type === 'movie' ? (
-                            <Film size={16} color="#6b7280" />
+                            <Film size={16} color="#9ca3af" />
                         ) : (
-                            <Tv size={16} color="#6b7280" />
+                            <Tv size={16} color="#9ca3af" />
                         )}
                     </View>
                     <Text style={styles.resultOverview} numberOfLines={2}>
@@ -196,7 +196,7 @@ export default function SearchScreen() {
                             <Text style={styles.metaText}>{item.vote_average.toFixed(1)}</Text>
                         </View>
                         <View style={styles.metaItem}>
-                            <Calendar size={14} color="#6b7280" />
+                            <Calendar size={14} color="#9ca3af" />
                             <Text style={styles.metaText}>{date?.split('-')[0] || 'N/A'}</Text>
                         </View>
                     </View>
@@ -213,12 +213,12 @@ export default function SearchScreen() {
             <View style={styles.header}>
                 <Text style={styles.headerTitle}>IMAX</Text>
                 <TouchableOpacity onPress={() => router.back()} style={styles.closeButton}>
-                    <X size={24} color="#374151" />
+                    <X size={24} color="#9ca3af" />
                 </TouchableOpacity>
             </View>
             {/* Search Input */}
             <View style={styles.searchContainer}>
-                <Search size={20} color="#6b7280" style={styles.searchIcon} />
+                <Search size={20} color="#9ca3af" style={styles.searchIcon} />
                 <TextInput
                     style={styles.searchInput}
                     placeholder="Search movies, TV shows..."
@@ -246,7 +246,7 @@ export default function SearchScreen() {
                 // Search Results
                 searchLoading && results.length === 0 ? (
                     <View style={styles.centerContainer}>
-                        <ActivityIndicator size="large" color="#2563eb" />
+                        <ActivityIndicator size="large" color="#ef4444" />
                         <Text style={styles.loadingText}>Searching...</Text>
                     </View>
                 ) : searchError ? (
@@ -280,8 +280,8 @@ export default function SearchScreen() {
                         ListFooterComponent={
                             isFetchingNextPage ? (
                                 <View style={styles.loadingMoreContainer}>
-                                    <ActivityIndicator size="small" color="#2563eb" />
-                                    <Text style={styles.loadingMoreText}>Loading more...</Text>
+                                <ActivityIndicator size="small" color="#ef4444" />
+                                <Text style={styles.loadingMoreText}>Loading more...</Text>
                                 </View>
                             ) : null
                         }
@@ -298,7 +298,7 @@ export default function SearchScreen() {
                         <View style={styles.section}>
                             <View style={styles.sectionHeader}>
                                 <View style={styles.sectionTitleContainer}>
-                                    <Clock size={18} color="#6b7280" />
+                                    <Clock size={18} color="#9ca3af" />
                                     <Text style={styles.sectionTitle}>Recent Searches</Text>
                                 </View>
                                 <TouchableOpacity onPress={clearRecentSearches}>
@@ -329,14 +329,14 @@ export default function SearchScreen() {
 
                     {/* Trending Now */}
                     <View style={styles.section}>
-                        <View style={styles.sectionTitleContainer} className='px-6 mb-3'>
+                        <View style={[styles.sectionTitleContainer, { paddingHorizontal: 16, marginBottom: 12 }]}>
                             <TrendingUp size={18} color="#ef4444" />
                             <Text style={styles.sectionTitle}>Trending Now</Text>
                         </View>
 
                         {trendingLoading ? (
                             <View style={styles.trendingLoadingContainer}>
-                                <ActivityIndicator size="small" color="#2563eb" />
+                                <ActivityIndicator size="small" color="#ef4444" />
                             </View>
                         ) : trendingError ? (
                             <View style={styles.centerContainer}>
@@ -363,7 +363,7 @@ export default function SearchScreen() {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#f9fafb',
+        backgroundColor: '#000000',
     },
     header: {
         flexDirection: 'row',
@@ -372,14 +372,13 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         paddingTop: 16,
         paddingBottom: 12,
-        backgroundColor: '#ffffff',
-        borderBottomWidth: 1,
-        borderBottomColor: '#e5e7eb',
+        backgroundColor: '#000000',
     },
     headerTitle: {
-        fontSize: 20,
-        fontWeight: 'bold',
-        color: '#111827',
+        fontSize: 28,
+    fontWeight: '900',
+    color: '#e50914',
+    letterSpacing: -1,
     },
     closeButton: {
         padding: 4,
@@ -390,13 +389,13 @@ const styles = StyleSheet.create({
     searchContainer: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#ffffff',
+        backgroundColor: '#1f2937',
         margin: 16,
         paddingHorizontal: 12,
         paddingVertical: 10,
         borderRadius: 12,
         borderWidth: 1,
-        borderColor: '#e5e7eb',
+        borderColor: '#374151',
     },
     searchIcon: {
         marginRight: 8,
@@ -404,7 +403,7 @@ const styles = StyleSheet.create({
     searchInput: {
         flex: 1,
         fontSize: 16,
-        color: '#111827',
+        color: '#ffffff',
         paddingVertical: 0,
     },
     scrollContainer: {
@@ -427,7 +426,7 @@ const styles = StyleSheet.create({
     sectionTitle: {
         fontSize: 18,
         fontWeight: '700',
-        color: '#111827',
+        color: '#ffffff',
         marginLeft: 8,
     },
     clearText: {
@@ -444,14 +443,14 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         paddingVertical: 10,
         borderBottomWidth: 1,
-        borderBottomColor: '#e5e7eb',
+        borderBottomColor: '#1f2937',
     },
     recentSearchButton: {
         flex: 1,
     },
     recentSearchText: {
         fontSize: 15,
-        color: '#374151',
+        color: '#d1d5db',
     },
     removeButton: {
         padding: 4,
@@ -481,7 +480,7 @@ const styles = StyleSheet.create({
         width: POSTER_WIDTH,
         height: POSTER_HEIGHT,
         borderRadius: 8,
-        backgroundColor: '#f3f4f6',
+        backgroundColor: '#262626',
     },
     gradientOverlay: {
         position: 'absolute',
@@ -512,37 +511,9 @@ const styles = StyleSheet.create({
     cardTitle: {
         fontSize: 13,
         fontWeight: '600',
-        color: '#111827',
+        color: '#ffffff',
         marginTop: 8,
         lineHeight: 18,
-    },
-    trendingGridItem: {
-        width: ITEM_WIDTH,
-        marginBottom: 16,
-    },
-    trendingGridPoster: {
-        width: ITEM_WIDTH,
-        height: ITEM_WIDTH * 1.5,
-        borderRadius: 8,
-        backgroundColor: '#f3f4f6',
-    },
-    trendingGridTitle: {
-        fontSize: 13,
-        fontWeight: '600',
-        color: '#111827',
-        marginTop: 8,
-        lineHeight: 18,
-    },
-    trendingGridMeta: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginTop: 4,
-    },
-    trendingGridRating: {
-        marginLeft: 4,
-        fontSize: 12,
-        color: '#6b7280',
-        fontWeight: '500',
     },
     centerContainer: {
         flex: 1,
@@ -553,7 +524,7 @@ const styles = StyleSheet.create({
     loadingText: {
         marginTop: 12,
         fontSize: 16,
-        color: '#6b7280',
+        color: '#9ca3af',
     },
     errorText: {
         fontSize: 16,
@@ -562,7 +533,7 @@ const styles = StyleSheet.create({
         marginBottom: 16,
     },
     retryButton: {
-        backgroundColor: '#2563eb',
+        backgroundColor: '#e50914',
         paddingHorizontal: 24,
         paddingVertical: 10,
         borderRadius: 8,
@@ -573,7 +544,7 @@ const styles = StyleSheet.create({
     },
     emptyText: {
         fontSize: 16,
-        color: '#6b7280',
+        color: '#9ca3af',
         textAlign: 'center',
         marginTop: 12,
     },
@@ -582,21 +553,16 @@ const styles = StyleSheet.create({
     },
     resultItem: {
         flexDirection: 'row',
-        backgroundColor: '#ffffff',
+        backgroundColor: '#1a1a1a',
         borderRadius: 12,
         marginBottom: 12,
         padding: 12,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.05,
-        shadowRadius: 2,
-        elevation: 2,
     },
     posterImage: {
         width: 80,
         height: 120,
         borderRadius: 8,
-        backgroundColor: '#f3f4f6',
+        backgroundColor: '#262626',
     },
     resultContent: {
         flex: 1,
@@ -611,14 +577,14 @@ const styles = StyleSheet.create({
     resultTitle: {
         fontSize: 16,
         fontWeight: '700',
-        color: '#111827',
+        color: '#ffffff',
         flex: 1,
         marginRight: 8,
         lineHeight: 22,
     },
     resultOverview: {
         fontSize: 13,
-        color: '#6b7280',
+        color: '#9ca3af',
         marginTop: 4,
         lineHeight: 18,
     },
@@ -634,7 +600,7 @@ const styles = StyleSheet.create({
     metaText: {
         marginLeft: 4,
         fontSize: 13,
-        color: '#6b7280',
+        color: '#9ca3af',
         fontWeight: '500',
     },
     loadingMoreContainer: {
@@ -646,6 +612,6 @@ const styles = StyleSheet.create({
     loadingMoreText: {
         marginLeft: 8,
         fontSize: 14,
-        color: '#6b7280',
+        color: '#9ca3af',
     },
 });
