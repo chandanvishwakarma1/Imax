@@ -116,7 +116,8 @@ export default function VideoPlayerModal({
             ) {
                 // If it covers more than 50% of the screen, it's probably an ad overlay
                 if (el.offsetWidth > window.innerWidth * 0.5) {
-                    el.remove();
+                    el.style.display='none';
+                    el.style.pointerEvents = 'none'
                 }
             }
         });
