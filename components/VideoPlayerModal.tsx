@@ -25,14 +25,13 @@ interface VideoPlayerModalProps {
 
 const VIDEO_SOURCES = [
     // { id: 'netflix', name: 'Source 1', domain: 'https://vidsrc.ru' },
-    { id: 'vidsrc', name: 'Source 1', domain: 'https://vidsrc.cc/v2/embed' },
-    { id: 'vidzen', name: 'Source 2', domain: 'https://vidzen.fun' },
-    { id: 'videasy', name: 'Source 3', domain: 'https://player.videasy.net' },
-    { id: 'vaplyer', name: 'Source 4', domain: 'https://peachify.top/embed' },
-    { id: 'vidapi', name: 'Source 5', domain: 'https:/vidapi.xyz/embed' },
-    { id: 'vidplus', name: 'Source 6', domain: 'https://player.vidplus.to/embed' },
-    { id: 'vidcore', name: 'Source 7', domain: 'https://vidcore.net' },
-    { id: 'vidify', name: 'Source 8', domain: 'https://player.vidify.top/embed' },
+    { id: 'vidsrc', name: 'vsembed', domain: 'https://vsembed.ru/embed' },
+    { id: 'vidzen', name: 'vidzen', domain: 'https://vidzen.fun' },
+    // { id: 'vidsrcme', name: 'vidsrcme', domain: 'https://vidsrc-embed.ru/embed' },
+    { id: 'videasy', name: 'videasy', domain: 'https://player.videasy.net' },
+    { id: 'vaplyer', name: 'peachify', domain: 'https://peachify.top/embed' },
+    // { id: 'vidapi', name: 'vidapi', domain: 'https:/vidapi.me/embed' },
+    // { id: 'vidify', name: 'vidify', domain: 'https://player.vidify.top/embed' },
 ];
 
 export default function VideoPlayerModal({
@@ -66,8 +65,8 @@ export default function VideoPlayerModal({
     const playerUrl = useMemo(() => {
         const base = VIDEO_SOURCES[selectedSource].domain;
         return mediaType === 'tv'
-            ? `${base}/tv/${contentId}/${season}/${episode}?nextEpisode=true&autoplayNextEpisode=true&episodeSelector=true&overlay=true&color=8B5CF6`
-            : `${base}/movie/${contentId}?overlay=true&color=8B5CF6`;
+            ? `${base}/tv/${contentId}/${season}/${episode}?nextEpisode=true&autoplayNextEpisode=true&episodeSelector=true&overlay=true&color=8B5CF6&autoplay=true`
+            : `${base}/movie/${contentId}?overlay=true&color=8B5CF6&autoplay=true`;
     }, [selectedSource, mediaType, contentId, season, episode]);
 
     const handleNavigationStateChange = (navState: WebViewNavigation) => {
@@ -180,8 +179,8 @@ true;
                         allowsFullscreenVideo
                         mediaPlaybackRequiresUserAction={false}
                         mixedContentMode='always'
-                        userAgent={DESKTOP_UA}
-                        injectedJavaScript={adKillerJS}
+                        userAgent="Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1r"
+                        injectedJavaScript={playerUrl.includes('vidzen') ? '' : adKillerJS}
                         androidLayerType='hardware'
                     // onMessage={async (e) => {
                     //     try {
@@ -273,6 +272,6 @@ const styles = StyleSheet.create({
     buttonText: { color: '#fff', fontSize: 12, fontWeight: 'bold' },
     controls: { flexDirection: 'column', alignItems: 'center', gap:13, justifyContent: 'center' },
     playerContainer: { flex: 1 },
-    webview: { flex: 1, backgroundColor: '#000' },
+    webview: { width: '100%', height: 300 },
     loader: { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center', backgroundColor: '#000' }
 });

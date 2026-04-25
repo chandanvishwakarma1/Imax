@@ -52,8 +52,9 @@
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "c764ac64-5ff5-4ae4-b1c6-c585682198f8"
+        "projectId": "d7834859-8c89-497d-a2aa-0de08d243027"
       }
-    }
+    },
+    "owner": "chandan1v"
   }
 }
