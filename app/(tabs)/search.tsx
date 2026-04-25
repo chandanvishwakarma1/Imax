@@ -144,6 +144,7 @@ export default function SearchScreen() {
     );
 
     const handleSearch = useCallback((text: string) => {
+        setQuery(text); // Update query immediately for UI responsiveness
         debouncedSearch(text);
     }, [debouncedSearch]);
 
@@ -168,6 +169,7 @@ export default function SearchScreen() {
             <TouchableOpacity
                 style={styles.resultItem}
                 activeOpacity={0.7}
+                onPress={() => handleContentPress(item)}
             >
                 <Image
                     source={{ uri: item.poster_path ? baseUrl + item.poster_path : undefined }}
@@ -209,7 +211,7 @@ export default function SearchScreen() {
         <View style={styles.container}>
             {/* Header */}
             <View style={styles.header}>
-                <Text style={styles.headerTitle}>Search Movies & Shows</Text>
+                <Text style={styles.headerTitle}>IMAX</Text>
                 <TouchableOpacity onPress={() => router.back()} style={styles.closeButton}>
                     <X size={24} color="#374151" />
                 </TouchableOpacity>
@@ -219,14 +221,21 @@ export default function SearchScreen() {
                 <Search size={20} color="#6b7280" style={styles.searchIcon} />
                 <TextInput
                     style={styles.searchInput}
-                    placeholder="Search movies and TV shows..."
+                    placeholder="Search movies, TV shows..."
                     placeholderTextColor="#9ca3af"
                     value={query}
                     onChangeText={handleSearch}
                     autoFocus
+                    returnKeyType="search"
+                    // onSubmitEditing={() => {
+                    //     if (query.trim()) {
+                    //         setQuery(query);
+                    //         addRecentSearch(query);
+                    //     }
+                    // }}
                 />
                 {query.length > 0 && (
-                    <TouchableOpacity onPress={() => handleSearch('')}>
+                    <TouchableOpacity onPress={() => handleSearch('')} style={styles.clearButton}>
                         <X size={18} color="#9ca3af" />
                     </TouchableOpacity>
                 )}
@@ -373,6 +382,9 @@ const styles = StyleSheet.create({
         color: '#111827',
     },
     closeButton: {
+        padding: 4,
+    },
+    clearButton: {
         padding: 4,
     },
     searchContainer: {

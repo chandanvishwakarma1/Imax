@@ -1,9 +1,9 @@
-import { ContentItem, SeasonInfo, EpisodeInfo } from '@/api/getProviders';
-import { useTVSeriesDetails, useSeasonEpisodes } from '@/hooks/useProviders';
+import { ContentItem, SeasonInfo, EpisodeInfo, CastMember } from '@/api/getProviders';
+import { useTVSeriesDetails, useSeasonEpisodes, useContentCredits } from '@/hooks/useProviders';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, Calendar, ChevronDown, ChevronUp, Film, Globe, Play, Star, Tv, Clock } from 'lucide-react-native';
+import { ArrowLeft, Calendar, ChevronDown, ChevronUp, Film, Globe, Play, Star, Tv, Clock, Users } from 'lucide-react-native';
 import React, { useCallback, useState } from 'react';
 import {
     ActivityIndicator,
@@ -135,6 +135,49 @@ export default function ContentDetail() {
     }
 
     const title = content.media_type === 'movie' ? content.title : content.name;
+
+    // Cast section component
+    const CastSection = () => {
+        const { data: cast = [], isLoading, isError } = useContentCredits(content.id, content.media_type);
+
+        if (isLoading) {
+            return (
+                <View style={styles.loadingContainer}>
+                    <ActivityIndicator size="small" color="#ef4444" />
+                </View>
+            );
+        }
+
+        if (isError || cast.length === 0) {
+            return null;
+        }
+
+        return (
+            <View style={styles.castContainer}>
+                <Text style={styles.sectionTitle}>
+                    <Users size={20} color="#ffffff" style={styles.castIcon} /> Cast
+                </Text>
+                <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.castList}
+                >
+                    {cast.map((person) => (
+                        <View key={person.id} style={styles.castItem}>
+                            <Image
+                                source={{ uri: person.profile_path ? `https://image.tmdb.org/t/p/w200${person.profile_path}` : undefined }}
+                                style={styles.castImage}
+                            />
+                            <Text style={styles.castName} numberOfLines={2}>{person.name}</Text>
+                            {person.character && (
+                                <Text style={styles.castCharacter} numberOfLines={1}>{person.character}</Text>
+                            )}
+                        </View>
+                    ))}
+                </ScrollView>
+            </View>
+        );
+    };
     
     // SeasonList component to render episodes for a season
     const SeasonList = ({ season }: { season: SeasonInfo }) => {
@@ -261,6 +304,9 @@ export default function ContentDetail() {
                         <Text style={styles.sectionTitle}>Overview</Text>
                         <Text style={styles.description}>{content.overview}</Text>
                     </View>
+
+                    {/* Cast */}
+                    <CastSection />
 
                     {/* Seasons (only for series) */}
                     {isSeries && (
@@ -568,5 +614,39 @@ const styles = StyleSheet.create({
     backButtonText: {
         color: '#ffffff',
         fontWeight: '600',
+    },
+    castContainer: {
+        marginBottom: 24,
+    },
+    castIcon: {
+        marginRight: 8,
+    },
+    castList: {
+        paddingHorizontal: 16,
+        gap: 16,
+    },
+    castItem: {
+        alignItems: 'center',
+        width: 80,
+    },
+    castImage: {
+        width: 80,
+        height: 80,
+        borderRadius: 40,
+        backgroundColor: '#374151',
+        marginBottom: 8,
+    },
+    castName: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#ffffff',
+        textAlign: 'center',
+        lineHeight: 16,
+    },
+    castCharacter: {
+        fontSize: 11,
+        color: '#9ca3af',
+        textAlign: 'center',
+        marginTop: 2,
     },
 });

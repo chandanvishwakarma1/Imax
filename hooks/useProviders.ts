@@ -14,9 +14,20 @@ import {
   getTopInIndia,
   getTVSeriesDetails,
   getSeasonEpisodes,
+  getContentCredits,
+  getTopAnime,
+  getTrendingKDramas,
+  getNewKDramaReleases,
+  getPopularKDramas,
+  getTopKDramasInIndia,
+  getTrendingAnime,
+  getNewAnimeReleases,
+  getPopularAnime,
+  getTopAnimeInIndia,
   APIError,
   TVSeriesDetails,
-  EpisodeInfo
+  EpisodeInfo,
+  CastMember
 } from '@/api/getProviders';
 
 // Query keys
@@ -35,6 +46,7 @@ export const contentKeys = {
   trending: () => [...contentKeys.all, 'trending'] as const,
   tvSeries: (seriesId: number) => [...contentKeys.all, 'tvSeries', seriesId] as const,
   seasonEpisodes: (seriesId: number, seasonNumber: number) => [...contentKeys.tvSeries(seriesId), 'season', seasonNumber] as const,
+  credits: (contentId: number, mediaType: string) => [...contentKeys.all, 'credits', contentId, mediaType] as const,
 };
 
 // Hook to fetch all providers
@@ -177,6 +189,87 @@ export function useTopInIndia() {
   });
 }
 
+// Hook to fetch top Anime
+export function useTopAnime() {
+  return useQuery({
+    queryKey: [...contentKeys.all, 'anime', 'top'],
+    queryFn: getTopAnime,
+    staleTime: 1000 * 60 * 30, // 30 minutes
+  });
+}
+
+// Hook to fetch trending K-Dramas this week
+export function useTrendingKDramas() {
+  return useQuery({
+    queryKey: [...contentKeys.all, 'kdrama', 'trending'],
+    queryFn: getTrendingKDramas,
+    staleTime: 1000 * 60 * 30,
+  });
+}
+
+// Hook to fetch new K-Drama releases
+export function useNewKDramaReleases() {
+  return useQuery({
+    queryKey: [...contentKeys.all, 'kdrama', 'new'],
+    queryFn: getNewKDramaReleases,
+    staleTime: 1000 * 60 * 30,
+  });
+}
+
+// Hook to fetch popular K-Dramas
+export function usePopularKDramas() {
+  return useQuery({
+    queryKey: [...contentKeys.all, 'kdrama', 'popular'],
+    queryFn: getPopularKDramas,
+    staleTime: 1000 * 60 * 30,
+  });
+}
+
+// Hook to fetch top K-Dramas in India
+export function useTopKDramasInIndia() {
+  return useQuery({
+    queryKey: [...contentKeys.all, 'kdrama', 'india'],
+    queryFn: getTopKDramasInIndia,
+    staleTime: 1000 * 60 * 30,
+  });
+}
+
+// Hook to fetch trending Anime this week
+export function useTrendingAnime() {
+  return useQuery({
+    queryKey: [...contentKeys.all, 'anime', 'trending'],
+    queryFn: getTrendingAnime,
+    staleTime: 1000 * 60 * 30,
+  });
+}
+
+// Hook to fetch new Anime releases
+export function useNewAnimeReleases() {
+  return useQuery({
+    queryKey: [...contentKeys.all, 'anime', 'new'],
+    queryFn: getNewAnimeReleases,
+    staleTime: 1000 * 60 * 30,
+  });
+}
+
+// Hook to fetch popular Anime
+export function usePopularAnime() {
+  return useQuery({
+    queryKey: [...contentKeys.all, 'anime', 'popular'],
+    queryFn: getPopularAnime,
+    staleTime: 1000 * 60 * 30,
+  });
+}
+
+// Hook to fetch top Anime in India
+export function useTopAnimeInIndia() {
+  return useQuery({
+    queryKey: [...contentKeys.all, 'anime', 'india'],
+    queryFn: getTopAnimeInIndia,
+    staleTime: 1000 * 60 * 30,
+  });
+}
+
 // Hook to fetch TV series details (seasons)
 export function useTVSeriesDetails(seriesId: number) {
   return useQuery<TVSeriesDetails>({
@@ -194,5 +287,15 @@ export function useSeasonEpisodes(seriesId: number, seasonNumber: number) {
     queryFn: () => getSeasonEpisodes(seriesId, seasonNumber),
     staleTime: 1000 * 60 * 30, // 30 minutes
     enabled: seriesId > 0 && seasonNumber > 0,
+  });
+}
+
+// Hook to fetch cast/credits for a movie or TV series
+export function useContentCredits(contentId: number, mediaType: 'movie' | 'tv') {
+  return useQuery<CastMember[]>({
+    queryKey: contentKeys.credits(contentId, mediaType),
+    queryFn: () => getContentCredits(contentId, mediaType),
+    staleTime: 1000 * 60 * 30, // 30 minutes
+    enabled: contentId > 0,
   });
 }

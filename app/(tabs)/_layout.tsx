@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router'
-import { Home, Search } from 'lucide-react-native'
+import { Home, Search, Tv, Sparkles } from 'lucide-react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 export default function TabLayout() {
@@ -28,6 +28,20 @@ export default function TabLayout() {
         title: "Home",
         tabBarIcon: ({ color, size }) => (
           <Home size={size} color={color} />
+        )
+      }}>
+      </Tabs.Screen>
+      <Tabs.Screen name='kdrama' options={{
+        title: "K-Drama",
+        tabBarIcon: ({ color, size }) => (
+          <Tv size={size} color={color} />
+        )
+      }}>
+      </Tabs.Screen>
+      <Tabs.Screen name='anime' options={{
+        title: "Anime",
+        tabBarIcon: ({ color, size }) => (
+          <Sparkles size={size} color={color} />
         )
       }}>
       </Tabs.Screen>

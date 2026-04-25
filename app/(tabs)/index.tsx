@@ -166,7 +166,7 @@ export default function Index() {
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Netflix</Text>
+        <Text style={styles.headerTitle}>IMAX</Text>
         <Pressable onPress={() => router.push('/(tabs)/search')} style={styles.searchButton}>
           <Search size={24} color="#374151" />
         </Pressable>
@@ -183,9 +183,9 @@ export default function Index() {
           </View>
         </View>
 
-        {/* Netflix Top 10 */}
+        {/* Top 10 */}
         <HorizontalSection
-          title="Top 10 on Netflix"
+          title="Top 10 This Week"
           data={netflixTop10}
           isLoading={netflixLoading}
           isError={netflixError}

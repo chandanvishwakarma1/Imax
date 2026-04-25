@@ -476,6 +476,430 @@ export const getNewReleases = async (): Promise<ContentItem[]> => {
 };
 
 /**
+ * Fetch trending K-Dramas this week
+ * @returns Promise<ContentItem[]> - Trending K-Dramas
+ */
+export const getTrendingKDramas = async (): Promise<ContentItem[]> => {
+    try {
+        const response = await fetch(
+            `${TMDB_BASE_URL}/trending/tv/week?language=en-US`,
+            {
+                method: "GET",
+                headers: {
+                    'accept': 'application/json',
+                    'Authorization': `Bearer ${TMDB_API_TOKEN}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new APIError(`HTTP Error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        
+        // Filter for Korean content only, ensure we get at least 10
+        let filtered = data.results
+            .filter((item: any) => item.original_language === 'ko');
+        
+        // If we don't have enough from trending, fetch popular K-Dramas to supplement
+        if (filtered.length < 10) {
+            const popularResponse = await fetch(
+                `${TMDB_BASE_URL}/discover/tv?with_original_language=ko&sort_by=popularity.desc&language=en-US&page=1`,
+                {
+                    method: "GET",
+                    headers: {
+                        'accept': 'application/json',
+                        'Authorization': `Bearer ${TMDB_API_TOKEN}`
+                    }
+                }
+            );
+            const popularData = await popularResponse.json();
+            const popularItems = popularData.results.filter((item: any) => 
+                !filtered.find((f: any) => f.id === item.id)
+            );
+            filtered = [...filtered, ...popularItems];
+        }
+
+        const contentItems: ContentItem[] = filtered
+            .slice(0, 10)
+            .map((item: any) => ({
+                id: item.id,
+                title: item.name || item.title || 'Unknown',
+                overview: item.overview || 'No description available',
+                poster_path: item.poster_path,
+                release_date: item.first_air_date || item.release_date,
+                vote_average: item.vote_average || 0,
+                vote_count: item.vote_count || 0,
+                genre_ids: item.genre_ids || [],
+                media_type: 'tv',
+                first_air_date: item.first_air_date,
+                name: item.name
+            }));
+
+        return contentItems;
+    } catch (error) {
+        throw new APIError('Failed to fetch trending K-Dramas.');
+    }
+};
+
+/**
+ * Fetch new K-Drama releases
+ * @returns Promise<ContentItem[]> - New K-Drama releases
+ */
+export const getNewKDramaReleases = async (): Promise<ContentItem[]> => {
+    try {
+        const thirtyDaysAgo = new Date();
+        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 60);
+        const dateStr = thirtyDaysAgo.toISOString().split('T')[0];
+        
+        const response = await fetch(
+            `${TMDB_BASE_URL}/discover/tv?with_original_language=ko&first_air_date.gte=${dateStr}&sort_by=popularity.desc&language=en-US&page=1`,
+            {
+                method: "GET",
+                headers: {
+                    'accept': 'application/json',
+                    'Authorization': `Bearer ${TMDB_API_TOKEN}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new APIError(`HTTP Error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        
+        const contentItems: ContentItem[] = data.results.slice(0, 10).map((item: any) => ({
+            id: item.id,
+            title: item.name || item.title || 'Unknown',
+            overview: item.overview || 'No description available',
+            poster_path: item.poster_path,
+            release_date: item.first_air_date || item.release_date,
+            vote_average: item.vote_average || 0,
+            vote_count: item.vote_count || 0,
+            genre_ids: item.genre_ids || [],
+            media_type: 'tv',
+            first_air_date: item.first_air_date,
+            name: item.name
+        }));
+
+        return contentItems;
+    } catch (error) {
+        throw new APIError('Failed to fetch new K-Drama releases.');
+    }
+};
+
+/**
+ * Fetch popular K-Dramas
+ * @returns Promise<ContentItem[]> - Popular K-Dramas
+ */
+export const getPopularKDramas = async (): Promise<ContentItem[]> => {
+    try {
+        const response = await fetch(
+            `${TMDB_BASE_URL}/discover/tv?with_original_language=ko&sort_by=popularity.desc&language=en-US&page=1`,
+            {
+                method: "GET",
+                headers: {
+                    'accept': 'application/json',
+                    'Authorization': `Bearer ${TMDB_API_TOKEN}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new APIError(`HTTP Error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        
+        const contentItems: ContentItem[] = data.results.slice(0, 10).map((item: any) => ({
+            id: item.id,
+            title: item.name || item.title || 'Unknown',
+            overview: item.overview || 'No description available',
+            poster_path: item.poster_path,
+            release_date: item.first_air_date || item.release_date,
+            vote_average: item.vote_average || 0,
+            vote_count: item.vote_count || 0,
+            genre_ids: item.genre_ids || [],
+            media_type: 'tv',
+            first_air_date: item.first_air_date,
+            name: item.name
+        }));
+
+        return contentItems;
+    } catch (error) {
+        throw new APIError('Failed to fetch popular K-Dramas.');
+    }
+};
+
+/**
+ * Fetch top K-Dramas in India
+ * @returns Promise<ContentItem[]> - Top K-Dramas in India
+ */
+export const getTopKDramasInIndia = async (): Promise<ContentItem[]> => {
+    try {
+        const response = await fetch(
+            `${TMDB_BASE_URL}/discover/tv?with_original_language=ko&region=IN&sort_by=popularity.desc&language=en-US&page=1`,
+            {
+                method: "GET",
+                headers: {
+                    'accept': 'application/json',
+                    'Authorization': `Bearer ${TMDB_API_TOKEN}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new APIError(`HTTP Error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        
+        const contentItems: ContentItem[] = data.results.slice(0, 10).map((item: any) => ({
+            id: item.id,
+            title: item.name || item.title || 'Unknown',
+            overview: item.overview || 'No description available',
+            poster_path: item.poster_path,
+            release_date: item.first_air_date || item.release_date,
+            vote_average: item.vote_average || 0,
+            vote_count: item.vote_count || 0,
+            genre_ids: item.genre_ids || [],
+            media_type: 'tv',
+            first_air_date: item.first_air_date,
+            name: item.name
+        }));
+
+        return contentItems;
+    } catch (error) {
+        throw new APIError('Failed to fetch top K-Dramas in India.');
+    }
+};
+
+/**
+ * Fetch trending Anime this week
+ * @returns Promise<ContentItem[]> - Trending Anime
+ */
+export const getTrendingAnime = async (): Promise<ContentItem[]> => {
+    try {
+        const response = await fetch(
+            `${TMDB_BASE_URL}/trending/tv/week?language=en-US`,
+            {
+                method: "GET",
+                headers: {
+                    'accept': 'application/json',
+                    'Authorization': `Bearer ${TMDB_API_TOKEN}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new APIError(`HTTP Error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        
+        // Filter for Japanese animation
+        const contentItems: ContentItem[] = data.results
+            .filter((item: any) => item.original_language === 'ja' && item.genre_ids?.includes(16))
+            .slice(0, 10)
+            .map((item: any) => ({
+                id: item.id,
+                title: item.name || item.title || 'Unknown',
+                overview: item.overview || 'No description available',
+                poster_path: item.poster_path,
+                release_date: item.first_air_date || item.release_date,
+                vote_average: item.vote_average || 0,
+                vote_count: item.vote_count || 0,
+                genre_ids: item.genre_ids || [],
+                media_type: 'tv',
+                first_air_date: item.first_air_date,
+                name: item.name
+            }));
+
+        return contentItems;
+    } catch (error) {
+        throw new APIError('Failed to fetch trending Anime.');
+    }
+};
+
+/**
+ * Fetch new Anime releases
+ * @returns Promise<ContentItem[]> - New Anime releases
+ */
+export const getNewAnimeReleases = async (): Promise<ContentItem[]> => {
+    try {
+        const thirtyDaysAgo = new Date();
+        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 90);
+        const dateStr = thirtyDaysAgo.toISOString().split('T')[0];
+        
+        const response = await fetch(
+            `${TMDB_BASE_URL}/discover/tv?with_original_language=ja&with_genres=16&first_air_date.gte=${dateStr}&sort_by=popularity.desc&language=en-US&page=1`,
+            {
+                method: "GET",
+                headers: {
+                    'accept': 'application/json',
+                    'Authorization': `Bearer ${TMDB_API_TOKEN}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new APIError(`HTTP Error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        
+        const contentItems: ContentItem[] = data.results.slice(0, 10).map((item: any) => ({
+            id: item.id,
+            title: item.name || item.title || 'Unknown',
+            overview: item.overview || 'No description available',
+            poster_path: item.poster_path,
+            release_date: item.first_air_date || item.release_date,
+            vote_average: item.vote_average || 0,
+            vote_count: item.vote_count || 0,
+            genre_ids: item.genre_ids || [],
+            media_type: 'tv',
+            first_air_date: item.first_air_date,
+            name: item.name
+        }));
+
+        return contentItems;
+    } catch (error) {
+        throw new APIError('Failed to fetch new Anime releases.');
+    }
+};
+
+/**
+ * Fetch popular Anime
+ * @returns Promise<ContentItem[]> - Popular Anime
+ */
+export const getPopularAnime = async (): Promise<ContentItem[]> => {
+    try {
+        const response = await fetch(
+            `${TMDB_BASE_URL}/discover/tv?with_original_language=ja&with_genres=16&sort_by=popularity.desc&language=en-US&page=1`,
+            {
+                method: "GET",
+                headers: {
+                    'accept': 'application/json',
+                    'Authorization': `Bearer ${TMDB_API_TOKEN}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new APIError(`HTTP Error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        
+        const contentItems: ContentItem[] = data.results.slice(0, 10).map((item: any) => ({
+            id: item.id,
+            title: item.name || item.title || 'Unknown',
+            overview: item.overview || 'No description available',
+            poster_path: item.poster_path,
+            release_date: item.first_air_date || item.release_date,
+            vote_average: item.vote_average || 0,
+            vote_count: item.vote_count || 0,
+            genre_ids: item.genre_ids || [],
+            media_type: 'tv',
+            first_air_date: item.first_air_date,
+            name: item.name
+        }));
+
+        return contentItems;
+    } catch (error) {
+        throw new APIError('Failed to fetch popular Anime.');
+    }
+};
+
+/**
+ * Fetch top Anime in India
+ * @returns Promise<ContentItem[]> - Top Anime in India
+ */
+export const getTopAnimeInIndia = async (): Promise<ContentItem[]> => {
+    try {
+        const response = await fetch(
+            `${TMDB_BASE_URL}/discover/tv?with_original_language=ja&with_genres=16&region=IN&sort_by=popularity.desc&language=en-US&page=1`,
+            {
+                method: "GET",
+                headers: {
+                    'accept': 'application/json',
+                    'Authorization': `Bearer ${TMDB_API_TOKEN}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new APIError(`HTTP Error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        
+        const contentItems: ContentItem[] = data.results.slice(0, 10).map((item: any) => ({
+            id: item.id,
+            title: item.name || item.title || 'Unknown',
+            overview: item.overview || 'No description available',
+            poster_path: item.poster_path,
+            release_date: item.first_air_date || item.release_date,
+            vote_average: item.vote_average || 0,
+            vote_count: item.vote_count || 0,
+            genre_ids: item.genre_ids || [],
+            media_type: 'tv',
+            first_air_date: item.first_air_date,
+            name: item.name
+        }));
+
+        return contentItems;
+    } catch (error) {
+        throw new APIError('Failed to fetch top Anime in India.');
+    }
+};
+
+/**
+ * Fetch top Anime (Japanese animation)
+ * @returns Promise<ContentItem[]> - Top Anime
+ */
+export const getTopAnime = async (): Promise<ContentItem[]> => {
+    try {
+        const response = await fetch(
+            `${TMDB_BASE_URL}/discover/tv?with_original_language=ja&with_genres=16&sort_by=popularity.desc&language=en-US&page=1`,
+            {
+                method: "GET",
+                headers: {
+                    'accept': 'application/json',
+                    'Authorization': `Bearer ${TMDB_API_TOKEN}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new APIError(`HTTP Error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        
+        const contentItems: ContentItem[] = data.results.slice(0, 20).map((item: any) => ({
+            id: item.id,
+            title: item.name || item.title || 'Unknown',
+            overview: item.overview || 'No description available',
+            poster_path: item.poster_path,
+            release_date: item.first_air_date || item.release_date,
+            vote_average: item.vote_average || 0,
+            vote_count: item.vote_count || 0,
+            genre_ids: item.genre_ids || [],
+            media_type: 'tv',
+            first_air_date: item.first_air_date,
+            name: item.name
+        }));
+
+        return contentItems;
+    } catch (error) {
+        throw new APIError('Failed to fetch Anime.');
+    }
+};
+
+/**
  * Fetch top K-Dramas (Korean TV shows)
  * @returns Promise<ContentItem[]> - Top K-Dramas
  */
@@ -756,6 +1180,69 @@ export const getSeasonEpisodes = async (seriesId: number, seasonNumber: number):
         }
         
         throw new APIError('Failed to fetch season episodes. Please try again later.');
+    }
+};
+
+/**
+ * Fetch cast/actors for a movie or TV series
+ * @param contentId - The content ID
+ * @param mediaType - 'movie' or 'tv'
+ * @returns Promise with cast information
+ */
+export interface CastMember {
+    id: number;
+    name: string;
+    character: string;
+    profile_path?: string;
+    order: number;
+}
+
+export interface CreditsResponse {
+    cast: CastMember[];
+}
+
+export const getContentCredits = async (contentId: number, mediaType: 'movie' | 'tv'): Promise<CastMember[]> => {
+    try {
+        const response = await fetch(
+            `${TMDB_BASE_URL}/${mediaType}/${contentId}/credits?language=en-US`,
+            {
+                method: "GET",
+                headers: {
+                    'accept': 'application/json',
+                    'Authorization': `Bearer ${TMDB_API_TOKEN}`
+                }
+            }
+        );
+
+        if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}));
+            throw new APIError(
+                errorData.status_message || `HTTP Error: ${response.status}`,
+                response.status
+            );
+        }
+
+        const data = await response.json();
+        
+        return (data.cast || [])
+            .slice(0, 20)
+            .map((person: any) => ({
+                id: person.id,
+                name: person.name || 'Unknown',
+                character: person.character || '',
+                profile_path: person.profile_path,
+                order: person.order || 0,
+            }));
+    } catch (error) {
+        if (error instanceof APIError) {
+            throw error;
+        }
+        
+        if (error instanceof TypeError && error.message.includes('fetch')) {
+            throw new APIError('Network error. Please check your internet connection.');
+        }
+        
+        throw new APIError('Failed to fetch cast information. Please try again later.');
     }
 };
 
