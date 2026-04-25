@@ -1,35 +1,43 @@
-import { Tabs } from 'expo-router';
-import React from 'react';
-
-import { HapticTab } from '@/components/haptic-tab';
-import { IconSymbol } from '@/components/ui/icon-symbol';
-import { Colors } from '@/constants/theme';
-import { useColorScheme } from '@/hooks/use-color-scheme';
+import { Tabs } from 'expo-router'
+import { Home, Search } from 'lucide-react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 export default function TabLayout() {
-  const colorScheme = useColorScheme();
-
+  const insets = useSafeAreaInsets()
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: Colors[colorScheme ?? 'light'].tint,
         headerShown: false,
-        tabBarButton: HapticTab,
+        tabBarActiveTintColor: '#007bff',
+        headerTitleStyle: {
+          // color: COLORS.light.text.primary,
+          fontWeight: "600",
+        },
+        headerShadowVisible: false,
+        tabBarStyle: {
+          // backgroundColor: COLORS.light.background.main,
+          borderTopWidth: 1,
+          // borderTopColor: COLORS.light.border.subtle,
+          paddingTop: 6,
+          paddingBottom: insets.bottom,
+          height: 60 + insets.bottom,
+        }
+      }}
+    >
+      <Tabs.Screen name='index' options={{
+        title: "Home",
+        tabBarIcon: ({ color, size }) => (
+          <Home size={size} color={color} />
+        )
       }}>
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: 'Home',
-          tabBarIcon: ({ color }) => <IconSymbol size={28} name="house.fill" color={color} />,
-        }}
-      />
-      <Tabs.Screen
-        name="explore"
-        options={{
-          title: 'Explore',
-          tabBarIcon: ({ color }) => <IconSymbol size={28} name="paperplane.fill" color={color} />,
-        }}
-      />
+      </Tabs.Screen>
+      <Tabs.Screen name='search' options={{
+        title: "Search",
+        tabBarIcon: ({ color, size }) => (
+          <Search size={size} color={color} />
+        )
+      }}>
+      </Tabs.Screen>
     </Tabs>
-  );
+  )
 }
