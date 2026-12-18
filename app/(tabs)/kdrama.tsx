@@ -1,202 +1,504 @@
-import { ContentItem } from '@/api/getProviders'
-import HeroBanner from '@/components/HeroBanner'
+import { ContentItem } from '@/api/getProviders';
+import HeroBanner from '@/components/HeroBanner';
+import { HorizontalSection } from '@/components/HorizontalSection';
+import { NetflixRibbon } from '@/components/NetflixBrand';
+import VideoPlayerModal from '@/components/VideoPlayerModal';
+import { useLibrary } from '@/hooks/useLibrary';
 import {
+  useAnchorRecommendations,
+  useKDramaContentByGenre,
+  useKoreanMovies,
   useNewKDramaReleases,
+  usePersonalizedRecommendations,
   usePopularKDramas,
-  useTopKDramasInIndia
-} from '@/hooks/useProviders'
-import { LinearGradient } from 'expo-linear-gradient'
-import { useRouter } from 'expo-router'
-import { Star } from 'lucide-react-native'
-import React from 'react'
-import {
-  ActivityIndicator,
-  Dimensions,
-  Image,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View
-} from 'react-native'
+  useTopKDramasInIndia,
+  useTrendingKDramas,
+} from '@/hooks/useProviders';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter } from 'expo-router';
+import { Search } from 'lucide-react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const { width } = Dimensions.get('window')
-const POSTER_WIDTH = 120
-const POSTER_HEIGHT = 180
+type KDramaFilter = 'all' | 'romance' | 'thriller' | 'action' | 'comedy' | 'films';
 
-// Horizontal section component
-function HorizontalSection({
+const KDRAMA_FILTERS: { key: KDramaFilter; label: string; genreId?: number }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'romance', label: 'Romance', genreId: 10749 },
+  { key: 'thriller', label: 'Crime & Mystery', genreId: 80 },
+  { key: 'action', label: 'Action & Fantasy', genreId: 10759 },
+  { key: 'comedy', label: 'Comedy', genreId: 35 },
+  { key: 'films', label: 'Korean Films' },
+];
+
+type KDramaRow =
+  | {
+      kind: 'core';
+      key: string;
+      title: string;
+      data: ContentItem[];
+      isLoading: boolean;
+      isError: boolean;
+      showNumbers?: boolean;
+      showBrandBadges?: boolean;
+    }
+  | {
+      kind: 'genre';
+      key: string;
+      title: string;
+      genreId: number;
+    }
+  | {
+      kind: 'films';
+      key: string;
+      title: string;
+    };
+
+const LazyKDramaCuratedRow = React.memo(function LazyKDramaCuratedRow({
   title,
-  data = [],
-  isLoading,
-  isError,
+  genreId,
   onContentPress,
-  showNumbers = false
 }: {
-  title: string
-  data?: ContentItem[]
-  isLoading: boolean
-  isError: boolean
-  onContentPress: (item: ContentItem) => void
-  showNumbers?: boolean
+  title: string;
+  genreId: number;
+  onContentPress: (item: ContentItem) => void;
 }) {
-  if (isError) return null
-
+  const { data = [], isLoading, isError } = useKDramaContentByGenre(genreId, true);
   return (
-    <View style={styles.section}>
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>{title}</Text>
-      </View>
+    <HorizontalSection
+      title={title}
+      data={data}
+      isLoading={isLoading}
+      isError={isError}
+      onContentPress={onContentPress}
+    />
+  );
+});
 
-      {isLoading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="small" color="#ef4444" />
-        </View>
-      ) : (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.horizontalList}
-        >
-          {data.map((item, index) => (
-            <ContentCard
-              key={`${title}-${item.id}`}
-              item={item}
-              index={index}
-              showNumber={showNumbers}
-              onPress={() => onContentPress(item)}
-            />
-          ))}
-        </ScrollView>
-      )}
-    </View>
-  )
-}
-
-// Content card component
-function ContentCard({ item, index, showNumber = false, onPress }: {
-  item: ContentItem;
-  index: number;
-  showNumber?: boolean;
-  onPress?: () => void;
+const LazyKoreanFilmsRow = React.memo(function LazyKoreanFilmsRow({
+  title,
+  onContentPress,
+}: {
+  title: string;
+  onContentPress: (item: ContentItem) => void;
 }) {
-  const baseUrl = "https://image.tmdb.org/t/p/w200"
-  const title = item.media_type === 'movie' ? item.title : item.name
-
+  const { data = [], isLoading, isError } = useKoreanMovies(true);
   return (
-    <TouchableOpacity style={styles.cardContainer} activeOpacity={0.8} onPress={onPress}>
-      <View style={styles.posterContainer}>
-        <Image
-          source={{ uri: item.poster_path ? baseUrl + item.poster_path : undefined }}
-          style={styles.posterImage}
-          resizeMode="cover"
-        />
-        <LinearGradient
-          colors={['transparent', 'rgba(0,0,0,0.85)']}
-          locations={[0.75, 1]}
-          style={styles.gradientOverlay}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 0, y: 1 }}
-        />
-        {showNumber && (
-          <View style={styles.rankBadge}>
-            <Text style={styles.rankText}>{index + 1}</Text>
-          </View>
-        )}
-        <View style={styles.ratingContainer}>
-          <Star size={12} color="#fbbf24" fill="#fbbf24" />
-          <Text style={styles.ratingText}>
-            {item.vote_average.toFixed(1)}
-          </Text>
-        </View>
-      </View>
-      <Text style={styles.cardTitle} numberOfLines={2}>
-        {title}
-      </Text>
-    </TouchableOpacity>
-  )
-}
+    <HorizontalSection
+      title={title}
+      data={data}
+      isLoading={isLoading}
+      isError={isError}
+      showBrandBadges
+      onContentPress={onContentPress}
+    />
+  );
+});
 
 export default function KDramaScreen() {
-  const router = useRouter()
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { tasteProfile, recordWatch, recordView } = useLibrary();
 
-  const { data: trending = [], isLoading: trendingLoading, isError: trendingError } = usePopularKDramas()
-  const { data: newReleases = [], isLoading: releasesLoading, isError: releasesError } = useNewKDramaReleases()
-  const { data: popular = [], isLoading: popularLoading, isError: popularError } = usePopularKDramas()
-  const { data: topInIndia = [], isLoading: indiaLoading, isError: indiaError } = useTopKDramasInIndia()
+  const [activeFilter, setActiveFilter] = useState<KDramaFilter>('all');
+  const [refreshing, setRefreshing] = useState(false);
+  const [playerState, setPlayerState] = useState<{
+    visible: boolean;
+    item: ContentItem | null;
+  }>({ visible: false, item: null });
 
-  const handleContentPress = (item: ContentItem) => {
-    router.push({
-      pathname: '/ContentDetail',
-      params: { content: JSON.stringify(item) }
-    })
-  }
+  const trendingQuery = useTrendingKDramas();
+  const newReleasesQuery = useNewKDramaReleases();
+  const popularQuery = usePopularKDramas();
+  const topIndiaQuery = useTopKDramasInIndia();
+  const koreanMoviesQuery = useKoreanMovies(activeFilter === 'films');
+  const kdramaRecsQuery = usePersonalizedRecommendations({
+    anchorItems: tasteProfile.kdramaAnchorItems,
+    favoriteGenres: tasteProfile.favoriteGenres,
+    preferredLanguages: tasteProfile.preferredLanguages,
+    tvRatio: tasteProfile.tvRatio,
+    preferredMinYear: tasteProfile.preferredMinYear,
+    recentSearchQueries: tasteProfile.recentSearchQueries,
+    excludeKeys: tasteProfile.excludeKeys,
+    viewedKeys: tasteProfile.viewedKeys,
+    scope: 'kdrama',
+    enabled: tasteProfile.hasSignals,
+  });
+  const kdramaAnchorQuery = useAnchorRecommendations(
+    tasteProfile.kdramaPrimaryAnchor,
+    'kdrama'
+  );
 
-  const isLoading = trendingLoading && releasesLoading && popularLoading && indiaLoading
+  const selectedFilterMeta = KDRAMA_FILTERS.find((f) => f.key === activeFilter);
+  const selectedGenreQuery = useKDramaContentByGenre(
+    selectedFilterMeta?.genreId ?? 0,
+    !!selectedFilterMeta?.genreId
+  );
 
-  if (isLoading) {
-    return (
-      <View style={styles.container}>
-        <View style={styles.header}>
-          <Text style={styles.headerTitle}>K-Drama</Text>
-        </View>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#ef4444" />
-        </View>
-      </View>
-    )
-  }
+  const handleContentPress = useCallback(
+    (item: ContentItem) => {
+      recordView(item);
+      router.push({
+        pathname: '/ContentDetail',
+        params: { content: JSON.stringify(item) },
+      });
+    },
+    [recordView, router]
+  );
+
+  const handlePlay = useCallback(
+    (item: ContentItem) => {
+      recordWatch(item, item.media_type === 'tv' ? 1 : undefined, item.media_type === 'tv' ? 1 : undefined);
+      setPlayerState({ visible: true, item });
+    },
+    [recordWatch]
+  );
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await Promise.allSettled([
+      trendingQuery.refetch(),
+      newReleasesQuery.refetch(),
+      popularQuery.refetch(),
+      topIndiaQuery.refetch(),
+    ]);
+    setRefreshing(false);
+  }, [trendingQuery, newReleasesQuery, popularQuery, topIndiaQuery]);
+
+  const rows = useMemo<KDramaRow[]>(() => {
+    if (activeFilter === 'films') {
+      return [
+        {
+          kind: 'core',
+          key: 'kdrama-films-focus',
+          title: 'Popular Korean Films',
+          data: koreanMoviesQuery.data ?? [],
+          isLoading: koreanMoviesQuery.isLoading,
+          isError: koreanMoviesQuery.isError,
+          showBrandBadges: true,
+        },
+        {
+          kind: 'core',
+          key: 'kdrama-top10',
+          title: 'Top 10 K-Dramas This Week',
+          data: trendingQuery.data ?? [],
+          isLoading: trendingQuery.isLoading,
+          isError: trendingQuery.isError,
+          showNumbers: true,
+        },
+      ];
+    }
+
+    if (selectedFilterMeta?.genreId) {
+      return [
+        {
+          kind: 'core',
+          key: `kdrama-filter-${activeFilter}`,
+          title: `${selectedFilterMeta.label} K-Dramas`,
+          data: selectedGenreQuery.data ?? [],
+          isLoading: selectedGenreQuery.isLoading,
+          isError: selectedGenreQuery.isError,
+          showBrandBadges: true,
+        },
+        {
+          kind: 'core',
+          key: 'kdrama-top10',
+          title: 'Top 10 K-Dramas This Week',
+          data: trendingQuery.data ?? [],
+          isLoading: trendingQuery.isLoading,
+          isError: trendingQuery.isError,
+          showNumbers: true,
+        },
+        {
+          kind: 'core',
+          key: 'kdrama-popular',
+          title: 'Fan Favorites',
+          data: popularQuery.data ?? [],
+          isLoading: popularQuery.isLoading,
+          isError: popularQuery.isError,
+        },
+      ];
+    }
+
+    const baseRows: KDramaRow[] = [];
+
+    if (tasteProfile.hasSignals) {
+      baseRows.push({
+        kind: 'core',
+        key: 'kdrama-for-you',
+        title: 'Top K-Drama Picks for You',
+        data: kdramaRecsQuery.data ?? [],
+        isLoading: kdramaRecsQuery.isLoading,
+        isError: kdramaRecsQuery.isError,
+        showBrandBadges: true,
+      });
+
+      if (
+        tasteProfile.kdramaPrimaryAnchor &&
+        (kdramaAnchorQuery.isLoading || (kdramaAnchorQuery.data?.length ?? 0) > 0)
+      ) {
+        baseRows.push({
+          kind: 'core',
+          key: `kdrama-anchor-${tasteProfile.kdramaPrimaryAnchor.id}`,
+          title: tasteProfile.kdramaAnchorReason,
+          data: kdramaAnchorQuery.data ?? [],
+          isLoading: kdramaAnchorQuery.isLoading,
+          isError: kdramaAnchorQuery.isError,
+        });
+      }
+    }
+
+    return [
+      ...baseRows,
+      {
+        kind: 'core',
+        key: 'kdrama-top10',
+        title: 'Top 10 K-Dramas This Week',
+        data: trendingQuery.data ?? [],
+        isLoading: trendingQuery.isLoading,
+        isError: trendingQuery.isError,
+        showNumbers: true,
+      },
+      {
+        kind: 'core',
+        key: 'kdrama-new',
+        title: 'New K-Drama Releases',
+        data: newReleasesQuery.data ?? [],
+        isLoading: newReleasesQuery.isLoading,
+        isError: newReleasesQuery.isError,
+        showBrandBadges: true,
+      },
+      {
+        kind: 'core',
+        key: 'kdrama-india',
+        title: 'Top 10 in India',
+        data: topIndiaQuery.data ?? [],
+        isLoading: topIndiaQuery.isLoading,
+        isError: topIndiaQuery.isError,
+        showNumbers: true,
+      },
+      {
+        kind: 'core',
+        key: 'kdrama-popular',
+        title: 'Popular K-Dramas',
+        data: popularQuery.data ?? [],
+        isLoading: popularQuery.isLoading,
+        isError: popularQuery.isError,
+        showBrandBadges: true,
+      },
+      {
+        kind: 'films',
+        key: 'kdrama-korean-films',
+        title: 'Korean Blockbuster Films',
+      },
+      {
+        kind: 'genre',
+        key: 'kdrama-romance',
+        title: 'Heart-Fluttering Romance',
+        genreId: 10749,
+      },
+      {
+        kind: 'genre',
+        key: 'kdrama-thriller',
+        title: 'Crime, Mystery & Suspense',
+        genreId: 80,
+      },
+      {
+        kind: 'genre',
+        key: 'kdrama-action',
+        title: 'Action & Fantasy',
+        genreId: 10759,
+      },
+      {
+        kind: 'genre',
+        key: 'kdrama-comedy',
+        title: 'Comedy & Feel-Good',
+        genreId: 35,
+      },
+    ];
+  }, [
+    activeFilter,
+    selectedFilterMeta,
+    selectedGenreQuery.data,
+    selectedGenreQuery.isLoading,
+    selectedGenreQuery.isError,
+    koreanMoviesQuery.data,
+    koreanMoviesQuery.isLoading,
+    koreanMoviesQuery.isError,
+    trendingQuery.data,
+    trendingQuery.isLoading,
+    trendingQuery.isError,
+    newReleasesQuery.data,
+    newReleasesQuery.isLoading,
+    newReleasesQuery.isError,
+    popularQuery.data,
+    popularQuery.isLoading,
+    popularQuery.isError,
+    topIndiaQuery.data,
+    topIndiaQuery.isLoading,
+    topIndiaQuery.isError,
+    tasteProfile,
+    kdramaRecsQuery.data,
+    kdramaRecsQuery.isLoading,
+    kdramaRecsQuery.isError,
+    kdramaAnchorQuery.data,
+    kdramaAnchorQuery.isLoading,
+    kdramaAnchorQuery.isError,
+  ]);
+
+  const headerTop = insets.top + 8;
+  const heroTopPadding = headerTop + 92;
+
+  const heroItem = useMemo(() => {
+    if (activeFilter === 'films' && koreanMoviesQuery.data?.[0]) {
+      return koreanMoviesQuery.data[0];
+    }
+    if (selectedFilterMeta?.genreId && selectedGenreQuery.data?.[0]) {
+      return selectedGenreQuery.data[0];
+    }
+    return trendingQuery.data?.[0] ?? popularQuery.data?.[0] ?? null;
+  }, [
+    activeFilter,
+    koreanMoviesQuery.data,
+    selectedFilterMeta,
+    selectedGenreQuery.data,
+    trendingQuery.data,
+    popularQuery.data,
+  ]);
+
+  const heroLoading = trendingQuery.isLoading || popularQuery.isLoading;
+  const allFailed = !heroItem && !heroLoading && trendingQuery.isError && popularQuery.isError;
+
+  const renderItem = useCallback(
+    ({ item }: { item: KDramaRow }) => {
+      if (item.kind === 'genre') {
+        return (
+          <LazyKDramaCuratedRow
+            title={item.title}
+            genreId={item.genreId}
+            onContentPress={handleContentPress}
+          />
+        );
+      }
+      if (item.kind === 'films') {
+        return <LazyKoreanFilmsRow title={item.title} onContentPress={handleContentPress} />;
+      }
+      return (
+        <HorizontalSection
+          title={item.title}
+          data={item.data}
+          isLoading={item.isLoading}
+          isError={item.isError}
+          showNumbers={item.showNumbers}
+          showBrandBadges={item.showBrandBadges}
+          onContentPress={handleContentPress}
+        />
+      );
+    },
+    [handleContentPress]
+  );
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>K-Drama</Text>
+      <View style={[styles.header, { paddingTop: headerTop }]}>
+        <LinearGradient
+          colors={['rgba(0,0,0,0.88)', 'rgba(0,0,0,0.52)', 'transparent']}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+        <View style={styles.topRow}>
+          <View style={styles.headerLeft}>
+            <NetflixRibbon width={18} height={30} />
+            <Text style={styles.headerTitle}>K-Drama</Text>
+          </View>
+          <Pressable
+            onPress={() => router.navigate('/(tabs)/search')}
+            hitSlop={10}
+            style={styles.searchBtn}
+          >
+            <Search size={22} color="#FFFFFF" />
+          </Pressable>
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.pillRow}
+        >
+          {KDRAMA_FILTERS.map((f) => {
+            const active = f.key === activeFilter;
+            return (
+              <Pressable
+                key={f.key}
+                onPress={() => setActiveFilter(f.key)}
+                style={[styles.pill, active && styles.pillActive]}
+              >
+                <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                  {f.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
       </View>
-      <ScrollView
+
+      <FlatList
+        data={rows}
+        keyExtractor={(item) => item.key}
+        renderItem={renderItem}
+        ListHeaderComponent={
+          <View>
+            <HeroBanner
+              item={heroItem}
+              isLoading={heroLoading}
+              onPress={handleContentPress}
+              onPlay={handlePlay}
+              topPadding={heroTopPadding}
+            />
+            {allFailed && (
+              <View style={[styles.errorBox, { paddingTop: heroTopPadding + 48 }]}>
+                <Text style={styles.errorTitle}>Unable to load K-Dramas</Text>
+                <Text style={styles.errorSub}>
+                  Please check your internet connection and try again.
+                </Text>
+                <Pressable onPress={onRefresh} style={styles.retryBtn}>
+                  <Text style={styles.retryText}>Retry</Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        }
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
-      >
-        <HeroBanner
-          item={trending[0] ?? popular[0] ?? null}
-          onPress={handleContentPress}
-          onPlay={handleContentPress}
-        />
+        initialNumToRender={4}
+        maxToRenderPerBatch={3}
+        windowSize={5}
+        removeClippedSubviews
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor="#E50914"
+            colors={['#E50914']}
+            progressViewOffset={heroTopPadding}
+          />
+        }
+      />
 
-        <HorizontalSection
-          title="Top 10 This Week"
-          data={trending}
-          isLoading={trendingLoading}
-          isError={trendingError}
-          showNumbers
-          onContentPress={handleContentPress}
+      {playerState.item && (
+        <VideoPlayerModal
+          visible={playerState.visible}
+          onClose={() => setPlayerState({ visible: false, item: null })}
+          mediaType={playerState.item.media_type}
+          contentId={playerState.item.id}
+          season={1}
+          episode={1}
+          title={playerState.item.name || playerState.item.title}
         />
-
-        <HorizontalSection
-          title="New Releases"
-          data={newReleases}
-          isLoading={releasesLoading}
-          isError={releasesError}
-          onContentPress={handleContentPress}
-        />
-
-        <HorizontalSection
-          title="Popular"
-          data={popular}
-          isLoading={popularLoading}
-          isError={popularError}
-          onContentPress={handleContentPress}
-        />
-
-        <HorizontalSection
-          title="Top 10 in India"
-          data={topInIndia}
-          isLoading={indiaLoading}
-          isError={indiaError}
-          onContentPress={handleContentPress}
-        />
-      </ScrollView>
+      )}
     </View>
-  )
+  );
 }
 
 const styles = StyleSheet.create({
@@ -205,141 +507,88 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000',
   },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 12,
-    backgroundColor: '#000000',
-  },
-  headerTitle: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: '#e50914',
-    letterSpacing: -1,
-  },
-  scrollContent: {
-    paddingBottom: 24,
-  },
-  heroBanner: {
-    height: 200,
-    backgroundColor: '#1a1a1a',
-    marginHorizontal: 16,
-    borderRadius: 12,
-    marginBottom: 24,
-    justifyContent: 'flex-end',
-    padding: 16,
-  },
-  heroContent: {
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    padding: 12,
-    borderRadius: 8,
-  },
-  heroTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#ffffff',
-  },
-  heroSubtitle: {
-    fontSize: 14,
-    color: '#a3a3a3',
-    marginTop: 4,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  section: {
-    marginBottom: 24,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    marginBottom: 12,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  horizontalList: {
-    paddingHorizontal: 16,
-    gap: 12,
-  },
-  cardContainer: {
-    width: POSTER_WIDTH,
-    position: 'relative',
-  },
-  rankBadge: {
     position: 'absolute',
-    top: -8,
-    left: -8,
-    zIndex: 10,
-    backgroundColor: '#e50914',
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.5,
-    shadowRadius: 4,
-    elevation: 5,
-  },
-  rankText: {
-    color: '#ffffff',
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
-  posterContainer: {
-    position: 'relative',
-    width: POSTER_WIDTH,
-    height: POSTER_HEIGHT,
-    borderRadius: 8,
-    overflow: 'hidden',
-  },
-  posterImage: {
-    width: POSTER_WIDTH,
-    height: POSTER_HEIGHT,
-    borderRadius: 8,
-    backgroundColor: '#262626',
-  },
-  gradientOverlay: {
-    position: 'absolute',
-    bottom: 0,
+    top: 0,
     left: 0,
     right: 0,
-    height: '25%',
-    borderBottomLeftRadius: 8,
-    borderBottomRightRadius: 8,
+    zIndex: 20,
+    paddingBottom: 10,
   },
-  ratingContainer: {
-    position: 'absolute',
-    bottom: 8,
-    left: 8,
+  topRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 4,
-    gap: 4,
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    marginBottom: 12,
   },
-  ratingText: {
-    color: '#fbbf24',
-    fontSize: 11,
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  headerTitle: {
+    fontSize: 21,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: -0.3,
+  },
+  searchBtn: {
+    padding: 4,
+  },
+  pillRow: {
+    paddingHorizontal: 14,
+    gap: 8,
+  },
+  pill: {
+    height: 30,
+    paddingHorizontal: 14,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.38)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  pillActive: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#FFFFFF',
+  },
+  pillText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#E5E5E5',
+  },
+  pillTextActive: {
+    color: '#000000',
+  },
+  scrollContent: {
+    paddingBottom: 28,
+  },
+  errorBox: {
+    paddingHorizontal: 32,
+    paddingBottom: 48,
+    alignItems: 'center',
+  },
+  errorTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  errorSub: {
+    color: '#A3A3A3',
+    fontSize: 13.5,
+    textAlign: 'center',
+    marginBottom: 18,
+  },
+  retryBtn: {
+    backgroundColor: '#E50914',
+    paddingHorizontal: 22,
+    paddingVertical: 10,
+    borderRadius: 4,
+  },
+  retryText: {
+    color: '#FFFFFF',
+    fontSize: 14,
     fontWeight: '700',
   },
-  cardTitle: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#d4d4d4',
-    marginTop: 8,
-    lineHeight: 16,
-  },
-})
+});

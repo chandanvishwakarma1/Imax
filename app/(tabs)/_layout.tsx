@@ -1,63 +1,99 @@
-import { Tabs } from 'expo-router'
-import { Home, Search, Tv, Sparkles, Download } from 'lucide-react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { NetflixRibbon } from '@/components/NetflixBrand';
+import { Tabs } from 'expo-router';
+import { Flame, Home, Search, Sparkles } from 'lucide-react-native';
+import { StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function TabLayout() {
-  const insets = useSafeAreaInsets()
+  const insets = useSafeAreaInsets();
+
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: 'red',
-        headerTitleStyle: {
-          fontWeight: "600",
+        tabBarActiveTintColor: '#FFFFFF',
+        tabBarInactiveTintColor: '#737373',
+        tabBarLabelStyle: {
+          fontSize: 10,
+          fontWeight: '600',
+          marginBottom: 2,
         },
-        headerShadowVisible: false,
-        
         tabBarStyle: {
-          backgroundColor: "#000",
-          borderTopWidth: 1,
+          backgroundColor: '#121212',
+          borderTopColor: '#242424',
+          borderTopWidth: StyleSheet.hairlineWidth,
           paddingTop: 6,
-          paddingBottom: insets.bottom,
-          height: 60 + insets.bottom,
-        }
+          paddingBottom: Math.max(insets.bottom, 6),
+          height: 54 + Math.max(insets.bottom, 6),
+        },
       }}
     >
-      <Tabs.Screen name='index' options={{
-        title: "Home",
-        tabBarIcon: ({ color, size }) => (
-          <Home size={size} color={color} />
-        )
-      }}>
-      </Tabs.Screen>
-      <Tabs.Screen name='kdrama' options={{
-        title: "K-Drama",
-        tabBarIcon: ({ color, size }) => (
-          <Tv size={size} color={color} />
-        )
-      }}>
-      </Tabs.Screen>
-      <Tabs.Screen name='anime' options={{
-        title: "Anime",
-        tabBarIcon: ({ color, size }) => (
-          <Sparkles size={size} color={color} />
-        )
-      }}>
-      </Tabs.Screen>
-      <Tabs.Screen name='downloads' options={{
-        title: "Downloads",
-        tabBarIcon: ({ color, size }) => (
-          <Download size={size} color={color} />
-        )
-      }}>
-      </Tabs.Screen>
-      <Tabs.Screen name='search' options={{
-        title: "Search",
-        tabBarIcon: ({ color, size }) => (
-          <Search size={size} color={color} />
-        )
-      }}>
-      </Tabs.Screen>
+      <Tabs.Screen
+        name="index"
+        options={{
+          title: 'Home',
+          tabBarIcon: ({ color, focused }) => (
+            <Home size={22} color={color} strokeWidth={focused ? 2.4 : 1.8} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="kdrama"
+        options={{
+          title: 'K-Drama',
+          tabBarIcon: ({ color, focused }) => (
+            <Flame size={22} color={color} strokeWidth={focused ? 2.4 : 1.8} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="anime"
+        options={{
+          title: 'Anime',
+          tabBarIcon: ({ color, focused }) => (
+            <Sparkles size={22} color={color} strokeWidth={focused ? 2.4 : 1.8} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="search"
+        options={{
+          title: 'Search',
+          tabBarIcon: ({ color, focused }) => (
+            <Search size={22} color={color} strokeWidth={focused ? 2.4 : 1.8} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="my-imax"
+        options={{
+          title: 'IMAX',
+          tabBarIcon: ({ focused }) => (
+            <View
+              style={[
+                styles.imaxIconWrap,
+                focused && styles.imaxIconWrapFocused,
+              ]}
+            >
+              <NetflixRibbon width={13} height={22} />
+            </View>
+          ),
+        }}
+      />
     </Tabs>
-  )
+  );
 }
+
+const styles = StyleSheet.create({
+  imaxIconWrap: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    opacity: 0.76,
+  },
+  imaxIconWrapFocused: {
+    opacity: 1,
+    transform: [{ scale: 1.08 }],
+  },
+});

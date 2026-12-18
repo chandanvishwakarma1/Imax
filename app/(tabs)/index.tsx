@@ -1,417 +1,981 @@
-import { ContentItem } from '@/api/getProviders'
-import HeroBanner from '@/components/HeroBanner'
+import { ContentItem } from '@/api/getProviders';
+import { CategoryModal, CategoryOption, HOME_CATEGORIES } from '@/components/CategoryModal';
+import HeroBanner from '@/components/HeroBanner';
+import { HorizontalSection } from '@/components/HorizontalSection';
+import { NetflixRibbon } from '@/components/NetflixBrand';
+import { ContinueWatchingCard, POSTER_GAP } from '@/components/NetflixCard';
+import VideoPlayerModal from '@/components/VideoPlayerModal';
+import { GENRE_NAMES } from '@/constants/Genres';
+import { ContinueWatchingEntry, useLibrary } from '@/hooks/useLibrary';
 import {
+  useAnchorRecommendations,
+  useContentByGenre,
+  useCriticallyAcclaimed,
+  useCuratedCollection,
   useNetflixTop10,
+  useNetflixTop10Series,
   useNewReleases,
+  usePersonalizedRecommendations,
+  usePopularAnime,
   usePopularMovies,
   usePopularSeries,
+  useSportsContent,
   useTopInIndia,
-  useTopKDramas
-} from '@/hooks/useProviders'
-import { LinearGradient } from 'expo-linear-gradient'
-import { useRouter } from 'expo-router'
-import { ChevronRight, Search, Star } from 'lucide-react-native'
-import React from 'react'
+  useTopKDramas,
+  useTrending,
+} from '@/hooks/useProviders';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter } from 'expo-router';
+import { ChevronDown, Search, X } from 'lucide-react-native';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
-  Dimensions,
-  Image,
+  FlatList,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Pressable,
-  ScrollView,
+  RefreshControl,
   StyleSheet,
   Text,
-  TouchableOpacity,
-  View
-} from 'react-native'
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const { width } = Dimensions.get('window')
-const POSTER_WIDTH = 120
-const POSTER_HEIGHT = 180
+type MediaFilter = 'all' | 'movie' | 'tv';
 
-// Horizontal section component
-function HorizontalSection({
+interface CuratedCollectionConfig {
+  key: string;
+  title: string;
+  movieGenres: string;
+  tvGenres: string;
+}
+
+const HOME_COLLECTIONS: CuratedCollectionConfig[] = [
+  {
+    key: 'action-scifi',
+    title: 'Action & Sci-Fi Blockbusters',
+    movieGenres: '28|878',
+    tvGenres: '10759|10765',
+  },
+  {
+    key: 'crime-thriller',
+    title: 'Crime, Mystery & Thrillers',
+    movieGenres: '80|53|9648',
+    tvGenres: '80|9648',
+  },
+  {
+    key: 'comedy',
+    title: 'Laugh-Out-Loud Comedies',
+    movieGenres: '35',
+    tvGenres: '35',
+  },
+  {
+    key: 'drama-romance',
+    title: 'Heartfelt Dramas & Romance',
+    movieGenres: '18|10749',
+    tvGenres: '18',
+  },
+  {
+    key: 'horror',
+    title: 'Chills & Supernatural',
+    movieGenres: '27',
+    tvGenres: '9648,10765',
+  },
+];
+
+type FeedRowDescriptor =
+  | {
+      kind: 'core';
+      key: string;
+      title: string;
+      data: ContentItem[];
+      isLoading: boolean;
+      isError: boolean;
+      showNumbers?: boolean;
+      showBrandBadges?: boolean;
+      viewAllSection?: string;
+    }
+  | {
+      kind: 'acclaimed';
+      key: string;
+      title: string;
+    }
+  | {
+      kind: 'curated';
+      key: string;
+      config: CuratedCollectionConfig;
+    }
+  | {
+      kind: 'anime';
+      key: string;
+      title: string;
+    };
+
+const LazyAcclaimedRow = React.memo(function LazyAcclaimedRow({
   title,
-  data = [],
-  isLoading,
-  isError,
-  onViewAll,
-  showNumbers = false,
-  onContentPress
+  mediaFilter,
+  onContentPress,
 }: {
-  title: string
-  data?: ContentItem[]
-  isLoading: boolean
-  isError: boolean
-  onViewAll: () => void
-  showNumbers?: boolean
-  onContentPress: (item: ContentItem) => void
+  title: string;
+  mediaFilter: MediaFilter;
+  onContentPress: (item: ContentItem) => void;
 }) {
-  if (isError) return null
-
+  const { data = [], isLoading, isError } = useCriticallyAcclaimed(mediaFilter, true);
   return (
-    <View style={styles.section}>
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>{title}</Text>
-        <Pressable onPress={onViewAll} style={styles.viewAllButton}>
-          <Text style={styles.viewAllText}>View All</Text>
-          <ChevronRight size={16} color="#ef4444" />
-        </Pressable>
-      </View>
+    <HorizontalSection
+      title={title}
+      data={data}
+      isLoading={isLoading}
+      isError={isError}
+      showBrandBadges
+      onContentPress={onContentPress}
+    />
+  );
+});
 
-      {isLoading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="small" color="#ef4444" />
-        </View>
-      ) : (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.horizontalList}
-        >
-          {data.map((item, index) => (
-            <ContentCard
-              key={`${title}-${item.id}`}
-              item={item}
-              index={index}
-              showNumber={showNumbers}
-              onPress={() => onContentPress(item)}
-            />
-          ))}
-        </ScrollView>
-      )}
-    </View>
-  )
-}
-
-// Content card component
-function ContentCard({ item, index, showNumber = false, onPress }: {
-  item: ContentItem;
-  index: number;
-  showNumber?: boolean;
-  onPress?: () => void;
+const LazyCuratedRow = React.memo(function LazyCuratedRow({
+  config,
+  mediaFilter,
+  onContentPress,
+}: {
+  config: CuratedCollectionConfig;
+  mediaFilter: MediaFilter;
+  onContentPress: (item: ContentItem) => void;
 }) {
-  const baseUrl = "https://image.tmdb.org/t/p/w200"
-  const title = item.media_type === 'movie' ? item.title : item.name
-
+  const { data = [], isLoading, isError } = useCuratedCollection(
+    config.key,
+    config.movieGenres,
+    config.tvGenres,
+    mediaFilter,
+    true
+  );
   return (
-    <TouchableOpacity style={styles.cardContainer} activeOpacity={0.8} onPress={onPress}>
-      {/* Rank Badge - Only for top-10 sections */}
-      {showNumber && (
-        <View style={styles.rankBadge}>
-          <Text style={styles.rankText}>{index + 1}</Text>
-        </View>
-      )}
+    <HorizontalSection
+      title={config.title}
+      data={data}
+      isLoading={isLoading}
+      isError={isError}
+      onContentPress={onContentPress}
+    />
+  );
+});
 
-      {/* Poster with Gradient Overlay */}
-      <View style={styles.posterContainer}>
-        <Image
-          source={{ uri: item.poster_path ? baseUrl + item.poster_path : undefined }}
-          style={styles.posterImage}
-          resizeMode="cover"
-        />
+const LazyAnimeRow = React.memo(function LazyAnimeRow({
+  title,
+  onContentPress,
+}: {
+  title: string;
+  onContentPress: (item: ContentItem) => void;
+}) {
+  const { data = [], isLoading, isError } = usePopularAnime();
+  return (
+    <HorizontalSection
+      title={title}
+      data={data}
+      isLoading={isLoading}
+      isError={isError}
+      showBrandBadges
+      onContentPress={onContentPress}
+    />
+  );
+});
 
-        {/* Gradient Overlay - Bottom to Top (25% height) */}
-        <LinearGradient
-          colors={['transparent', 'rgba(0,0,0,0.85)']}
-          locations={[0.75, 1]}
-          style={styles.gradientOverlay}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 0, y: 1 }}
-        />
-
-        {/* Rating - Bottom Left */}
-        <View style={styles.ratingContainer}>
-          <Star size={12} color="#fbbf24" fill="#fbbf24" />
-          <Text style={styles.ratingText}>
-            {item.vote_average.toFixed(1)}
-          </Text>
-        </View>
-      </View>
-
-      {/* Title */}
-      <Text style={styles.cardTitle} numberOfLines={2}>
-        {title}
-      </Text>
-    </TouchableOpacity>
-  )
-}
-
-// Main component
 export default function Index() {
-  const router = useRouter()
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { continueWatching, tasteProfile, recordWatch, recordView, removeContinueWatching } =
+    useLibrary();
 
-  // Fetch all sections data
-  const { data: netflixTop10 = [], isLoading: netflixLoading, isError: netflixError } = useNetflixTop10()
-  const { data: newReleases = [], isLoading: releasesLoading, isError: releasesError } = useNewReleases()
-  const { data: kdrama = [], isLoading: kdramaLoading, isError: kdramaError } = useTopKDramas()
-  const { data: popularSeries = [], isLoading: seriesLoading, isError: seriesError } = usePopularSeries()
-  const { data: popularMovies = [], isLoading: moviesLoading, isError: moviesError } = usePopularMovies()
-  const { data: topInIndia = [], isLoading: indiaLoading, isError: indiaError } = useTopInIndia()
+  const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
+  const [selectedCategory, setSelectedCategory] = useState<CategoryOption>(HOME_CATEGORIES[0]);
+  const [categoryModalVisible, setCategoryModalVisible] = useState(false);
+  const [scrolledHeader, setScrolledHeader] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const handleViewAll = (section: string) => {
-    router.push({
-      pathname: '/ViewAll',
-      params: { section }
-    })
-  }
+  const [playerState, setPlayerState] = useState<{
+    visible: boolean;
+    item: ContentItem | null;
+    season: number;
+    episode: number;
+  }>({ visible: false, item: null, season: 1, episode: 1 });
 
-  const handleContentPress = (item: ContentItem) => {
-    router.push({
-      pathname: '/ContentDetail',
-      params: { content: JSON.stringify(item) }
-    })
-  }
+  // Core curated queries
+  const trendingQuery = useTrending('week');
+  const netflixTop10Query = useNetflixTop10();
+  const netflixSeriesQuery = useNetflixTop10Series();
+  const newReleasesQuery = useNewReleases();
+  const kdramaQuery = useTopKDramas();
+  const popularSeriesQuery = usePopularSeries();
+  const popularMoviesQuery = usePopularMovies();
+  const topInIndiaQuery = useTopInIndia();
+  const topGenreId = tasteProfile.favoriteGenres[0] ?? 0;
+  const topGenreName = GENRE_NAMES[topGenreId];
+  const personalizedQuery = usePersonalizedRecommendations({
+    anchorItems: tasteProfile.anchorItems,
+    favoriteGenres: tasteProfile.favoriteGenres,
+    preferredLanguages: tasteProfile.preferredLanguages,
+    tvRatio: tasteProfile.tvRatio,
+    preferredMinYear: tasteProfile.preferredMinYear,
+    recentSearchQueries: tasteProfile.recentSearchQueries,
+    excludeKeys: tasteProfile.excludeKeys,
+    viewedKeys: tasteProfile.viewedKeys,
+    mediaFilter,
+    enabled: tasteProfile.hasSignals,
+  });
+  const anchorRecsQuery = useAnchorRecommendations(tasteProfile.primaryAnchor);
+  const topGenrePicksQuery = useContentByGenre(
+    topGenreId,
+    mediaFilter,
+    selectedCategory.id === 'home' && tasteProfile.hasSignals && topGenreId > 0
+  );
+
+  // Active category query when user picks a specific category from Categories modal
+  const activeGenreId = selectedCategory.genreId ?? 0;
+  const categorySportsQuery = useSportsContent(!!selectedCategory.isSports);
+  const categoryAnimeQuery = usePopularAnime();
+  const categoryGenreQuery = useContentByGenre(
+    activeGenreId,
+    mediaFilter,
+    activeGenreId > 0 && !selectedCategory.isSports
+  );
+  const activeCatData = selectedCategory.isSports
+    ? categorySportsQuery.data
+    : selectedCategory.isAnime
+      ? categoryAnimeQuery.data
+      : selectedCategory.isKDrama
+        ? kdramaQuery.data
+        : categoryGenreQuery.data;
+  const activeCatLoading = selectedCategory.isSports
+    ? categorySportsQuery.isLoading
+    : selectedCategory.isAnime
+      ? categoryAnimeQuery.isLoading
+      : selectedCategory.isKDrama
+        ? kdramaQuery.isLoading
+        : categoryGenreQuery.isLoading;
+  const activeCatError = selectedCategory.isSports
+    ? categorySportsQuery.isError
+    : selectedCategory.isAnime
+      ? categoryAnimeQuery.isError
+      : selectedCategory.isKDrama
+        ? kdramaQuery.isError
+        : categoryGenreQuery.isError;
+
+  const handleContentPress = useCallback(
+    (item: ContentItem) => {
+      recordView(item);
+      router.push({
+        pathname: '/ContentDetail',
+        params: { content: JSON.stringify(item) },
+      });
+    },
+    [recordView, router]
+  );
+
+  const handlePlayItem = useCallback(
+    (item: ContentItem, season = 1, episode = 1) => {
+      recordWatch(item, season, episode);
+      setPlayerState({ visible: true, item, season, episode });
+    },
+    [recordWatch]
+  );
+
+  const handleContinuePlay = useCallback(
+    (entry: ContinueWatchingEntry) => {
+      handlePlayItem(entry.item, entry.season ?? 1, entry.episode ?? 1);
+    },
+    [handlePlayItem]
+  );
+
+  const handleViewAll = useCallback(
+    (section: string) => {
+      router.push({
+        pathname: '/ViewAll',
+        params: { section },
+      });
+    },
+    [router]
+  );
+
+  const handleScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const offsetY = e.nativeEvent.contentOffset.y;
+    setScrolledHeader((prev) => (offsetY > 40 ? true : prev && offsetY > 24));
+  }, []);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await Promise.allSettled([
+      trendingQuery.refetch(),
+      netflixTop10Query.refetch(),
+      netflixSeriesQuery.refetch(),
+      newReleasesQuery.refetch(),
+      popularMoviesQuery.refetch(),
+      popularSeriesQuery.refetch(),
+      topInIndiaQuery.refetch(),
+    ]);
+    setRefreshing(false);
+  }, [
+    trendingQuery,
+    netflixTop10Query,
+    netflixSeriesQuery,
+    newReleasesQuery,
+    popularMoviesQuery,
+    popularSeriesQuery,
+    topInIndiaQuery,
+  ]);
+
+  const filterByMedia = useCallback(
+    (items: ContentItem[] = []) => {
+      if (mediaFilter === 'all') return items;
+      return items.filter((item) => item.media_type === mediaFilter);
+    },
+    [mediaFilter]
+  );
+
+  const heroItem = useMemo(() => {
+    if (
+      selectedCategory.genreId ||
+      selectedCategory.isSports ||
+      selectedCategory.isAnime ||
+      selectedCategory.isKDrama
+    ) {
+      if (activeCatData && activeCatData.length > 0) return activeCatData[0];
+    }
+    if (mediaFilter === 'tv') {
+      return netflixSeriesQuery.data?.[0] ?? popularSeriesQuery.data?.[0] ?? null;
+    }
+    if (mediaFilter === 'movie') {
+      return netflixTop10Query.data?.[0] ?? popularMoviesQuery.data?.[0] ?? null;
+    }
+    return (
+      trendingQuery.data?.[0] ??
+      netflixTop10Query.data?.[0] ??
+      newReleasesQuery.data?.[0] ??
+      null
+    );
+  }, [
+    selectedCategory,
+    activeCatData,
+    mediaFilter,
+    netflixSeriesQuery.data,
+    popularSeriesQuery.data,
+    netflixTop10Query.data,
+    popularMoviesQuery.data,
+    trendingQuery.data,
+    newReleasesQuery.data,
+  ]);
+
+  const heroLoading =
+    trendingQuery.isLoading || netflixTop10Query.isLoading || netflixSeriesQuery.isLoading;
+
+  const allCoreFailed =
+    !heroItem &&
+    !heroLoading &&
+    trendingQuery.isError &&
+    netflixTop10Query.isError &&
+    newReleasesQuery.isError;
+
+  const feedRows = useMemo<FeedRowDescriptor[]>(() => {
+    const rows: FeedRowDescriptor[] = [];
+
+    if (
+      selectedCategory.genreId ||
+      selectedCategory.isSports ||
+      selectedCategory.isAnime ||
+      selectedCategory.isKDrama
+    ) {
+      rows.push({
+        kind: 'core',
+        key: `selected-cat-${selectedCategory.id}`,
+        title: `Top in ${selectedCategory.label}`,
+        data: filterByMedia(activeCatData ?? []),
+        isLoading: activeCatLoading,
+        isError: activeCatError,
+        showBrandBadges: true,
+      });
+    }
+
+    if (selectedCategory.id === 'home' && tasteProfile.hasSignals) {
+      rows.push({
+        kind: 'core',
+        key: 'personalized-top-picks',
+        title: 'Top Picks for You',
+        data: personalizedQuery.data ?? [],
+        isLoading: personalizedQuery.isLoading,
+        isError: personalizedQuery.isError,
+        showBrandBadges: true,
+      });
+
+      const anchorItems = filterByMedia(anchorRecsQuery.data ?? []);
+      if (tasteProfile.primaryAnchor && (anchorRecsQuery.isLoading || anchorItems.length > 0)) {
+        rows.push({
+          kind: 'core',
+          key: `anchor-recs-${tasteProfile.primaryAnchor.media_type}-${tasteProfile.primaryAnchor.id}`,
+          title: tasteProfile.anchorReason,
+          data: anchorItems,
+          isLoading: anchorRecsQuery.isLoading,
+          isError: anchorRecsQuery.isError,
+        });
+      }
+
+      if (topGenreId > 0 && topGenreName) {
+        const genrePicks = (topGenrePicksQuery.data ?? []).filter(
+          (item) => !tasteProfile.excludeKeys.includes(`${item.media_type}:${item.id}`)
+        );
+        if (topGenrePicksQuery.isLoading || genrePicks.length > 0) {
+          rows.push({
+            kind: 'core',
+            key: `favorite-genre-${topGenreId}`,
+            title: `More ${topGenreName} Picks`,
+            data: genrePicks,
+            isLoading: topGenrePicksQuery.isLoading,
+            isError: topGenrePicksQuery.isError,
+          });
+        }
+      }
+    }
+
+    if (mediaFilter !== 'tv') {
+      rows.push({
+        kind: 'core',
+        key: 'top10-movies',
+        title: 'Top 10 Movies Today',
+        data: netflixTop10Query.data ?? [],
+        isLoading: netflixTop10Query.isLoading,
+        isError: netflixTop10Query.isError,
+        showNumbers: true,
+        viewAllSection: 'netflix-top10',
+      });
+    }
+
+    if (mediaFilter !== 'movie') {
+      rows.push({
+        kind: 'core',
+        key: 'top10-series',
+        title: 'Top 10 TV Shows Today',
+        data: netflixSeriesQuery.data ?? [],
+        isLoading: netflixSeriesQuery.isLoading,
+        isError: netflixSeriesQuery.isError,
+        showNumbers: true,
+        viewAllSection: 'popular-series',
+      });
+    }
+
+    rows.push({
+      kind: 'core',
+      key: 'trending-now',
+      title: 'Trending Now',
+      data: filterByMedia(trendingQuery.data ?? []),
+      isLoading: trendingQuery.isLoading,
+      isError: trendingQuery.isError,
+      showBrandBadges: true,
+    });
+
+    if (mediaFilter !== 'tv') {
+      rows.push({
+        kind: 'core',
+        key: 'new-releases',
+        title: 'New on IMAX',
+        data: newReleasesQuery.data ?? [],
+        isLoading: newReleasesQuery.isLoading,
+        isError: newReleasesQuery.isError,
+        showBrandBadges: true,
+        viewAllSection: 'new-releases',
+      });
+
+      rows.push({
+        kind: 'core',
+        key: 'top-india',
+        title: 'Top 10 in India',
+        data: topInIndiaQuery.data ?? [],
+        isLoading: topInIndiaQuery.isLoading,
+        isError: topInIndiaQuery.isError,
+        showNumbers: true,
+        viewAllSection: 'top-india',
+      });
+
+      rows.push({
+        kind: 'core',
+        key: 'popular-movies',
+        title: 'Blockbuster Movies',
+        data: popularMoviesQuery.data ?? [],
+        isLoading: popularMoviesQuery.isLoading,
+        isError: popularMoviesQuery.isError,
+        viewAllSection: 'popular-movies',
+      });
+    }
+
+    if (mediaFilter !== 'movie') {
+      rows.push({
+        kind: 'core',
+        key: 'popular-series',
+        title: 'Binge-Worthy TV Series',
+        data: popularSeriesQuery.data ?? [],
+        isLoading: popularSeriesQuery.isLoading,
+        isError: popularSeriesQuery.isError,
+        showBrandBadges: true,
+        viewAllSection: 'popular-series',
+      });
+
+      rows.push({
+        kind: 'core',
+        key: 'kdrama-row',
+        title: 'K-Dramas',
+        data: kdramaQuery.data ?? [],
+        isLoading: kdramaQuery.isLoading,
+        isError: kdramaQuery.isError,
+        viewAllSection: 'kdrama',
+      });
+
+      rows.push({
+        kind: 'anime',
+        key: 'anime-row',
+        title: 'Bingeworthy Anime',
+      });
+    }
+
+    rows.push({
+      kind: 'acclaimed',
+      key: 'critically-acclaimed',
+      title: 'Critically Acclaimed',
+    });
+
+    for (const cfg of HOME_COLLECTIONS) {
+      rows.push({
+        kind: 'curated',
+        key: `curated-${cfg.key}`,
+        config: cfg,
+      });
+    }
+
+    return rows;
+  }, [
+    selectedCategory,
+    mediaFilter,
+    filterByMedia,
+    activeCatData,
+    activeCatLoading,
+    activeCatError,
+    netflixTop10Query.data,
+    netflixTop10Query.isLoading,
+    netflixTop10Query.isError,
+    netflixSeriesQuery.data,
+    netflixSeriesQuery.isLoading,
+    netflixSeriesQuery.isError,
+    trendingQuery.data,
+    trendingQuery.isLoading,
+    trendingQuery.isError,
+    newReleasesQuery.data,
+    newReleasesQuery.isLoading,
+    newReleasesQuery.isError,
+    topInIndiaQuery.data,
+    topInIndiaQuery.isLoading,
+    topInIndiaQuery.isError,
+    popularMoviesQuery.data,
+    popularMoviesQuery.isLoading,
+    popularMoviesQuery.isError,
+    popularSeriesQuery.data,
+    popularSeriesQuery.isLoading,
+    popularSeriesQuery.isError,
+    kdramaQuery.data,
+    kdramaQuery.isLoading,
+    kdramaQuery.isError,
+    tasteProfile,
+    personalizedQuery.data,
+    personalizedQuery.isLoading,
+    personalizedQuery.isError,
+    anchorRecsQuery.data,
+    anchorRecsQuery.isLoading,
+    anchorRecsQuery.isError,
+    topGenreId,
+    topGenreName,
+    topGenrePicksQuery.data,
+    topGenrePicksQuery.isLoading,
+    topGenrePicksQuery.isError,
+  ]);
+
+  const filteredContinueWatching = useMemo(() => {
+    if (mediaFilter === 'all') return continueWatching;
+    return continueWatching.filter((entry) => entry.item.media_type === mediaFilter);
+  }, [continueWatching, mediaFilter]);
+
+  const headerTop = insets.top + 8;
+  const heroTopPadding = headerTop + 92;
+
+  const ListHeader = useMemo(
+    () => (
+      <View>
+        <HeroBanner
+          item={heroItem}
+          isLoading={heroLoading}
+          onPress={handleContentPress}
+          onPlay={(item) => handlePlayItem(item)}
+          topPadding={heroTopPadding}
+        />
+
+        {allCoreFailed && (
+          <View style={[styles.errorStateBox, { paddingTop: heroTopPadding + 48 }]}>
+            <Text style={styles.errorStateTitle}>Unable to load catalog</Text>
+            <Text style={styles.errorStateSub}>
+              {trendingQuery.error instanceof Error
+                ? trendingQuery.error.message
+                : 'Please check your internet connection and try again.'}
+            </Text>
+            <Pressable onPress={onRefresh} style={styles.retryBtn}>
+              <Text style={styles.retryBtnText}>Retry</Text>
+            </Pressable>
+          </View>
+        )}
+
+        {filteredContinueWatching.length > 0 && (
+          <View style={styles.cwSection}>
+            <Text style={styles.cwHeaderTitle}>Continue Watching for You</Text>
+            <FlatList
+              horizontal
+              data={filteredContinueWatching}
+              keyExtractor={(entry) => `cw-${entry.item.media_type}-${entry.item.id}`}
+              renderItem={({ item: entry }) => (
+                <ContinueWatchingCard
+                  entry={entry}
+                  onPlay={handleContinuePlay}
+                  onInfo={handleContentPress}
+                  onRemove={removeContinueWatching}
+                />
+              )}
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.cwList}
+              ItemSeparatorComponent={CwSeparator}
+            />
+          </View>
+        )}
+      </View>
+    ),
+    [
+      heroItem,
+      heroLoading,
+      allCoreFailed,
+      trendingQuery.error,
+      onRefresh,
+      handleContentPress,
+      handlePlayItem,
+      heroTopPadding,
+      filteredContinueWatching,
+      handleContinuePlay,
+      removeContinueWatching,
+    ]
+  );
+
+  const renderSection = useCallback(
+    ({ item }: { item: FeedRowDescriptor }) => {
+      if (item.kind === 'acclaimed') {
+        return (
+          <LazyAcclaimedRow
+            title={item.title}
+            mediaFilter={mediaFilter}
+            onContentPress={handleContentPress}
+          />
+        );
+      }
+      if (item.kind === 'curated') {
+        return (
+          <LazyCuratedRow
+            config={item.config}
+            mediaFilter={mediaFilter}
+            onContentPress={handleContentPress}
+          />
+        );
+      }
+      if (item.kind === 'anime') {
+        return <LazyAnimeRow title={item.title} onContentPress={handleContentPress} />;
+      }
+
+      return (
+        <HorizontalSection
+          title={item.title}
+          data={item.data}
+          isLoading={item.isLoading}
+          isError={item.isError}
+          showNumbers={item.showNumbers}
+          showBrandBadges={item.showBrandBadges}
+          onViewAll={item.viewAllSection ? () => handleViewAll(item.viewAllSection!) : undefined}
+          onContentPress={handleContentPress}
+        />
+      );
+    },
+    [mediaFilter, handleContentPress, handleViewAll]
+  );
+
+  const hasActiveFilter = mediaFilter !== 'all' || selectedCategory.id !== 'home';
+
+  const resetFilters = () => {
+    setMediaFilter('all');
+    setSelectedCategory(HOME_CATEGORIES[0]);
+  };
 
   return (
     <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>IMAX</Text>
-        <View style={styles.headerActions}>
-          {/* <Pressable onPress={() => router.push('/(tabs)/downloads')} style={styles.iconButton}>
-            <Download size={24} color="#374151" />
-          </Pressable> */}
-          <Pressable onPress={() => router.push('/(tabs)/search')} style={styles.iconButton}>
-            <Search size={24} color="#374151" />
+      {/* Sticky Netflix translucent top header + filter pills */}
+      <View
+        style={[
+          styles.stickyHeader,
+          { paddingTop: headerTop },
+          scrolledHeader && styles.stickyHeaderSolid,
+        ]}
+      >
+        {!scrolledHeader && (
+          <LinearGradient
+            colors={['rgba(0,0,0,0.88)', 'rgba(0,0,0,0.5)', 'transparent']}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+        )}
+
+        <View style={styles.topRow}>
+          <View style={styles.brandRow}>
+            <NetflixRibbon width={20} height={34} />
+            <Text style={styles.brandLabel}>
+              {mediaFilter === 'tv'
+                ? 'TV Shows'
+                : mediaFilter === 'movie'
+                  ? 'Movies'
+                  : selectedCategory.id !== 'home'
+                    ? selectedCategory.label
+                    : 'For You'}
+            </Text>
+          </View>
+
+          <Pressable
+            onPress={() => router.navigate('/(tabs)/search')}
+            style={({ pressed }) => [styles.searchBtn, pressed && { opacity: 0.7 }]}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Search"
+          >
+            <Search size={23} color="#FFFFFF" strokeWidth={2.2} />
+          </Pressable>
+        </View>
+
+        <View style={styles.pillRow}>
+          {hasActiveFilter && (
+            <Pressable onPress={resetFilters} style={styles.clearPill}>
+              <X size={15} color="#FFFFFF" />
+            </Pressable>
+          )}
+
+          {mediaFilter !== 'movie' && (
+            <Pressable
+              onPress={() => setMediaFilter((prev) => (prev === 'tv' ? 'all' : 'tv'))}
+              style={[styles.pill, mediaFilter === 'tv' && styles.pillActive]}
+            >
+              <Text style={[styles.pillText, mediaFilter === 'tv' && styles.pillTextActive]}>
+                TV Shows
+              </Text>
+            </Pressable>
+          )}
+
+          {mediaFilter !== 'tv' && (
+            <Pressable
+              onPress={() => setMediaFilter((prev) => (prev === 'movie' ? 'all' : 'movie'))}
+              style={[styles.pill, mediaFilter === 'movie' && styles.pillActive]}
+            >
+              <Text style={[styles.pillText, mediaFilter === 'movie' && styles.pillTextActive]}>
+                Movies
+              </Text>
+            </Pressable>
+          )}
+
+          <Pressable
+            onPress={() => setCategoryModalVisible(true)}
+            style={[
+              styles.pill,
+              styles.categoryPill,
+              selectedCategory.id !== 'home' && styles.pillActive,
+            ]}
+          >
+            <Text
+              style={[
+                styles.pillText,
+                selectedCategory.id !== 'home' && styles.pillTextActive,
+              ]}
+            >
+              {selectedCategory.id === 'home' ? 'Categories' : selectedCategory.label}
+            </Text>
+            <ChevronDown
+              size={14}
+              color={selectedCategory.id !== 'home' ? '#000000' : '#E5E5E5'}
+            />
           </Pressable>
         </View>
       </View>
-      <ScrollView
+
+      <FlatList
+        data={feedRows}
+        keyExtractor={(item) => item.key}
+        renderItem={renderSection}
+        ListHeaderComponent={ListHeader}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
-      >
-        {/* Featured Hero Banner */}
-        <HeroBanner
-          item={netflixTop10[0] ?? newReleases[0] ?? null}
-          onPress={handleContentPress}
-          onPlay={handleContentPress}
-        />
+        contentContainerStyle={styles.feedContent}
+        onScroll={handleScroll}
+        scrollEventThrottle={16}
+        initialNumToRender={5}
+        maxToRenderPerBatch={3}
+        windowSize={5}
+        removeClippedSubviews
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor="#E50914"
+            colors={['#E50914']}
+            progressViewOffset={heroTopPadding}
+          />
+        }
+      />
 
-        {/* Top 10 */}
-        <HorizontalSection
-          title="Top 10 This Week"
-          data={netflixTop10}
-          isLoading={netflixLoading}
-          isError={netflixError}
-          onViewAll={() => handleViewAll('netflix-top10')}
-          showNumbers
-          onContentPress={handleContentPress}
-        />
+      <CategoryModal
+        visible={categoryModalVisible}
+        selectedId={selectedCategory.id}
+        onSelect={setSelectedCategory}
+        onClose={() => setCategoryModalVisible(false)}
+      />
 
-        {/* New Releases */}
-        <HorizontalSection
-          title="New Releases"
-          data={newReleases}
-          isLoading={releasesLoading}
-          isError={releasesError}
-          onViewAll={() => handleViewAll('new-releases')}
-          onContentPress={handleContentPress}
+      {playerState.item && (
+        <VideoPlayerModal
+          visible={playerState.visible}
+          onClose={() => setPlayerState((prev) => ({ ...prev, visible: false }))}
+          mediaType={playerState.item.media_type}
+          contentId={playerState.item.id}
+          season={playerState.season}
+          episode={playerState.episode}
+          title={
+            playerState.item.media_type === 'movie'
+              ? playerState.item.title
+              : playerState.item.name || playerState.item.title
+          }
         />
-
-
-        {/* Top 10 K-Drama */}
-        <HorizontalSection
-          title="Top 10 K-Drama"
-          data={kdrama}
-          isLoading={kdramaLoading}
-          isError={kdramaError}
-          onViewAll={() => handleViewAll('kdrama')}
-          showNumbers
-          onContentPress={handleContentPress}
-        />
-
-        {/* Popular Series */}
-        <HorizontalSection
-          title="Popular Series"
-          data={popularSeries}
-          isLoading={seriesLoading}
-          isError={seriesError}
-          onViewAll={() => handleViewAll('popular-series')}
-          onContentPress={handleContentPress}
-        />
-
-        {/* Popular Movies */}
-        <HorizontalSection
-          title="Popular Movies"
-          data={popularMovies}
-          isLoading={moviesLoading}
-          isError={moviesError}
-          onViewAll={() => handleViewAll('popular-movies')}
-          onContentPress={handleContentPress}
-        />
-
-        {/* Top 10 in India */}
-        <HorizontalSection
-          title="Top 10 in India"
-          data={topInIndia}
-          isLoading={indiaLoading}
-          isError={indiaError}
-          onViewAll={() => handleViewAll('top-india')}
-          showNumbers
-          onContentPress={handleContentPress}
-        />
-      </ScrollView>
+      )}
     </View>
-  )
+  );
 }
+
+const CwSeparator = () => <View style={{ width: POSTER_GAP }} />;
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#000000',
   },
-  header: {
+  stickyHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+  },
+  stickyHeaderSolid: {
+    backgroundColor: 'rgba(10, 10, 10, 0.94)',
+  },
+  topRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 12,
-    backgroundColor: '#000000',
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
-  headerTitle: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: '#e50914',
-    letterSpacing: -1,
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
-  headerActions: {
+  brandLabel: {
+    fontSize: 21,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: -0.3,
+  },
+  searchBtn: {
+    padding: 4,
+  },
+  pillRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  iconButton: {
-    padding: 8,
-  },
-  scrollContent: {
-    paddingBottom: 24,
-  },
-  heroBanner: {
-    height: 200,
-    backgroundColor: '#1a1a1a',
-    marginHorizontal: 16,
-    borderRadius: 12,
-    marginBottom: 24,
-    justifyContent: 'flex-end',
-    padding: 16,
-  },
-  heroContent: {
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    padding: 12,
-    borderRadius: 8,
-  },
-  heroTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#ffffff',
-  },
-  heroSubtitle: {
-    fontSize: 14,
-    color: '#a3a3a3',
-    marginTop: 4,
-  },
-  section: {
-    marginBottom: 24,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    marginBottom: 12,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  viewAllButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  viewAllText: {
-    fontSize: 14,
-    color: '#ef4444',
-    fontWeight: '500',
-  },
-  loadingContainer: {
-    paddingVertical: 20,
-    alignItems: 'center',
-  },
-  horizontalList: {
-    paddingHorizontal: 16,
-    gap: 12,
-  },
-  cardContainer: {
-    width: POSTER_WIDTH,
-    position: 'relative',
-  },
-  rankBadge: {
-    position: 'absolute',
-    top: -8,
-    left: -8,
-    zIndex: 10,
-    backgroundColor: '#e50914',
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+  clearPill: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.4)',
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.5,
-    shadowRadius: 4,
-    elevation: 5,
   },
-  rankText: {
-    color: '#ffffff',
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
-  posterContainer: {
-    position: 'relative',
-    width: POSTER_WIDTH,
-    height: POSTER_HEIGHT,
-    borderRadius: 8,
-    overflow: 'hidden',
-  },
-  posterImage: {
-    width: POSTER_WIDTH,
-    height: POSTER_HEIGHT,
-    borderRadius: 8,
-    backgroundColor: '#262626',
-  },
-  gradientOverlay: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: '25%',
-    borderBottomLeftRadius: 8,
-    borderBottomRightRadius: 8,
-  },
-  ratingContainer: {
-    position: 'absolute',
-    bottom: 8,
-    left: 8,
-    flexDirection: 'row',
+  pill: {
+    height: 30,
+    paddingHorizontal: 14,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.38)',
+    justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 4,
+  },
+  categoryPill: {
+    flexDirection: 'row',
     gap: 4,
   },
-  ratingText: {
-    color: '#fbbf24',
-    fontSize: 11,
+  pillActive: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#FFFFFF',
+  },
+  pillText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#E5E5E5',
+  },
+  pillTextActive: {
+    color: '#000000',
+  },
+  feedContent: {
+    paddingBottom: 28,
+  },
+  cwSection: {
+    marginBottom: 24,
+  },
+  cwHeaderTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    paddingHorizontal: 14,
+    marginBottom: 10,
+  },
+  cwList: {
+    paddingHorizontal: 14,
+  },
+  errorStateBox: {
+    paddingHorizontal: 32,
+    paddingBottom: 48,
+    alignItems: 'center',
+  },
+  errorStateTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  errorStateSub: {
+    color: '#A3A3A3',
+    fontSize: 13.5,
+    textAlign: 'center',
+    marginBottom: 18,
+  },
+  retryBtn: {
+    backgroundColor: '#E50914',
+    paddingHorizontal: 22,
+    paddingVertical: 10,
+    borderRadius: 4,
+  },
+  retryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
     fontWeight: '700',
   },
-  cardTitle: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#d4d4d4',
-    marginTop: 8,
-    lineHeight: 16,
-  },
-})
+});

@@ -1,482 +1,605 @@
-import { EpisodeInfo, SeasonInfo, TVSeriesDetails } from '@/api/getProviders';
+import {
+  ContentItem,
+  EpisodeInfo,
+  SeasonInfo,
+  TVSeriesDetails,
+  getImageUrl,
+} from '@/api/getProviders';
+import { buildDownloadId, useLibrary } from '@/hooks/useLibrary';
 import { useSeasonEpisodes } from '@/hooks/useProviders';
-import { ChevronDown, ChevronUp, Download, HardDrive, X } from 'lucide-react-native';
+import { Image } from 'expo-image';
+import { Check, ChevronDown, ChevronUp, Download, HardDrive, X } from 'lucide-react-native';
 import React, { useCallback, useState } from 'react';
 import {
-    ActivityIndicator,
-    Dimensions,
-    FlatList,
-    Image,
-    Modal,
-    SafeAreaView,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  FlatList,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 interface DownloadModalProps {
-    visible: boolean;
-    onClose: () => void;
-    contentId: number;
-    title: string;
-    posterPath?: string;
-    isSeries: boolean;
-    seriesDetails?: TVSeriesDetails | null;
+  visible: boolean;
+  onClose: () => void;
+  contentId: number;
+  title: string;
+  posterPath?: string;
+  isSeries: boolean;
+  seriesDetails?: TVSeriesDetails | null;
+  item?: ContentItem;
 }
 
 type QualityOption = '480p' | '720p' | '1080p';
 
 const QUALITY_OPTIONS: { label: QualityOption; size: string }[] = [
-    { label: '480p', size: '~400 MB' },
-    { label: '720p', size: '~800 MB' },
-    { label: '1080p', size: '~1.5 GB' },
+  { label: '480p', size: '~400 MB' },
+  { label: '720p', size: '~800 MB' },
+  { label: '1080p', size: '~1.5 GB' },
 ];
 
 export default function DownloadModal({
-    visible,
-    onClose,
-    contentId,
-    title,
-    posterPath,
-    isSeries,
-    seriesDetails,
+  visible,
+  onClose,
+  contentId,
+  title,
+  posterPath,
+  isSeries,
+  seriesDetails,
+  item,
 }: DownloadModalProps) {
-    const [selectedQuality, setSelectedQuality] = useState<QualityOption>('720p');
-    const [expandedSeasons, setExpandedSeasons] = useState<Record<number, boolean>>({});
+  const insets = useSafeAreaInsets();
+  const { isDownloaded, addDownload, removeDownload } = useLibrary();
+  const [selectedQuality, setSelectedQuality] = useState<QualityOption>('720p');
+  const [expandedSeasons, setExpandedSeasons] = useState<Record<number, boolean>>({});
 
-    const toggleSeason = useCallback((seasonNumber: number) => {
-        setExpandedSeasons(prev => ({
-            ...prev,
-            [seasonNumber]: !prev[seasonNumber],
-        }));
-    }, []);
+  const toggleSeason = useCallback((seasonNumber: number) => {
+    setExpandedSeasons((prev) => ({
+      ...prev,
+      [seasonNumber]: !prev[seasonNumber],
+    }));
+  }, []);
 
-    const handleDownloadMovie = () => {
-        // TODO: implement actual download logic
-        console.log(`Downloading movie ${contentId} at ${selectedQuality}`);
-        onClose();
-    };
+  const mediaType: 'movie' | 'tv' = isSeries ? 'tv' : 'movie';
+  const resolvedItem: ContentItem = item ?? {
+    id: contentId,
+    title,
+    name: isSeries ? title : undefined,
+    overview: seriesDetails?.overview ?? '',
+    poster_path: posterPath ?? seriesDetails?.poster_path ?? '',
+    backdrop_path: seriesDetails?.backdrop_path,
+    vote_average: seriesDetails?.vote_average ?? 0,
+    vote_count: 0,
+    genre_ids: [],
+    media_type: mediaType,
+  };
+  const activeSizeLabel =
+    QUALITY_OPTIONS.find((opt) => opt.label === selectedQuality)?.size ?? '~800 MB';
 
-    const handleDownloadEpisode = (seasonNum: number, episodeNum: number, episodeName: string) => {
-        // TODO: implement actual download logic
-        console.log(`Downloading S${seasonNum}E${episodeNum} - ${episodeName} at ${selectedQuality}`);
-    };
+  const handleDownloadMovie = () => {
+    if (isDownloaded(contentId, 'movie')) {
+      removeDownload(buildDownloadId(contentId, 'movie'));
+      return;
+    }
+    addDownload({
+      item: resolvedItem,
+      quality: selectedQuality,
+      sizeLabel: activeSizeLabel,
+    });
+  };
 
-    return (
-        <Modal visible={visible} animationType="slide" presentationStyle="fullScreen">
-            <SafeAreaView style={styles.container}>
-                {/* Header */}
-                <View style={styles.header}>
-                    <View style={styles.headerLeft}>
-                        <HardDrive size={22} color="#e50914" />
-                        <Text style={styles.headerTitle}>Download</Text>
+  const handleDownloadEpisode = (
+    seasonNum: number,
+    episodeNum: number,
+    episodeName?: string
+  ) => {
+    if (isDownloaded(contentId, 'tv', seasonNum, episodeNum)) {
+      removeDownload(buildDownloadId(contentId, 'tv', seasonNum, episodeNum));
+      return;
+    }
+    addDownload({
+      item: resolvedItem,
+      quality: selectedQuality,
+      season: seasonNum,
+      episode: episodeNum,
+      episodeName,
+      sizeLabel: activeSizeLabel,
+    });
+  };
+
+  const posterUri = getImageUrl(posterPath, 'w200');
+  const movieQueued = !isSeries && isDownloaded(contentId, 'movie');
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="fullScreen"
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <View
+        style={[
+          styles.container,
+          { paddingTop: insets.top, paddingBottom: insets.bottom },
+        ]}
+      >
+        <View style={styles.header}>
+          <View style={styles.headerLeft}>
+            <HardDrive size={20} color="#E50914" />
+            <Text style={styles.headerTitle}>Download</Text>
+          </View>
+          <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
+            <X size={24} color="#FFFFFF" />
+          </Pressable>
+        </View>
+
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+          <View style={styles.contentHeader}>
+            {posterUri && (
+              <Image
+                source={{ uri: posterUri }}
+                style={styles.poster}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+              />
+            )}
+            <View style={styles.contentInfo}>
+              <Text style={styles.title} numberOfLines={2}>
+                {title}
+              </Text>
+              <Text style={styles.typeText}>{isSeries ? 'TV Series' : 'Movie'}</Text>
+            </View>
+          </View>
+
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Video Quality</Text>
+            <View style={styles.qualityList}>
+              {QUALITY_OPTIONS.map((option) => {
+                const active = selectedQuality === option.label;
+                return (
+                  <Pressable
+                    key={option.label}
+                    style={[styles.qualityItem, active && styles.qualityItemActive]}
+                    onPress={() => setSelectedQuality(option.label)}
+                  >
+                    <View style={[styles.qualityRadio, active && styles.qualityRadioActive]}>
+                      <View
+                        style={[
+                          styles.qualityRadioInner,
+                          active && styles.qualityRadioInnerActive,
+                        ]}
+                      />
                     </View>
-                    <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                        <X size={24} color="#ffffff" />
-                    </TouchableOpacity>
-                </View>
-
-                <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-                    {/* Content Info */}
-                    <View style={styles.contentHeader}>
-                        {posterPath && (
-                            <Image
-                                source={{ uri: `https://image.tmdb.org/t/p/w200${posterPath}` }}
-                                style={styles.poster}
-                                resizeMode="cover"
-                            />
-                        )}
-                        <View style={styles.contentInfo}>
-                            <Text style={styles.title} numberOfLines={2}>{title}</Text>
-                            <Text style={styles.typeText}>{isSeries ? 'TV Series' : 'Movie'}</Text>
-                        </View>
+                    <View>
+                      <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>
+                        {option.label}
+                      </Text>
+                      <Text style={styles.qualitySize}>{option.size}</Text>
                     </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
 
-                    {/* Quality Selector */}
-                    <View style={styles.section}>
-                        <Text style={styles.sectionTitle}>Select Quality</Text>
-                        <View style={styles.qualityList}>
-                            {QUALITY_OPTIONS.map(option => (
-                                <TouchableOpacity
-                                    key={option.label}
-                                    style={[
-                                        styles.qualityItem,
-                                        selectedQuality === option.label && styles.qualityItemActive,
-                                    ]}
-                                    onPress={() => setSelectedQuality(option.label)}
-                                    activeOpacity={0.8}
-                                >
-                                    <View style={styles.qualityRadio}>
-                                        <View style={[
-                                            styles.qualityRadioInner,
-                                            selectedQuality === option.label && styles.qualityRadioInnerActive,
-                                        ]} />
-                                    </View>
-                                    <View>
-                                        <Text style={[
-                                            styles.qualityLabel,
-                                            selectedQuality === option.label && styles.qualityLabelActive,
-                                        ]}>
-                                            {option.label}
-                                        </Text>
-                                        <Text style={styles.qualitySize}>{option.size}</Text>
-                                    </View>
-                                </TouchableOpacity>
-                            ))}
-                        </View>
-                    </View>
+          {!isSeries && (
+            <Pressable
+              style={[styles.downloadButton, movieQueued && styles.queuedButton]}
+              onPress={handleDownloadMovie}
+            >
+              {movieQueued ? (
+                <Check size={20} color="#FFFFFF" />
+              ) : (
+                <Download size={20} color="#FFFFFF" />
+              )}
+              <Text style={styles.downloadButtonText}>
+                {movieQueued ? `Downloaded (${selectedQuality})` : `Download (${selectedQuality})`}
+              </Text>
+            </Pressable>
+          )}
 
-                    {/* Movie Download Button */}
-                    {!isSeries && (
-                        <TouchableOpacity style={styles.downloadButton} onPress={handleDownloadMovie}>
-                            <Download size={20} color="#ffffff" />
-                            <Text style={styles.downloadButtonText}>Download Movie</Text>
-                        </TouchableOpacity>
-                    )}
+          {isSeries && seriesDetails && (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>
+                Seasons & Episodes{' '}
+                <Text style={styles.seasonCount}>
+                  ({seriesDetails.number_of_seasons} Season
+                  {seriesDetails.number_of_seasons !== 1 ? 's' : ''})
+                </Text>
+              </Text>
 
-                    {/* Series Season & Episodes */}
-                    {isSeries && seriesDetails && (
-                        <View style={styles.section}>
-                            <Text style={styles.sectionTitle}>
-                                Seasons & Episodes
-                                <Text style={styles.seasonCount}>
-                                    {' '}{seriesDetails.number_of_seasons} Season{seriesDetails.number_of_seasons !== 1 ? 's' : ''}
-                                </Text>
-                            </Text>
-
-                            {seriesDetails.seasons.map(season => (
-                                <SeasonDownloadList
-                                    key={season.id}
-                                    season={season}
-                                    contentId={contentId}
-                                    expanded={!!expandedSeasons[season.season_number]}
-                                    onToggle={() => toggleSeason(season.season_number)}
-                                    selectedQuality={selectedQuality}
-                                    onDownloadEpisode={handleDownloadEpisode}
-                                />
-                            ))}
-                        </View>
-                    )}
-                </ScrollView>
-            </SafeAreaView>
-        </Modal>
-    );
-}
-
-/* ─── Season Download Sub-component ─── */
-
-interface SeasonDownloadListProps {
-    season: SeasonInfo;
-    contentId: number;
-    expanded: boolean;
-    onToggle: () => void;
-    selectedQuality: QualityOption;
-    onDownloadEpisode: (seasonNum: number, episodeNum: number, episodeName: string) => void;
+              {seriesDetails.seasons.map((season) => (
+                <SeasonDownloadList
+                  key={season.id}
+                  season={season}
+                  contentId={contentId}
+                  expanded={!!expandedSeasons[season.season_number]}
+                  onToggle={() => toggleSeason(season.season_number)}
+                  isEpisodeDownloaded={(seasonNum, episodeNum) =>
+                    isDownloaded(contentId, 'tv', seasonNum, episodeNum)
+                  }
+                  onDownloadEpisode={handleDownloadEpisode}
+                />
+              ))}
+            </View>
+          )}
+        </ScrollView>
+      </View>
+    </Modal>
+  );
 }
 
 function SeasonDownloadList({
-    season,
-    contentId,
-    expanded,
-    onToggle,
-    selectedQuality,
-    onDownloadEpisode,
-}: SeasonDownloadListProps) {
-    const { data: episodes = [], isLoading } = useSeasonEpisodes(contentId, season.season_number);
+  season,
+  contentId,
+  expanded,
+  onToggle,
+  isEpisodeDownloaded,
+  onDownloadEpisode,
+}: {
+  season: SeasonInfo;
+  contentId: number;
+  expanded: boolean;
+  onToggle: () => void;
+  isEpisodeDownloaded: (seasonNum: number, episodeNum: number) => boolean;
+  onDownloadEpisode: (seasonNum: number, episodeNum: number, episodeName?: string) => void;
+}) {
+  const [visibleCount, setVisibleCount] = useState(25);
+  const { data: episodes = [], isLoading } = useSeasonEpisodes(
+    expanded ? contentId : 0,
+    season.season_number
+  );
+  const isLargeSeason = episodes.length > 50;
+  const visibleEpisodes = isLargeSeason ? episodes.slice(0, visibleCount) : episodes;
+  const seasonPosterUri = getImageUrl(season.poster_path, 'w200');
 
-    return (
-        <View style={styles.seasonItem}>
-            <TouchableOpacity style={styles.seasonHeader} onPress={onToggle} activeOpacity={0.8}>
-                <Image
-                    source={{ uri: season.poster_path ? `https://image.tmdb.org/t/p/w200${season.poster_path}` : undefined }}
-                    style={styles.seasonPoster}
-                />
-                <View style={styles.seasonInfo}>
-                    <Text style={styles.seasonName}>{season.name}</Text>
-                    <Text style={styles.episodeCount}>{season.episode_count} Episodes</Text>
-                    {season.air_date && (
-                        <Text style={styles.seasonAirDate}>Aired: {new Date(season.air_date).getFullYear()}</Text>
-                    )}
-                </View>
-                {expanded ? (
-                    <ChevronUp size={20} color="#9ca3af" />
-                ) : (
-                    <ChevronDown size={20} color="#9ca3af" />
+  return (
+    <View style={styles.seasonItem}>
+      <Pressable style={styles.seasonHeader} onPress={onToggle}>
+        {seasonPosterUri ? (
+          <Image
+            source={{ uri: seasonPosterUri }}
+            style={styles.seasonPoster}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+          />
+        ) : (
+          <View style={styles.seasonPoster} />
+        )}
+        <View style={styles.seasonInfo}>
+          <Text style={styles.seasonName}>{season.name}</Text>
+          <Text style={styles.episodeCount}>{season.episode_count} Episodes</Text>
+          {season.air_date && (
+            <Text style={styles.seasonAirDate}>
+              Aired: {new Date(season.air_date).getFullYear()}
+            </Text>
+          )}
+        </View>
+        {expanded ? (
+          <ChevronUp size={20} color="#A3A3A3" />
+        ) : (
+          <ChevronDown size={20} color="#A3A3A3" />
+        )}
+      </Pressable>
+
+      {expanded && (
+        <View style={styles.episodesContainer}>
+          {isLoading ? (
+            <ActivityIndicator size="small" color="#E50914" style={styles.loader} />
+          ) : (
+            <>
+              <FlatList
+                data={visibleEpisodes}
+                renderItem={({ item }) => (
+                  <EpisodeDownloadItem
+                    episode={item}
+                    queued={isEpisodeDownloaded(season.season_number, item.episode_number)}
+                    onDownload={() =>
+                      onDownloadEpisode(season.season_number, item.episode_number, item.name)
+                    }
+                  />
                 )}
-            </TouchableOpacity>
-
-            {expanded && (
-                <View style={styles.episodesContainer}>
-                    {isLoading ? (
-                        <ActivityIndicator size="small" color="#ef4444" style={styles.loader} />
-                    ) : (
-                        <FlatList
-                            data={episodes}
-                            renderItem={({ item }) => (
-                                <EpisodeDownloadItem
-                                    episode={item}
-                                    selectedQuality={selectedQuality}
-                                    onDownload={() =>
-                                        onDownloadEpisode(season.season_number, item.episode_number, item.name)
-                                    }
-                                />
-                            )}
-                            keyExtractor={item => `dl-ep-${item.id}`}
-                            scrollEnabled={false}
-                        />
-                    )}
-                </View>
-            )}
+                keyExtractor={(item) => `dl-ep-${item.id}`}
+                scrollEnabled={false}
+              />
+              {isLargeSeason && visibleCount < episodes.length && (
+                <Pressable
+                  onPress={() => setVisibleCount((c) => c + 25)}
+                  style={styles.showMoreBtn}
+                >
+                  <Text style={styles.showMoreText}>
+                    Show More ({visibleEpisodes.length} of {episodes.length})
+                  </Text>
+                </Pressable>
+              )}
+            </>
+          )}
         </View>
-    );
+      )}
+    </View>
+  );
 }
 
-/* ─── Episode Download Item ─── */
-
-interface EpisodeDownloadItemProps {
-    episode: EpisodeInfo;
-    selectedQuality: QualityOption;
-    onDownload: () => void;
+function EpisodeDownloadItem({
+  episode,
+  queued,
+  onDownload,
+}: {
+  episode: EpisodeInfo;
+  queued: boolean;
+  onDownload: () => void;
+}) {
+  const thumbUri = getImageUrl(episode.still_path, 'w200');
+  return (
+    <View style={styles.episodeItem}>
+      {thumbUri ? (
+        <Image
+          source={{ uri: thumbUri }}
+          style={styles.episodeThumb}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+        />
+      ) : (
+        <View style={styles.episodeThumb} />
+      )}
+      <View style={styles.episodeInfo}>
+        <Text style={styles.episodeNumber}>E{episode.episode_number}</Text>
+        <Text style={styles.episodeName} numberOfLines={1}>
+          {episode.name}
+        </Text>
+        <Text style={styles.episodeOverview} numberOfLines={1}>
+          {episode.overview}
+        </Text>
+      </View>
+      <Pressable
+        style={[styles.episodeDownloadBtn, queued && { backgroundColor: '#E50914' }]}
+        onPress={onDownload}
+      >
+        {queued ? (
+          <Check size={16} color="#FFFFFF" />
+        ) : (
+          <Download size={16} color="#FFFFFF" />
+        )}
+      </Pressable>
+    </View>
+  );
 }
-
-function EpisodeDownloadItem({ episode, selectedQuality, onDownload }: EpisodeDownloadItemProps) {
-    return (
-        <View style={styles.episodeItem}>
-            <Image
-                source={{ uri: episode.still_path ? `https://image.tmdb.org/t/p/w200${episode.still_path}` : undefined }}
-                style={styles.episodeThumb}
-            />
-            <View style={styles.episodeInfo}>
-                <Text style={styles.episodeNumber}>E{episode.episode_number}</Text>
-                <Text style={styles.episodeName} numberOfLines={1}>{episode.name}</Text>
-                <Text style={styles.episodeOverview} numberOfLines={1}>{episode.overview}</Text>
-            </View>
-            <TouchableOpacity style={styles.episodeDownloadBtn} onPress={onDownload} activeOpacity={0.7}>
-                <Download size={18} color="#ffffff" />
-            </TouchableOpacity>
-        </View>
-    );
-}
-
-const { width } = Dimensions.get('window');
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#000000',
-    },
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-        borderBottomWidth: 1,
-        borderBottomColor: '#1f2937',
-    },
-    headerLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-    },
-    headerTitle: {
-        fontSize: 20,
-        fontWeight: '700',
-        color: '#ffffff',
-    },
-    closeBtn: {
-        padding: 4,
-    },
-    scrollContent: {
-        padding: 16,
-        paddingBottom: 40,
-    },
-    contentHeader: {
-        flexDirection: 'row',
-        gap: 16,
-        marginBottom: 24,
-    },
-    poster: {
-        width: 80,
-        height: 120,
-        borderRadius: 8,
-        backgroundColor: '#374151',
-    },
-    contentInfo: {
-        flex: 1,
-        justifyContent: 'center',
-    },
-    title: {
-        fontSize: 20,
-        fontWeight: '700',
-        color: '#ffffff',
-        marginBottom: 6,
-    },
-    typeText: {
-        fontSize: 14,
-        color: '#9ca3af',
-    },
-    section: {
-        marginBottom: 24,
-    },
-    sectionTitle: {
-        fontSize: 18,
-        fontWeight: '700',
-        color: '#ffffff',
-        marginBottom: 14,
-    },
-    seasonCount: {
-        fontSize: 14,
-        fontWeight: '400',
-        color: '#9ca3af',
-    },
-    qualityList: {
-        gap: 10,
-    },
-    qualityItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 14,
-        backgroundColor: '#1f2937',
-        padding: 14,
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: '#1f2937',
-    },
-    qualityItemActive: {
-        borderColor: '#e50914',
-        backgroundColor: '#1f2937',
-    },
-    qualityRadio: {
-        width: 22,
-        height: 22,
-        borderRadius: 100,
-        borderWidth: 2,
-        borderColor: '#6b7280',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    qualityRadioInner: {
-        width: 12,
-        height: 12,
-        borderRadius: 100,
-        backgroundColor: 'transparent',
-    },
-    qualityRadioInnerActive: {
-        borderRadius: 100,
-        backgroundColor: '#e50914',
-    },
-    qualityLabel: {
-        fontSize: 16,
-        fontWeight: '600',
-        color: '#d1d5db',
-    },
-    qualityLabelActive: {
-        color: '#ffffff',
-    },
-    qualitySize: {
-        fontSize: 12,
-        color: '#6b7280',
-        marginTop: 2,
-    },
-    downloadButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#e50914',
-        paddingVertical: 14,
-        borderRadius: 10,
-        gap: 8,
-        marginBottom: 24,
-    },
-    downloadButtonText: {
-        color: '#ffffff',
-        fontWeight: '700',
-        fontSize: 16,
-    },
-    seasonItem: {
-        marginBottom: 12,
-    },
-    seasonHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#1f2937',
-        borderRadius: 10,
-        padding: 12,
-        gap: 12,
-    },
-    seasonPoster: {
-        width: 50,
-        height: 75,
-        borderRadius: 6,
-        backgroundColor: '#374151',
-    },
-    seasonInfo: {
-        flex: 1,
-    },
-    seasonName: {
-        fontSize: 15,
-        fontWeight: '600',
-        color: '#ffffff',
-    },
-    episodeCount: {
-        fontSize: 13,
-        color: '#9ca3af',
-        marginTop: 2,
-    },
-    seasonAirDate: {
-        fontSize: 12,
-        color: '#6b7280',
-        marginTop: 4,
-    },
-    episodesContainer: {
-        marginTop: 8,
-    },
-    loader: {
-        paddingVertical: 16,
-    },
-    episodeItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        padding: 10,
-        backgroundColor: '#111827',
-        borderRadius: 8,
-        marginBottom: 8,
-        gap: 10,
-    },
-    episodeThumb: {
-        width: 80,
-        height: 45,
-        borderRadius: 4,
-        backgroundColor: '#374151',
-    },
-    episodeInfo: {
-        flex: 1,
-    },
-    episodeNumber: {
-        fontSize: 11,
-        color: '#9ca3af',
-        fontWeight: '600',
-    },
-    episodeName: {
-        fontSize: 13,
-        fontWeight: '600',
-        color: '#ffffff',
-        marginTop: 1,
-    },
-    episodeOverview: {
-        fontSize: 11,
-        color: '#6b7280',
-        marginTop: 2,
-    },
-    episodeDownloadBtn: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        backgroundColor: '#374151',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
+  container: {
+    flex: 1,
+    backgroundColor: '#000000',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#242424',
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  headerTitle: {
+    fontSize: 19,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  closeBtn: {
+    padding: 4,
+  },
+  scrollContent: {
+    padding: 14,
+    paddingBottom: 40,
+  },
+  contentHeader: {
+    flexDirection: 'row',
+    gap: 14,
+    marginBottom: 22,
+  },
+  poster: {
+    width: 74,
+    height: 110,
+    borderRadius: 5,
+    backgroundColor: '#1C1C1C',
+  },
+  contentInfo: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  title: {
+    fontSize: 19,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginBottom: 4,
+  },
+  typeText: {
+    fontSize: 13.5,
+    color: '#A3A3A3',
+  },
+  section: {
+    marginBottom: 22,
+  },
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginBottom: 12,
+  },
+  seasonCount: {
+    fontSize: 14,
+    fontWeight: '400',
+    color: '#8C8C8C',
+  },
+  qualityList: {
+    gap: 8,
+  },
+  qualityItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    backgroundColor: '#171717',
+    padding: 13,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#242424',
+  },
+  qualityItemActive: {
+    borderColor: '#E50914',
+  },
+  qualityRadio: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: '#737373',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qualityRadioActive: {
+    borderColor: '#E50914',
+  },
+  qualityRadioInner: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'transparent',
+  },
+  qualityRadioInnerActive: {
+    backgroundColor: '#E50914',
+  },
+  qualityLabel: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#D4D4D4',
+  },
+  qualityLabelActive: {
+    color: '#FFFFFF',
+  },
+  qualitySize: {
+    fontSize: 12,
+    color: '#8C8C8C',
+    marginTop: 2,
+  },
+  downloadButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#E50914',
+    paddingVertical: 13,
+    borderRadius: 4,
+    gap: 8,
+    marginBottom: 22,
+  },
+  queuedButton: {
+    backgroundColor: '#262626',
+  },
+  downloadButtonText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 15,
+  },
+  seasonItem: {
+    marginBottom: 12,
+  },
+  seasonHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#171717',
+    borderRadius: 6,
+    padding: 10,
+    gap: 12,
+  },
+  seasonPoster: {
+    width: 48,
+    height: 72,
+    borderRadius: 4,
+    backgroundColor: '#262626',
+  },
+  seasonInfo: {
+    flex: 1,
+  },
+  seasonName: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+  episodeCount: {
+    fontSize: 13,
+    color: '#A3A3A3',
+    marginTop: 2,
+  },
+  seasonAirDate: {
+    fontSize: 12,
+    color: '#737373',
+    marginTop: 3,
+  },
+  episodesContainer: {
+    marginTop: 8,
+  },
+  loader: {
+    paddingVertical: 16,
+  },
+  episodeItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 10,
+    backgroundColor: '#121212',
+    borderRadius: 6,
+    marginBottom: 8,
+    gap: 10,
+  },
+  episodeThumb: {
+    width: 82,
+    height: 46,
+    borderRadius: 4,
+    backgroundColor: '#262626',
+  },
+  episodeInfo: {
+    flex: 1,
+  },
+  episodeNumber: {
+    fontSize: 11,
+    color: '#A3A3A3',
+    fontWeight: '600',
+  },
+  episodeName: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    marginTop: 1,
+  },
+  episodeOverview: {
+    fontSize: 11,
+    color: '#737373',
+    marginTop: 2,
+  },
+  episodeDownloadBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#262626',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  showMoreBtn: {
+    backgroundColor: '#1A1A1A',
+    borderRadius: 6,
+    paddingVertical: 10,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  showMoreText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
 });

@@ -1,617 +1,624 @@
-import { ContentItem } from '@/api/getProviders';
-import { useSearchContent, useTrending } from '@/hooks/useProviders';
-import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
-import { Calendar, Clock, Film, Search, Star, TrendingUp, Tv, X } from 'lucide-react-native';
-import React, { useCallback, useMemo, useState } from 'react';
+import { ContentItem, getImageUrl } from '@/api/getProviders';
+import { NetflixRibbon } from '@/components/NetflixBrand';
+import { useLibrary } from '@/hooks/useLibrary';
 import {
-    ActivityIndicator,
-    Dimensions,
-    FlatList,
-    Image,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View
+  usePopularAnime,
+  usePopularKDramas,
+  usePopularMovies,
+  usePopularSeries,
+  useSearchContent,
+  useTrending,
+} from '@/hooks/useProviders';
+import { Image } from 'expo-image';
+import { useRouter } from 'expo-router';
+import { ArrowLeft, Check, Plus, Search, X } from 'lucide-react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Dimensions,
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const { width } = Dimensions.get('window');
-const ITEM_WIDTH = (width - 48) / 3; // 3 columns with padding
-const POSTER_WIDTH = (width - 48) / 3;
-const POSTER_HEIGHT = POSTER_WIDTH * 1.5;
+const GRID_GAP = 8;
+const GRID_PADDING = 14;
+const GRID_ITEM_WIDTH = Math.floor((width - GRID_PADDING * 2 - GRID_GAP * 2) / 3);
+const GRID_ITEM_HEIGHT = Math.round(GRID_ITEM_WIDTH * 1.5);
 
-// Custom debounce function
-function debounce<T extends (...args: any[]) => void>(func: T, wait: number): (...args: Parameters<T>) => void {
-    let timeout: number | null = null;
-    return function executedFunction(...args: Parameters<T>) {
-        const later = () => {
-            timeout = null;
-            func(...args);
-        };
-        if (timeout) clearTimeout(timeout);
-        timeout = window.setTimeout(later, wait);
-    };
-}
+type BrowseFilter = 'trending' | 'movies' | 'tv' | 'kdrama' | 'anime';
 
-// Content card component for trending section
-function ContentCard({ item, onPress }: {
-    item: ContentItem;
-    onPress?: () => void;
+const BROWSE_FILTERS: { key: BrowseFilter; label: string }[] = [
+  { key: 'trending', label: 'Trending' },
+  { key: 'movies', label: 'Movies' },
+  { key: 'tv', label: 'TV Shows' },
+  { key: 'kdrama', label: 'K-Drama' },
+  { key: 'anime', label: 'Anime' },
+];
+
+const PosterGridCard = React.memo(function PosterGridCard({
+  item,
+  showBadge = false,
+  inMyList = false,
+  onToggleMyList,
+  onPress,
+}: {
+  item: ContentItem;
+  showBadge?: boolean;
+  inMyList?: boolean;
+  onToggleMyList: (item: ContentItem) => void;
+  onPress: (item: ContentItem) => void;
 }) {
-    const baseUrl = "https://image.tmdb.org/t/p/w200";
-    const title = item.media_type === 'movie' ? item.title : item.name;
+  const posterUri = getImageUrl(item.poster_path, 'w342');
+  const title = item.media_type === 'movie' ? item.title : item.name || item.title;
 
-    return (
-        <TouchableOpacity style={styles.cardContainer} activeOpacity={0.8} onPress={onPress}>
-            {/* Poster with Gradient Overlay */}
-            <View style={styles.posterContainer}>
-                <Image
-                    source={{ uri: item.poster_path ? baseUrl + item.poster_path : undefined }}
-                    style={styles.cardPosterImage}
-                    resizeMode="cover"
-                />
-
-                {/* Gradient Overlay - Bottom to Top (25% height) */}
-                <LinearGradient
-                    colors={['transparent', 'rgba(0,0,0,0.85)']}
-                    locations={[0.75, 1]}
-                    style={styles.gradientOverlay}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 0, y: 1 }}
-                />
-
-                {/* Rating - Bottom Left */}
-                <View style={styles.ratingContainer}>
-                    <Star size={12} color="#fbbf24" fill="#fbbf24" />
-                    <Text style={styles.ratingText}>
-                        {item.vote_average.toFixed(1)}
-                    </Text>
-                </View>
-            </View>
-
-            {/* Title */}
-            <Text style={styles.cardTitle} numberOfLines={2}>
-                {title}
+  return (
+    <View style={styles.gridCard}>
+      <Pressable
+        onPress={() => onPress(item)}
+        style={({ pressed }) => [styles.gridFill, pressed && { opacity: 0.8 }]}
+      >
+        {posterUri ? (
+          <Image
+            source={{ uri: posterUri }}
+            style={styles.gridPoster}
+            contentFit="cover"
+            transition={120}
+            cachePolicy="memory-disk"
+          />
+        ) : (
+          <View style={[styles.gridPoster, styles.gridFallback]}>
+            <Text style={styles.gridFallbackText} numberOfLines={3}>
+              {title}
             </Text>
-        </TouchableOpacity>
-    );
-}
+          </View>
+        )}
+        {showBadge && (
+          <View style={styles.cardBadge}>
+            <NetflixRibbon width={10} height={16} />
+          </View>
+        )}
+      </Pressable>
+
+      <Pressable
+        onPress={() => onToggleMyList(item)}
+        hitSlop={8}
+        style={[styles.myListBtn, inMyList && styles.myListBtnActive]}
+      >
+        {inMyList ? (
+          <Check size={13} color="#FFFFFF" strokeWidth={2.8} />
+        ) : (
+          <Plus size={14} color="#FFFFFF" strokeWidth={2.5} />
+        )}
+      </Pressable>
+    </View>
+  );
+});
 
 export default function SearchScreen() {
-    const router = useRouter();
-    const [query, setQuery] = useState('');
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const {
+    recentSearches,
+    addRecentSearch,
+    removeRecentSearch,
+    clearRecentSearches,
+    isInMyList,
+    toggleMyList,
+    recordView,
+  } = useLibrary();
 
-    // Recent searches state
-    const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [inputText, setInputText] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [browseFilter, setBrowseFilter] = useState<BrowseFilter>('trending');
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    // TanStack Query hooks
-    const {
-        data: searchData,
-        isLoading: searchLoading,
-        isError: searchError,
-        error: searchErrorMsg,
-        fetchNextPage,
-        hasNextPage,
-        isFetchingNextPage,
-        refetch
-    } = useSearchContent(query);
+  useEffect(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      const trimmed = inputText.trim();
+      setDebouncedQuery(trimmed);
+      if (trimmed.length >= 2) {
+        addRecentSearch(trimmed);
+      }
+    }, 350);
 
-    const {
-        data: trending = [],
-        isLoading: trendingLoading,
-        isError: trendingError
-    } = useTrending('week');
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, [inputText, addRecentSearch]);
 
-    // Flatten search results
-    const results = useMemo(() => {
-        return searchData?.pages.flatMap(page => page.items) || [];
-    }, [searchData]);
+  const {
+    data: searchData,
+    isLoading: searchLoading,
+    isError: searchError,
+    error: searchErrorMsg,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    refetch,
+  } = useSearchContent(debouncedQuery);
 
-    const addRecentSearch = useCallback((searchQuery: string) => {
-        if (!searchQuery.trim()) return;
+  const trendingQuery = useTrending('week');
+  const moviesQuery = usePopularMovies();
+  const seriesQuery = usePopularSeries();
+  const kdramaQuery = usePopularKDramas();
+  const animeQuery = usePopularAnime();
 
-        setRecentSearches(prev => {
-            // Remove if already exists, add to front, keep max 10
-            const filtered = prev.filter(s => s.toLowerCase() !== searchQuery.toLowerCase());
-            return [searchQuery, ...filtered].slice(0, 10);
-        });
-    }, []);
+  const browseData = useMemo(() => {
+    switch (browseFilter) {
+      case 'movies':
+        return {
+          title: 'Popular Movies',
+          items: moviesQuery.data ?? [],
+          isLoading: moviesQuery.isLoading,
+          isError: moviesQuery.isError,
+          refetch: moviesQuery.refetch,
+        };
+      case 'tv':
+        return {
+          title: 'Popular TV Shows',
+          items: seriesQuery.data ?? [],
+          isLoading: seriesQuery.isLoading,
+          isError: seriesQuery.isError,
+          refetch: seriesQuery.refetch,
+        };
+      case 'kdrama':
+        return {
+          title: 'Popular K-Dramas',
+          items: kdramaQuery.data ?? [],
+          isLoading: kdramaQuery.isLoading,
+          isError: kdramaQuery.isError,
+          refetch: kdramaQuery.refetch,
+        };
+      case 'anime':
+        return {
+          title: 'Popular Anime',
+          items: animeQuery.data ?? [],
+          isLoading: animeQuery.isLoading,
+          isError: animeQuery.isError,
+          refetch: animeQuery.refetch,
+        };
+      default:
+        return {
+          title: 'Trending Movies & TV',
+          items: trendingQuery.data ?? [],
+          isLoading: trendingQuery.isLoading,
+          isError: trendingQuery.isError,
+          refetch: trendingQuery.refetch,
+        };
+    }
+  }, [
+    browseFilter,
+    trendingQuery.data,
+    trendingQuery.isLoading,
+    trendingQuery.isError,
+    trendingQuery.refetch,
+    moviesQuery.data,
+    moviesQuery.isLoading,
+    moviesQuery.isError,
+    moviesQuery.refetch,
+    seriesQuery.data,
+    seriesQuery.isLoading,
+    seriesQuery.isError,
+    seriesQuery.refetch,
+    kdramaQuery.data,
+    kdramaQuery.isLoading,
+    kdramaQuery.isError,
+    kdramaQuery.refetch,
+    animeQuery.data,
+    animeQuery.isLoading,
+    animeQuery.isError,
+    animeQuery.refetch,
+  ]);
 
-    const removeRecentSearch = useCallback((searchQuery: string) => {
-        setRecentSearches(prev => prev.filter(s => s !== searchQuery));
-    }, []);
-
-    const clearRecentSearches = useCallback(() => {
-        setRecentSearches([]);
-    }, []);
-
-    const performSearch = useCallback((searchQuery: string) => {
-        if (searchQuery.trim()) {
-            addRecentSearch(searchQuery);
-        }
-    }, [addRecentSearch]);
-
-    const debouncedSearch = useMemo(
-        () => debounce((searchQuery: string) => {
-            setQuery(searchQuery);
-            if (searchQuery.trim()) {
-                addRecentSearch(searchQuery);
-            }
-        }, 500),
-        [addRecentSearch]
+  const results = useMemo(() => {
+    const items = searchData?.pages.flatMap((page) => page.items) ?? [];
+    return Array.from(
+      new Map(items.map((item) => [`${item.media_type}-${item.id}`, item])).values()
     );
+  }, [searchData]);
 
-    const handleSearch = useCallback((text: string) => {
-        setQuery(text); // Update query immediately for UI responsiveness
-        debouncedSearch(text);
-    }, [debouncedSearch]);
+  const handleContentPress = useCallback(
+    (item: ContentItem) => {
+      recordView(item);
+      router.push({
+        pathname: '/ContentDetail',
+        params: { content: JSON.stringify(item) },
+      });
+    },
+    [recordView, router]
+  );
 
-    const handleRecentSearchPress = useCallback((searchQuery: string) => {
-        setQuery(searchQuery);
-        addRecentSearch(searchQuery);
-    }, [addRecentSearch]);
+  const handleRecentPress = useCallback((term: string) => {
+    setInputText(term);
+    setDebouncedQuery(term);
+  }, []);
 
-    const handleContentPress = useCallback((item: ContentItem) => {
-        router.push({
-            pathname: '/ContentDetail',
-            params: { content: JSON.stringify(item) }
-        });
-    }, [router]);
+  const showSearchResults = debouncedQuery.length > 0;
 
-    const renderSearchResult = useCallback(({ item }: { item: ContentItem }) => {
-        const baseUrl = "https://image.tmdb.org/t/p/w200";
-        const title = item.media_type === 'movie' ? item.title : item.name;
-        const date = item.media_type === 'movie' ? item.release_date : item.first_air_date;
+  return (
+    <View style={[styles.container, { paddingTop: insets.top + 6 }]}>
+      {/* Netflix Search Header */}
+      <View style={styles.topBar}>
+        <Pressable onPress={() => router.back()} hitSlop={10} style={styles.backBtn}>
+          <ArrowLeft size={24} color="#FFFFFF" />
+        </Pressable>
 
-        return (
-            <TouchableOpacity
-                style={styles.resultItem}
-                activeOpacity={0.7}
-                onPress={() => handleContentPress(item)}
+        <View style={styles.searchBar}>
+          <Search size={18} color="#9CA3AF" />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Search shows, movies..."
+            placeholderTextColor="#8C8C8C"
+            value={inputText}
+            onChangeText={setInputText}
+            returnKeyType="search"
+            autoCorrect={false}
+          />
+          {inputText.length > 0 && (
+            <Pressable
+              onPress={() => {
+                setInputText('');
+                setDebouncedQuery('');
+              }}
+              hitSlop={8}
             >
-                <Image
-                    source={{ uri: item.poster_path ? baseUrl + item.poster_path : undefined }}
-                    style={styles.posterImage}
-                    resizeMode="cover"
-                />
-                <View style={styles.resultContent}>
-                    <View style={styles.resultHeader}>
-                        <Text style={styles.resultTitle} numberOfLines={2}>
-                            {title}
-                        </Text>
-                        {item.media_type === 'movie' ? (
-                            <Film size={16} color="#9ca3af" />
-                        ) : (
-                            <Tv size={16} color="#9ca3af" />
-                        )}
-                    </View>
-                    <Text style={styles.resultOverview} numberOfLines={2}>
-                        {item.overview}
-                    </Text>
-                    <View style={styles.resultMeta}>
-                        <View style={styles.metaItem}>
-                            <Star size={14} color="#f59e0b" />
-                            <Text style={styles.metaText}>{item.vote_average.toFixed(1)}</Text>
-                        </View>
-                        <View style={styles.metaItem}>
-                            <Calendar size={14} color="#9ca3af" />
-                            <Text style={styles.metaText}>{date?.split('-')[0] || 'N/A'}</Text>
-                        </View>
-                    </View>
-                </View>
-            </TouchableOpacity>
-        );
-    }, []);
-
-    // Show search results if query exists
-    const showSearchResults = query.trim().length > 0;
-    return (
-        <View style={styles.container}>
-            {/* Header */}
-            <View style={styles.header}>
-                <Text style={styles.headerTitle}>IMAX</Text>
-                <TouchableOpacity onPress={() => router.back()} style={styles.closeButton}>
-                    <X size={24} color="#9ca3af" />
-                </TouchableOpacity>
-            </View>
-            {/* Search Input */}
-            <View style={styles.searchContainer}>
-                <Search size={20} color="#9ca3af" style={styles.searchIcon} />
-                <TextInput
-                    style={styles.searchInput}
-                    placeholder="Search movies, TV shows..."
-                    placeholderTextColor="#9ca3af"
-                    value={query}
-                    onChangeText={handleSearch}
-                    autoFocus
-                    returnKeyType="search"
-                    // onSubmitEditing={() => {
-                    //     if (query.trim()) {
-                    //         setQuery(query);
-                    //         addRecentSearch(query);
-                    //     }
-                    // }}
-                />
-                {query.length > 0 && (
-                    <TouchableOpacity onPress={() => handleSearch('')} style={styles.clearButton}>
-                        <X size={18} color="#9ca3af" />
-                    </TouchableOpacity>
-                )}
-            </View>
-
-            {/* Content */}
-            {showSearchResults ? (
-                // Search Results
-                searchLoading && results.length === 0 ? (
-                    <View style={styles.centerContainer}>
-                        <ActivityIndicator size="large" color="#ef4444" />
-                        <Text style={styles.loadingText}>Searching...</Text>
-                    </View>
-                ) : searchError ? (
-                    <View style={styles.centerContainer}>
-                        <Text style={styles.errorText}>
-                            {searchErrorMsg instanceof Error ? searchErrorMsg.message : 'Search failed'}
-                        </Text>
-                        <TouchableOpacity
-                            onPress={() => refetch()}
-                            style={styles.retryButton}
-                        >
-                            <Text style={styles.retryText}>Try Again</Text>
-                        </TouchableOpacity>
-                    </View>
-                ) : results.length === 0 ? (
-                    <View style={styles.centerContainer}>
-                        <Text style={styles.emptyText}>No results found for "{query}"</Text>
-                    </View>
-                ) : (
-                    <FlatList
-                        data={results}
-                        renderItem={renderSearchResult}
-                        keyExtractor={(item) => `search-${item.id}-${item.media_type}`}
-                        contentContainerStyle={styles.listContent}
-                        onEndReached={() => {
-                            if (hasNextPage && !isFetchingNextPage) {
-                                fetchNextPage();
-                            }
-                        }}
-                        onEndReachedThreshold={0.5}
-                        ListFooterComponent={
-                            isFetchingNextPage ? (
-                                <View style={styles.loadingMoreContainer}>
-                                <ActivityIndicator size="small" color="#ef4444" />
-                                <Text style={styles.loadingMoreText}>Loading more...</Text>
-                                </View>
-                            ) : null
-                        }
-                    />
-                )
-            ) : (
-                // Default View - Recent Searches & Trending
-                <ScrollView
-                    style={styles.scrollContainer}
-                    showsVerticalScrollIndicator={false}
-                >
-                    {/* Recent Searches */}
-                    {recentSearches.length > 0 && (
-                        <View style={styles.section}>
-                            <View style={styles.sectionHeader}>
-                                <View style={styles.sectionTitleContainer}>
-                                    <Clock size={18} color="#9ca3af" />
-                                    <Text style={styles.sectionTitle}>Recent Searches</Text>
-                                </View>
-                                <TouchableOpacity onPress={clearRecentSearches}>
-                                    <Text style={styles.clearText}>Clear</Text>
-                                </TouchableOpacity>
-                            </View>
-                            <View style={styles.recentSearchesContainer}>
-                                {recentSearches.map((searchQuery, index) => (
-                                    <View key={index} style={styles.recentSearchItem}>
-                                        <TouchableOpacity
-                                            style={styles.recentSearchButton}
-                                            onPress={() => handleRecentSearchPress(searchQuery)}
-                                        >
-                                            <Text style={styles.recentSearchText}>{searchQuery}</Text>
-                                        </TouchableOpacity>
-                                        <TouchableOpacity
-                                            onPress={() => removeRecentSearch(searchQuery)}
-                                            style={styles.removeButton}
-                                        >
-                                            <X size={14} color="#9ca3af" />
-                                        </TouchableOpacity>
-                                    </View>
-                                ))}
-                            </View>
-                        </View>
-                    )}
-
-
-                    {/* Trending Now */}
-                    <View style={styles.section}>
-                        <View style={[styles.sectionTitleContainer, { paddingHorizontal: 16, marginBottom: 12 }]}>
-                            <TrendingUp size={18} color="#ef4444" />
-                            <Text style={styles.sectionTitle}>Trending Now</Text>
-                        </View>
-
-                        {trendingLoading ? (
-                            <View style={styles.trendingLoadingContainer}>
-                                <ActivityIndicator size="small" color="#ef4444" />
-                            </View>
-                        ) : trendingError ? (
-                            <View style={styles.centerContainer}>
-                                <Text style={styles.errorText}>Failed to load trending content</Text>
-                            </View>
-                        ) : (
-                            <View style={styles.trendingGrid}>
-                                {trending.slice(0, 10).map((item) => (
-                                    <ContentCard
-                                        key={`trending-${item.id}`}
-                                        item={item}
-                                        onPress={() => handleContentPress(item)}
-                                    />
-                                ))}
-                            </View>
-                        )}
-                    </View>
-                </ScrollView>
-            )}
+              <X size={18} color="#9CA3AF" />
+            </Pressable>
+          )}
         </View>
-    );
+      </View>
+
+      {showSearchResults ? (
+        searchLoading && results.length === 0 ? (
+          <View style={styles.centerState}>
+            <ActivityIndicator size="large" color="#E50914" />
+          </View>
+        ) : searchError ? (
+          <View style={styles.centerState}>
+            <Text style={styles.errorText}>
+              {searchErrorMsg instanceof Error ? searchErrorMsg.message : 'Search failed'}
+            </Text>
+            <Pressable onPress={() => refetch()} style={styles.retryBtn}>
+              <Text style={styles.retryText}>Try Again</Text>
+            </Pressable>
+          </View>
+        ) : results.length === 0 ? (
+          <View style={styles.centerState}>
+            <Text style={styles.emptyTitle}>Oh darn. We don&apos;t have that.</Text>
+            <Text style={styles.emptySubtitle}>
+              Try searching for another movie, show, or actor.
+            </Text>
+          </View>
+        ) : (
+          <FlatList
+            data={results}
+            numColumns={3}
+            keyExtractor={(item) => `search-${item.media_type}-${item.id}`}
+            renderItem={({ item }) => (
+              <PosterGridCard
+                item={item}
+                inMyList={isInMyList(item.id, item.media_type)}
+                onToggleMyList={toggleMyList}
+                onPress={handleContentPress}
+              />
+            )}
+            ListHeaderComponent={<Text style={styles.resultsHeader}>Top Results</Text>}
+            columnWrapperStyle={styles.gridColumnWrap}
+            contentContainerStyle={styles.gridList}
+            showsVerticalScrollIndicator={false}
+            removeClippedSubviews
+            onEndReached={() => {
+              if (hasNextPage && !isFetchingNextPage) {
+                fetchNextPage();
+              }
+            }}
+            onEndReachedThreshold={0.4}
+            ListFooterComponent={
+              isFetchingNextPage ? (
+                <View style={styles.footerLoader}>
+                  <ActivityIndicator size="small" color="#E50914" />
+                </View>
+              ) : undefined
+            }
+          />
+        )
+      ) : (
+        <FlatList
+          data={browseData.items}
+          numColumns={3}
+          keyExtractor={(item) => `browse-${browseFilter}-${item.media_type}-${item.id}`}
+          renderItem={({ item, index }) => (
+            <PosterGridCard
+              item={item}
+              showBadge={index % 4 === 0}
+              inMyList={isInMyList(item.id, item.media_type)}
+              onToggleMyList={toggleMyList}
+              onPress={handleContentPress}
+            />
+          )}
+          columnWrapperStyle={styles.gridColumnWrap}
+          contentContainerStyle={styles.gridList}
+          showsVerticalScrollIndicator={false}
+          removeClippedSubviews
+          ListHeaderComponent={
+            <View>
+              {recentSearches.length > 0 && (
+                <View style={styles.recentSection}>
+                  <View style={styles.recentHeader}>
+                    <Text style={styles.sectionHeading}>Recent Searches</Text>
+                    <Pressable onPress={clearRecentSearches} hitSlop={8}>
+                      <Text style={styles.clearLink}>Clear</Text>
+                    </Pressable>
+                  </View>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.recentChips}
+                  >
+                    {recentSearches.map((term) => (
+                      <View key={term} style={styles.recentChip}>
+                        <Pressable onPress={() => handleRecentPress(term)}>
+                          <Text style={styles.recentChipText}>{term}</Text>
+                        </Pressable>
+                        <Pressable onPress={() => removeRecentSearch(term)} hitSlop={6}>
+                          <X size={13} color="#A3A3A3" />
+                        </Pressable>
+                      </View>
+                    ))}
+                  </ScrollView>
+                </View>
+              )}
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterPillsRow}
+              >
+                {BROWSE_FILTERS.map((f) => {
+                  const active = f.key === browseFilter;
+                  return (
+                    <Pressable
+                      key={f.key}
+                      onPress={() => setBrowseFilter(f.key)}
+                      style={[styles.filterPill, active && styles.filterPillActive]}
+                    >
+                      <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
+                        {f.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              <Text style={styles.resultsHeader}>{browseData.title}</Text>
+            </View>
+          }
+          ListEmptyComponent={
+            browseData.isLoading ? (
+              <View style={styles.centerMini}>
+                <ActivityIndicator size="large" color="#E50914" />
+              </View>
+            ) : browseData.isError ? (
+              <View style={styles.centerMini}>
+                <Text style={styles.errorText}>Unable to load titles.</Text>
+                <Pressable onPress={() => browseData.refetch()} style={styles.retryBtn}>
+                  <Text style={styles.retryText}>Retry</Text>
+                </Pressable>
+              </View>
+            ) : undefined
+          }
+        />
+      )}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#000000',
-    },
-    header: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 16,
-        paddingTop: 16,
-        paddingBottom: 12,
-        backgroundColor: '#000000',
-    },
-    headerTitle: {
-        fontSize: 28,
-    fontWeight: '900',
-    color: '#e50914',
-    letterSpacing: -1,
-    },
-    closeButton: {
-        padding: 4,
-    },
-    clearButton: {
-        padding: 4,
-    },
-    searchContainer: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#1f2937',
-        margin: 16,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: '#374151',
-    },
-    searchIcon: {
-        marginRight: 8,
-    },
-    searchInput: {
-        flex: 1,
-        fontSize: 16,
-        color: '#ffffff',
-        paddingVertical: 0,
-    },
-    scrollContainer: {
-        flex: 1,
-    },
-    section: {
-        marginBottom: 24,
-    },
-    sectionHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 16,
-        marginBottom: 12,
-    },
-    sectionTitleContainer: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    sectionTitle: {
-        fontSize: 18,
-        fontWeight: '700',
-        color: '#ffffff',
-        marginLeft: 8,
-    },
-    clearText: {
-        fontSize: 14,
-        color: '#ef4444',
-        fontWeight: '500',
-    },
-    recentSearchesContainer: {
-        paddingHorizontal: 16,
-    },
-    recentSearchItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingVertical: 10,
-        borderBottomWidth: 1,
-        borderBottomColor: '#1f2937',
-    },
-    recentSearchButton: {
-        flex: 1,
-    },
-    recentSearchText: {
-        fontSize: 15,
-        color: '#d1d5db',
-    },
-    removeButton: {
-        padding: 4,
-    },
-    trendingLoadingContainer: {
-        paddingVertical: 20,
-        alignItems: 'center',
-    },
-    trendingGrid: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        paddingHorizontal: 16,
-        justifyContent: 'space-between',
-    },
-    cardContainer: {
-        width: POSTER_WIDTH,
-        marginBottom: 16,
-    },
-    posterContainer: {
-        position: 'relative',
-        width: POSTER_WIDTH,
-        height: POSTER_HEIGHT,
-        borderRadius: 8,
-        overflow: 'hidden',
-    },
-    cardPosterImage: {
-        width: POSTER_WIDTH,
-        height: POSTER_HEIGHT,
-        borderRadius: 8,
-        backgroundColor: '#262626',
-    },
-    gradientOverlay: {
-        position: 'absolute',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        height: '25%',
-        borderBottomLeftRadius: 8,
-        borderBottomRightRadius: 8,
-    },
-    ratingContainer: {
-        position: 'absolute',
-        bottom: 8,
-        left: 8,
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: 'rgba(0,0,0,0.6)',
-        paddingHorizontal: 6,
-        paddingVertical: 3,
-        borderRadius: 4,
-        gap: 4,
-    },
-    ratingText: {
-        color: '#fbbf24',
-        fontSize: 11,
-        fontWeight: '700',
-    },
-    cardTitle: {
-        fontSize: 13,
-        fontWeight: '600',
-        color: '#ffffff',
-        marginTop: 8,
-        lineHeight: 18,
-    },
-    centerContainer: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        paddingHorizontal: 32,
-    },
-    loadingText: {
-        marginTop: 12,
-        fontSize: 16,
-        color: '#9ca3af',
-    },
-    errorText: {
-        fontSize: 16,
-        color: '#ef4444',
-        textAlign: 'center',
-        marginBottom: 16,
-    },
-    retryButton: {
-        backgroundColor: '#e50914',
-        paddingHorizontal: 24,
-        paddingVertical: 10,
-        borderRadius: 8,
-    },
-    retryText: {
-        color: '#ffffff',
-        fontWeight: '600',
-    },
-    emptyText: {
-        fontSize: 16,
-        color: '#9ca3af',
-        textAlign: 'center',
-        marginTop: 12,
-    },
-    listContent: {
-        padding: 16,
-    },
-    resultItem: {
-        flexDirection: 'row',
-        backgroundColor: '#1a1a1a',
-        borderRadius: 12,
-        marginBottom: 12,
-        padding: 12,
-    },
-    posterImage: {
-        width: 80,
-        height: 120,
-        borderRadius: 8,
-        backgroundColor: '#262626',
-    },
-    resultContent: {
-        flex: 1,
-        marginLeft: 12,
-        justifyContent: 'space-between',
-    },
-    resultHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-    },
-    resultTitle: {
-        fontSize: 16,
-        fontWeight: '700',
-        color: '#ffffff',
-        flex: 1,
-        marginRight: 8,
-        lineHeight: 22,
-    },
-    resultOverview: {
-        fontSize: 13,
-        color: '#9ca3af',
-        marginTop: 4,
-        lineHeight: 18,
-    },
-    resultMeta: {
-        flexDirection: 'row',
-        marginTop: 8,
-    },
-    metaItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginRight: 16,
-    },
-    metaText: {
-        marginLeft: 4,
-        fontSize: 13,
-        color: '#9ca3af',
-        fontWeight: '500',
-    },
-    loadingMoreContainer: {
-        flexDirection: 'row',
-        justifyContent: 'center',
-        alignItems: 'center',
-        paddingVertical: 16,
-    },
-    loadingMoreText: {
-        marginLeft: 8,
-        fontSize: 14,
-        color: '#9ca3af',
-    },
+  container: {
+    flex: 1,
+    backgroundColor: '#000000',
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+    gap: 10,
+  },
+  backBtn: {
+    padding: 4,
+  },
+  searchBar: {
+    flex: 1,
+    height: 42,
+    borderRadius: 6,
+    backgroundColor: '#262626',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 15,
+    color: '#FFFFFF',
+    paddingVertical: 0,
+  },
+  recentSection: {
+    marginBottom: 14,
+  },
+  recentHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  clearLink: {
+    color: '#A3A3A3',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  recentChips: {
+    gap: 8,
+  },
+  recentChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1E1E1E',
+    borderRadius: 16,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    gap: 6,
+  },
+  recentChipText: {
+    color: '#E5E5E5',
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  filterPillsRow: {
+    gap: 8,
+    paddingBottom: 14,
+  },
+  filterPill: {
+    height: 32,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    backgroundColor: '#1A1A1A',
+    borderWidth: 1,
+    borderColor: '#2E2E2E',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  filterPillActive: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#FFFFFF',
+  },
+  filterPillText: {
+    color: '#D4D4D4',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  filterPillTextActive: {
+    color: '#000000',
+  },
+  sectionHeading: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  resultsHeader: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginBottom: 12,
+  },
+  gridList: {
+    paddingHorizontal: GRID_PADDING,
+    paddingBottom: 28,
+  },
+  gridColumnWrap: {
+    gap: GRID_GAP,
+    marginBottom: GRID_GAP,
+  },
+  gridCard: {
+    width: GRID_ITEM_WIDTH,
+    height: GRID_ITEM_HEIGHT,
+    borderRadius: 4,
+    overflow: 'hidden',
+    backgroundColor: '#1C1C1C',
+    position: 'relative',
+  },
+  gridFill: {
+    width: '100%',
+    height: '100%',
+  },
+  gridPoster: {
+    width: '100%',
+    height: '100%',
+  },
+  myListBtn: {
+    position: 'absolute',
+    bottom: 5,
+    right: 5,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 5,
+  },
+  myListBtnActive: {
+    backgroundColor: '#E50914',
+    borderColor: '#E50914',
+  },
+  cardBadge: {
+    position: 'absolute',
+    top: 5,
+    left: 5,
+  },
+  gridFallback: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 8,
+    backgroundColor: '#1F1F1F',
+  },
+  gridFallbackText: {
+    color: '#A3A3A3',
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  centerState: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 32,
+  },
+  centerMini: {
+    paddingVertical: 40,
+    alignItems: 'center',
+  },
+  emptyTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  emptySubtitle: {
+    color: '#9CA3AF',
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  errorText: {
+    color: '#E50914',
+    fontSize: 15,
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  retryBtn: {
+    backgroundColor: '#E50914',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 4,
+  },
+  retryText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  footerLoader: {
+    paddingVertical: 18,
+    alignItems: 'center',
+  },
 });

@@ -1,202 +1,218 @@
-import { ContentItem } from '@/api/getProviders';
+import { ContentItem, getImageUrl } from '@/api/getProviders';
+import { getGenreTags } from '@/constants/Genres';
+import { useLibrary } from '@/hooks/useLibrary';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Play, Info, Star, Calendar, Film, Tv } from 'lucide-react-native';
+import { Check, Play, Plus } from 'lucide-react-native';
 import React from 'react';
-import {
-    Dimensions,
-    ImageBackground,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
-} from 'react-native';
+import { Dimensions, Pressable, StyleSheet, Text, View } from 'react-native';
+import { NetflixOriginalTag } from './NetflixBrand';
 
 const { width } = Dimensions.get('window');
-const HERO_HEIGHT = 420;
+const CARD_WIDTH = width - 32;
+const HERO_CARD_HEIGHT = Math.min(Math.round(CARD_WIDTH * 1.32), 490);
 
 interface HeroBannerProps {
-    item?: ContentItem | null;
-    onPress?: (item: ContentItem) => void;
-    onPlay?: (item: ContentItem) => void;
+  item?: ContentItem | null;
+  isLoading?: boolean;
+  onPress?: (item: ContentItem) => void;
+  onPlay?: (item: ContentItem) => void;
+  topPadding?: number;
 }
 
-export default function HeroBanner({ item, onPress, onPlay }: HeroBannerProps) {
-    if (!item) return null;
+export default React.memo(function HeroBanner({
+  item,
+  isLoading = false,
+  onPress,
+  onPlay,
+  topPadding = 104,
+}: HeroBannerProps) {
+  const { isInMyList, toggleMyList } = useLibrary();
 
-    const title = item.media_type === 'movie' ? item.title : item.name;
-    const date = item.media_type === 'movie' ? item.release_date : item.first_air_date;
-    const year = date ? date.split('-')[0] : 'N/A';
-    const backdropUrl = item.poster_path
-        ? `https://image.tmdb.org/t/p/w780${item.poster_path}`
-        : undefined;
-
+  if (isLoading && !item) {
     return (
-        <TouchableOpacity
-            activeOpacity={0.9}
-            onPress={() => onPress?.(item)}
-            style={styles.container}
-        >
-            <ImageBackground
-                source={{ uri: backdropUrl }}
-                style={styles.backdrop}
-                resizeMode="cover"
-            >
-                {/* Top-to-bottom gradient for text readability */}
-                <LinearGradient
-                    colors={['rgba(0,0,0,0.3)', 'rgba(0,0,0,0.1)', 'rgba(0,0,0,0.7)', '#000000']}
-                    locations={[0, 0.4, 0.75, 1]}
-                    style={styles.gradient}
-                />
-
-                <View style={styles.content}>
-                    {/* Meta row */}
-                    <View style={styles.metaRow}>
-                        <View style={styles.metaBadge}>
-                            <Star size={12} color="#fbbf24" fill="#fbbf24" />
-                            <Text style={styles.metaText}>{item.vote_average.toFixed(1)}</Text>
-                        </View>
-                        <View style={styles.metaBadge}>
-                            <Calendar size={12} color="#9ca3af" />
-                            <Text style={styles.metaText}>{year}</Text>
-                        </View>
-                        <View style={styles.metaBadge}>
-                            {item.media_type === 'movie' ? (
-                                <Film size={12} color="#9ca3af" />
-                            ) : (
-                                <Tv size={12} color="#9ca3af" />
-                            )}
-                            <Text style={styles.metaText}>
-                                {item.media_type === 'movie' ? 'Movie' : 'Series'}
-                            </Text>
-                        </View>
-                    </View>
-
-                    {/* Title */}
-                    <Text style={styles.title} numberOfLines={2}>
-                        {title}
-                    </Text>
-
-                    {/* Overview */}
-                    <Text style={styles.overview} numberOfLines={3}>
-                        {item.overview}
-                    </Text>
-
-                    {/* Actions */}
-                    <View style={styles.actions}>
-                        <TouchableOpacity
-                            style={styles.playButton}
-                            activeOpacity={0.8}
-                            onPress={() => onPlay?.(item)}
-                        >
-                            <Play size={18} color="#000000" fill="#000000" />
-                            <Text style={styles.playText}>Watch Now</Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                            style={styles.infoButton}
-                            activeOpacity={0.8}
-                            onPress={() => onPress?.(item)}
-                        >
-                            <Info size={18} color="#ffffff" />
-                            <Text style={styles.infoText}>More Info</Text>
-                        </TouchableOpacity>
-                    </View>
-                </View>
-            </ImageBackground>
-        </TouchableOpacity>
+      <View style={[styles.wrapper, { paddingTop: topPadding }]}>
+        <View style={[styles.card, styles.skeletonCard]} />
+      </View>
     );
-}
+  }
+
+  if (!item) return null;
+
+  const title = item.media_type === 'movie' ? item.title : item.name || item.title;
+  const posterUrl = getImageUrl(item.poster_path, 'w780');
+  const genres = getGenreTags(item.genre_ids, 3);
+  const inList = isInMyList(item.id, item.media_type);
+
+  return (
+    <View style={[styles.wrapper, { paddingTop: topPadding }]}>
+      <LinearGradient
+        colors={['#3A0C12', '#17090C', '#000000']}
+        locations={[0, 0.45, 1]}
+        style={styles.ambientBg}
+      />
+
+      <Pressable
+        onPress={() => onPress?.(item)}
+        style={({ pressed }) => [styles.card, pressed && { opacity: 0.96 }]}
+      >
+        {posterUrl ? (
+          <Image
+            source={{ uri: posterUrl }}
+            style={styles.poster}
+            contentFit="cover"
+            priority="high"
+            transition={200}
+            cachePolicy="memory-disk"
+          />
+        ) : (
+          <View style={[styles.poster, styles.skeletonCard]} />
+        )}
+
+        <LinearGradient
+          colors={[
+            'rgba(0,0,0,0.08)',
+            'rgba(0,0,0,0.0)',
+            'rgba(0,0,0,0.65)',
+            'rgba(0,0,0,0.96)',
+          ]}
+          locations={[0, 0.35, 0.68, 1]}
+          style={styles.scrim}
+        />
+
+        <View style={styles.overlay}>
+          <NetflixOriginalTag mediaType={item.media_type} />
+
+          <Text style={styles.title} numberOfLines={2}>
+            {title}
+          </Text>
+
+          {genres.length > 0 && (
+            <Text style={styles.genres} numberOfLines={1}>
+              {genres.join('  •  ')}
+            </Text>
+          )}
+
+          <View style={styles.actions}>
+            <Pressable
+              style={({ pressed }) => [styles.playButton, pressed && { opacity: 0.85 }]}
+              onPress={() => onPlay?.(item)}
+            >
+              <Play size={18} color="#000000" fill="#000000" />
+              <Text style={styles.playText}>Play</Text>
+            </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [styles.listButton, pressed && { opacity: 0.8 }]}
+              onPress={() => toggleMyList(item)}
+            >
+              {inList ? (
+                <Check size={19} color="#FFFFFF" strokeWidth={2.5} />
+              ) : (
+                <Plus size={19} color="#FFFFFF" strokeWidth={2.5} />
+              )}
+              <Text style={styles.listText}>My List</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Pressable>
+    </View>
+  );
+});
 
 const styles = StyleSheet.create({
-    container: {
-        width: width,
-        height: HERO_HEIGHT,
-    },
-    backdrop: {
-        width: '100%',
-        height: '100%',
-    },
-    gradient: {
-        ...StyleSheet.absoluteFillObject,
-    },
-    content: {
-        position: 'absolute',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        padding: 20,
-        paddingBottom: 28,
-    },
-    metaRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-        marginBottom: 10,
-    },
-    metaBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-        backgroundColor: 'rgba(0,0,0,0.5)',
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 4,
-    },
-    metaText: {
-        fontSize: 12,
-        color: '#d1d5db',
-        fontWeight: '600',
-    },
-    title: {
-        fontSize: 30,
-        fontWeight: '900',
-        color: '#ffffff',
-        marginBottom: 8,
-        textShadowColor: 'rgba(0,0,0,0.5)',
-        textShadowOffset: { width: 0, height: 2 },
-        textShadowRadius: 4,
-    },
-    overview: {
-        fontSize: 13,
-        color: '#d1d5db',
-        lineHeight: 20,
-        marginBottom: 16,
-    },
-    actions: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-    },
-    playButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#ffffff',
-        paddingVertical: 10,
-        paddingHorizontal: 20,
-        borderRadius: 6,
-        gap: 6,
-        minWidth: 130,
-    },
-    playText: {
-        color: '#000000',
-        fontWeight: '700',
-        fontSize: 14,
-    },
-    infoButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: 'rgba(55,65,81,0.8)',
-        paddingVertical: 10,
-        paddingHorizontal: 20,
-        borderRadius: 6,
-        gap: 6,
-        minWidth: 130,
-    },
-    infoText: {
-        color: '#ffffff',
-        fontWeight: '700',
-        fontSize: 14,
-    },
+  wrapper: {
+    width,
+    alignItems: 'center',
+    paddingBottom: 22,
+    position: 'relative',
+  },
+  ambientBg: {
+    ...StyleSheet.absoluteFill,
+  },
+  card: {
+    width: CARD_WIDTH,
+    height: HERO_CARD_HEIGHT,
+    borderRadius: 14,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: '#161616',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.6,
+    shadowRadius: 18,
+    elevation: 10,
+  },
+  skeletonCard: {
+    backgroundColor: '#181818',
+  },
+  poster: {
+    width: '100%',
+    height: '100%',
+  },
+  scrim: {
+    ...StyleSheet.absoluteFill,
+  },
+  overlay: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    alignItems: 'center',
+  },
+  title: {
+    marginTop: 6,
+    fontSize: 28,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    textAlign: 'center',
+    letterSpacing: -0.5,
+    lineHeight: 32,
+  },
+  genres: {
+    marginTop: 8,
+    marginBottom: 14,
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: '#E5E5E5',
+    textAlign: 'center',
+  },
+  actions: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 10,
+  },
+  playButton: {
+    flex: 1,
+    height: 40,
+    borderRadius: 4,
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  playText: {
+    color: '#000000',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  listButton: {
+    flex: 1,
+    height: 40,
+    borderRadius: 4,
+    backgroundColor: 'rgba(38,38,38,0.88)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  listText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
 });
