@@ -5,6 +5,11 @@ import {
   TVSeriesDetails,
   getImageUrl,
 } from '@/api/getProviders';
+import {
+  ActiveDownloadJob,
+  useDownloadManager,
+} from '@/hooks/useDownloadManager';
+import { VIDEO_SOURCES } from '@/constants/videoSources';
 import { buildDownloadId, useLibrary } from '@/hooks/useLibrary';
 import { useSeasonEpisodes } from '@/hooks/useProviders';
 import { Image } from 'expo-image';
@@ -22,6 +27,13 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+interface FocusedEpisodeTarget {
+  season: number;
+  episode: number;
+  episodeName?: string;
+  stillPath?: string;
+}
+
 interface DownloadModalProps {
   visible: boolean;
   onClose: () => void;
@@ -31,6 +43,7 @@ interface DownloadModalProps {
   isSeries: boolean;
   seriesDetails?: TVSeriesDetails | null;
   item?: ContentItem;
+  focusedEpisode?: FocusedEpisodeTarget | null;
 }
 
 type QualityOption = '480p' | '720p' | '1080p';
@@ -50,11 +63,23 @@ export default function DownloadModal({
   isSeries,
   seriesDetails,
   item,
+  focusedEpisode = null,
 }: DownloadModalProps) {
   const insets = useSafeAreaInsets();
-  const { isDownloaded, addDownload, removeDownload } = useLibrary();
+  const { isDownloaded, removeDownload } = useLibrary();
+  const { startSmartDownload, openJobModal, getJobForItem } = useDownloadManager();
   const [selectedQuality, setSelectedQuality] = useState<QualityOption>('720p');
   const [expandedSeasons, setExpandedSeasons] = useState<Record<number, boolean>>({});
+  const [browseAllSeasons, setBrowseAllSeasons] = useState(false);
+
+  const focusedKey = focusedEpisode
+    ? `${contentId}-${focusedEpisode.season}-${focusedEpisode.episode}`
+    : `${contentId}-all`;
+  const [prevFocusedKey, setPrevFocusedKey] = useState(focusedKey);
+  if (prevFocusedKey !== focusedKey) {
+    setPrevFocusedKey(focusedKey);
+    setBrowseAllSeasons(false);
+  }
 
   const toggleSeason = useCallback((seasonNumber: number) => {
     setExpandedSeasons((prev) => ({
@@ -79,15 +104,31 @@ export default function DownloadModal({
   const activeSizeLabel =
     QUALITY_OPTIONS.find((opt) => opt.label === selectedQuality)?.size ?? '~800 MB';
 
+  const activeMovieJob = !isSeries
+    ? getJobForItem(contentId, 'movie')
+    : undefined;
+  const movieRunning =
+    activeMovieJob &&
+    (activeMovieJob.phase === 'probing' ||
+      activeMovieJob.phase === 'downloading' ||
+      activeMovieJob.phase === 'saving_storage');
+
   const handleDownloadMovie = () => {
+    if (activeMovieJob) {
+      openJobModal(activeMovieJob.jobId);
+      return;
+    }
     if (isDownloaded(contentId, 'movie')) {
       removeDownload(buildDownloadId(contentId, 'movie'));
       return;
     }
-    addDownload({
-      item: resolvedItem,
+    void startSmartDownload({
+      contentId,
+      mediaType: 'movie',
+      title,
       quality: selectedQuality,
       sizeLabel: activeSizeLabel,
+      item: resolvedItem,
     });
   };
 
@@ -96,22 +137,47 @@ export default function DownloadModal({
     episodeNum: number,
     episodeName?: string
   ) => {
+    const existingEpJob = getJobForItem(contentId, 'tv', seasonNum, episodeNum);
+    if (existingEpJob) {
+      openJobModal(existingEpJob.jobId);
+      return;
+    }
     if (isDownloaded(contentId, 'tv', seasonNum, episodeNum)) {
       removeDownload(buildDownloadId(contentId, 'tv', seasonNum, episodeNum));
       return;
     }
-    addDownload({
-      item: resolvedItem,
-      quality: selectedQuality,
+    void startSmartDownload({
+      contentId,
+      mediaType: 'tv',
+      title,
       season: seasonNum,
       episode: episodeNum,
       episodeName,
+      quality: selectedQuality,
       sizeLabel: activeSizeLabel,
+      item: resolvedItem,
     });
   };
 
   const posterUri = getImageUrl(posterPath, 'w200');
   const movieQueued = !isSeries && isDownloaded(contentId, 'movie');
+
+  const isDirectEpisodeMode = Boolean(isSeries && focusedEpisode && !browseAllSeasons);
+  const directEpJob =
+    isDirectEpisodeMode && focusedEpisode
+      ? getJobForItem(contentId, 'tv', focusedEpisode.season, focusedEpisode.episode)
+      : undefined;
+  const directEpRunning = Boolean(
+    directEpJob &&
+      (directEpJob.phase === 'probing' ||
+        directEpJob.phase === 'downloading' ||
+        directEpJob.phase === 'saving_storage')
+  );
+  const directEpQueued = Boolean(
+    isDirectEpisodeMode &&
+      focusedEpisode &&
+      isDownloaded(contentId, 'tv', focusedEpisode.season, focusedEpisode.episode)
+  );
 
   return (
     <Modal
@@ -151,7 +217,15 @@ export default function DownloadModal({
               <Text style={styles.title} numberOfLines={2}>
                 {title}
               </Text>
-              <Text style={styles.typeText}>{isSeries ? 'TV Series' : 'Movie'}</Text>
+              <Text style={styles.typeText} numberOfLines={2}>
+                {isDirectEpisodeMode && focusedEpisode
+                  ? `Season ${focusedEpisode.season} • Episode ${focusedEpisode.episode}${
+                      focusedEpisode.episodeName ? ` — ${focusedEpisode.episodeName}` : ''
+                    }`
+                  : isSeries
+                    ? 'TV Series'
+                    : 'Movie'}
+              </Text>
             </View>
           </View>
 
@@ -188,21 +262,89 @@ export default function DownloadModal({
 
           {!isSeries && (
             <Pressable
-              style={[styles.downloadButton, movieQueued && styles.queuedButton]}
+              style={[
+                styles.downloadButton,
+                movieQueued && styles.queuedButton,
+                movieRunning && styles.runningButton,
+              ]}
               onPress={handleDownloadMovie}
             >
-              {movieQueued ? (
+              {movieRunning ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : movieQueued ? (
                 <Check size={20} color="#FFFFFF" />
               ) : (
                 <Download size={20} color="#FFFFFF" />
               )}
               <Text style={styles.downloadButtonText}>
-                {movieQueued ? `Downloaded (${selectedQuality})` : `Download (${selectedQuality})`}
+                {movieRunning
+                  ? activeMovieJob.phase === 'probing'
+                    ? `Testing Servers (${activeMovieJob.probeIndex + 1}/${
+                        activeMovieJob.rows.length || VIDEO_SOURCES.length
+                      })...`
+                    : `${activeMovieJob.progress?.percent ?? 0}% Downloading — View`
+                  : movieQueued
+                    ? `Downloaded (${selectedQuality})`
+                    : `Download (${selectedQuality})`}
               </Text>
             </Pressable>
           )}
 
-          {isSeries && seriesDetails && (
+          {isDirectEpisodeMode && focusedEpisode && (
+            <View style={styles.section}>
+              <Pressable
+                style={[
+                  styles.downloadButton,
+                  directEpQueued && styles.queuedButton,
+                  directEpRunning && styles.runningButton,
+                  { marginBottom: 10 },
+                ]}
+                onPress={() =>
+                  handleDownloadEpisode(
+                    focusedEpisode.season,
+                    focusedEpisode.episode,
+                    focusedEpisode.episodeName
+                  )
+                }
+              >
+                {directEpRunning ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : directEpQueued ? (
+                  <Check size={20} color="#FFFFFF" />
+                ) : (
+                  <Download size={20} color="#FFFFFF" />
+                )}
+                <Text style={styles.downloadButtonText}>
+                  {directEpRunning && directEpJob
+                    ? directEpJob.phase === 'probing'
+                      ? `Testing Servers (${directEpJob.probeIndex + 1}/${
+                          directEpJob.rows.length || VIDEO_SOURCES.length
+                        })...`
+                      : `${directEpJob.progress?.percent ?? 0}% Downloading — View`
+                    : directEpQueued
+                      ? `Downloaded S${focusedEpisode.season} E${focusedEpisode.episode}`
+                      : `Download S${focusedEpisode.season} E${focusedEpisode.episode} (${selectedQuality})`}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  setExpandedSeasons((prev) => ({
+                    ...prev,
+                    [focusedEpisode.season]: true,
+                  }));
+                  setBrowseAllSeasons(true);
+                }}
+                style={styles.browseAllBtn}
+              >
+                <Text style={styles.browseAllText}>
+                  Or browse all seasons & episodes
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          {isSeries && seriesDetails && !isDirectEpisodeMode && (
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>
                 Seasons & Episodes{' '}
@@ -222,6 +364,9 @@ export default function DownloadModal({
                   isEpisodeDownloaded={(seasonNum, episodeNum) =>
                     isDownloaded(contentId, 'tv', seasonNum, episodeNum)
                   }
+                  getEpisodeJob={(seasonNum, episodeNum) =>
+                    getJobForItem(contentId, 'tv', seasonNum, episodeNum)
+                  }
                   onDownloadEpisode={handleDownloadEpisode}
                 />
               ))}
@@ -239,6 +384,7 @@ function SeasonDownloadList({
   expanded,
   onToggle,
   isEpisodeDownloaded,
+  getEpisodeJob,
   onDownloadEpisode,
 }: {
   season: SeasonInfo;
@@ -246,6 +392,7 @@ function SeasonDownloadList({
   expanded: boolean;
   onToggle: () => void;
   isEpisodeDownloaded: (seasonNum: number, episodeNum: number) => boolean;
+  getEpisodeJob: (seasonNum: number, episodeNum: number) => ActiveDownloadJob | undefined;
   onDownloadEpisode: (seasonNum: number, episodeNum: number, episodeName?: string) => void;
 }) {
   const [visibleCount, setVisibleCount] = useState(25);
@@ -298,6 +445,7 @@ function SeasonDownloadList({
                   <EpisodeDownloadItem
                     episode={item}
                     queued={isEpisodeDownloaded(season.season_number, item.episode_number)}
+                    activeJob={getEpisodeJob(season.season_number, item.episode_number)}
                     onDownload={() =>
                       onDownloadEpisode(season.season_number, item.episode_number, item.name)
                     }
@@ -327,13 +475,20 @@ function SeasonDownloadList({
 function EpisodeDownloadItem({
   episode,
   queued,
+  activeJob,
   onDownload,
 }: {
   episode: EpisodeInfo;
   queued: boolean;
+  activeJob?: ActiveDownloadJob;
   onDownload: () => void;
 }) {
   const thumbUri = getImageUrl(episode.still_path, 'w200');
+  const isRunning =
+    activeJob &&
+    (activeJob.phase === 'probing' ||
+      activeJob.phase === 'downloading' ||
+      activeJob.phase === 'saving_storage');
   return (
     <View style={styles.episodeItem}>
       {thumbUri ? (
@@ -352,14 +507,26 @@ function EpisodeDownloadItem({
           {episode.name}
         </Text>
         <Text style={styles.episodeOverview} numberOfLines={1}>
-          {episode.overview}
+          {isRunning
+            ? activeJob.phase === 'probing'
+              ? `Testing server ${activeJob.probeIndex + 1}/${
+                  activeJob.rows.length || VIDEO_SOURCES.length
+                }...`
+              : `Downloading ${activeJob.progress?.percent ?? 0}%`
+            : episode.overview}
         </Text>
       </View>
       <Pressable
-        style={[styles.episodeDownloadBtn, queued && { backgroundColor: '#E50914' }]}
+        style={[
+          styles.episodeDownloadBtn,
+          queued && { backgroundColor: '#E50914' },
+          isRunning && { backgroundColor: '#3A1216', borderWidth: 1, borderColor: '#E50914' },
+        ]}
         onPress={onDownload}
       >
-        {queued ? (
+        {isRunning ? (
+          <Text style={styles.epProgressPct}>{activeJob.progress?.percent ?? '…'}%</Text>
+        ) : queued ? (
           <Check size={16} color="#FFFFFF" />
         ) : (
           <Download size={16} color="#FFFFFF" />
@@ -501,6 +668,26 @@ const styles = StyleSheet.create({
   },
   queuedButton: {
     backgroundColor: '#262626',
+  },
+  runningButton: {
+    backgroundColor: '#3A1216',
+    borderWidth: 1,
+    borderColor: '#E50914',
+  },
+  epProgressPct: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  browseAllBtn: {
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  browseAllText: {
+    color: '#A3A3A3',
+    fontSize: 12.5,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
   },
   downloadButtonText: {
     color: '#FFFFFF',

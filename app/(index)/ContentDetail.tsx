@@ -148,7 +148,7 @@ const EpisodeRow = React.memo(function EpisodeRow({
 }: {
   episode: EpisodeInfo;
   onPlay: (episodeNumber: number) => void;
-  onDownload: () => void;
+  onDownload: (episode: EpisodeInfo) => void;
 }) {
   const thumbUri = getImageUrl(episode.still_path, 'w300');
 
@@ -184,7 +184,11 @@ const EpisodeRow = React.memo(function EpisodeRow({
           </Text>
         </View>
 
-        <Pressable onPress={onDownload} hitSlop={10} style={styles.episodeDownloadBtn}>
+        <Pressable
+          onPress={() => onDownload(episode)}
+          hitSlop={10}
+          style={styles.episodeDownloadBtn}
+        >
           <Download size={20} color="#D4D4D4" />
         </Pressable>
       </View>
@@ -211,7 +215,12 @@ const EpisodesTab = React.memo(function EpisodesTab({
   selectedSeason: number;
   onOpenSeasonPicker: () => void;
   onPlayEpisode: (seasonNumber: number, episodeNumber: number) => void;
-  onOpenDownload: () => void;
+  onOpenDownload: (target?: {
+    season: number;
+    episode: number;
+    episodeName?: string;
+    stillPath?: string;
+  }) => void;
 }) {
   const { data: episodes = [], isLoading, isError } = useSeasonEpisodes(seriesId, selectedSeason);
   const [pageBySeason, setPageBySeason] = useState<Record<number, number>>({});
@@ -318,7 +327,14 @@ const EpisodesTab = React.memo(function EpisodesTab({
               key={ep.id}
               episode={ep}
               onPlay={(epNum) => onPlayEpisode(selectedSeason, epNum)}
-              onDownload={onOpenDownload}
+              onDownload={(clickedEp) =>
+                onOpenDownload({
+                  season: selectedSeason,
+                  episode: clickedEp.episode_number,
+                  episodeName: clickedEp.name,
+                  stillPath: clickedEp.still_path,
+                })
+              }
             />
           ))}
 
@@ -638,6 +654,12 @@ export default function ContentDetail() {
   const [activeEpisode, setActiveEpisode] = useState({ season: 1, episode: 1 });
   const [playerVisible, setPlayerVisible] = useState(false);
   const [downloadModalVisible, setDownloadModalVisible] = useState(false);
+  const [downloadFocusEpisode, setDownloadFocusEpisode] = useState<{
+    season: number;
+    episode: number;
+    episodeName?: string;
+    stillPath?: string;
+  } | null>(null);
 
   const { data: seriesDetails } = useTVSeriesDetails(isSeries && content ? content.id : 0);
   const { data: movieDetails } = useMovieDetails(!isSeries && content ? content.id : 0);
@@ -864,7 +886,10 @@ export default function ContentDetail() {
           </Pressable>
 
           <Pressable
-            onPress={() => setDownloadModalVisible(true)}
+            onPress={() => {
+              setDownloadFocusEpisode(null);
+              setDownloadModalVisible(true);
+            }}
             style={({ pressed }) => [styles.downloadBtn, pressed && { opacity: 0.8 }]}
           >
             <Download size={19} color="#FFFFFF" />
@@ -947,7 +972,10 @@ export default function ContentDetail() {
             selectedSeason={effectiveSeason}
             onOpenSeasonPicker={() => setSeasonPickerVisible(true)}
             onPlayEpisode={handlePlay}
-            onOpenDownload={() => setDownloadModalVisible(true)}
+            onOpenDownload={(epTarget) => {
+              setDownloadFocusEpisode(epTarget ?? null);
+              setDownloadModalVisible(true);
+            }}
           />
         )}
 
@@ -982,17 +1010,22 @@ export default function ContentDetail() {
         season={activeEpisode.season}
         episode={activeEpisode.episode}
         title={title}
+        item={content}
       />
 
       <DownloadModal
         visible={downloadModalVisible}
-        onClose={() => setDownloadModalVisible(false)}
+        onClose={() => {
+          setDownloadModalVisible(false);
+          setDownloadFocusEpisode(null);
+        }}
         contentId={content.id}
         title={title}
         posterPath={content.poster_path}
         isSeries={isSeries}
         seriesDetails={seriesDetails}
         item={content}
+        focusedEpisode={downloadFocusEpisode}
       />
     </View>
   );

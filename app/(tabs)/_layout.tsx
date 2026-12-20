@@ -1,11 +1,13 @@
 import { NetflixRibbon } from '@/components/NetflixBrand';
+import { useDownloadManager } from '@/hooks/useDownloadManager';
 import { Tabs } from 'expo-router';
 import { Flame, Home, Search, Sparkles } from 'lucide-react-native';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
+  const { activeJobCount } = useDownloadManager();
 
   return (
     <Tabs
@@ -76,6 +78,13 @@ export default function TabLayout() {
               ]}
             >
               <NetflixRibbon width={13} height={22} />
+              {activeJobCount > 0 && (
+                <View style={styles.activeBadge}>
+                  <Text style={styles.activeBadgeText}>
+                    {activeJobCount > 9 ? '9+' : activeJobCount}
+                  </Text>
+                </View>
+              )}
             </View>
           ),
         }}
@@ -95,5 +104,24 @@ const styles = StyleSheet.create({
   imaxIconWrapFocused: {
     opacity: 1,
     transform: [{ scale: 1.08 }],
+  },
+  activeBadge: {
+    position: 'absolute',
+    top: -3,
+    right: -7,
+    minWidth: 15,
+    height: 15,
+    borderRadius: 8,
+    backgroundColor: '#E50914',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+    borderWidth: 1,
+    borderColor: '#121212',
+  },
+  activeBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '800',
   },
 });

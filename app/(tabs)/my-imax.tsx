@@ -1,10 +1,12 @@
-import { ContentItem, getImageUrl } from '@/api/getProviders';
+import { ContentItem } from '@/api/getProviders';
 import { HorizontalSection } from '@/components/HorizontalSection';
 import { NetflixRibbon } from '@/components/NetflixBrand';
 import { ContinueWatchingCard, POSTER_GAP } from '@/components/NetflixCard';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
-import { ContinueWatchingEntry, DownloadEntry, useLibrary } from '@/hooks/useLibrary';
-import { Image } from 'expo-image';
+import { useDownloadManager } from '@/hooks/useDownloadManager';
+import { ContinueWatchingEntry, useLibrary } from '@/hooks/useLibrary';
+import { formatSpeed } from '@/utils/hlsDownloader';
+import { formatPublicFolderLabel, isPublicDirectoryAccessible } from '@/utils/publicStorage';
 import { useRouter } from 'expo-router';
 import {
   Bookmark,
@@ -12,7 +14,6 @@ import {
   Download,
   Play,
   Search,
-  Trash2,
   Tv,
 } from 'lucide-react-native';
 import React, { useCallback, useState } from 'react';
@@ -27,10 +28,12 @@ export default function ImaxProfileScreen() {
     continueWatching,
     likedItems,
     downloads,
+    publicStorageRootUri,
+    publicStorageLabel,
     recordWatch,
     removeContinueWatching,
-    removeDownload,
   } = useLibrary();
+  const { activeJobs, activeJobCount, totalDownloadSpeedBps } = useDownloadManager();
 
   const [playerState, setPlayerState] = useState<{
     visible: boolean;
@@ -62,24 +65,19 @@ export default function ImaxProfileScreen() {
     [recordWatch]
   );
 
-  const handlePlayDownload = useCallback(
-    (entry: DownloadEntry) => {
-      recordWatch(entry.item, entry.season ?? 1, entry.episode ?? 1);
-      setPlayerState({
-        visible: true,
-        item: entry.item,
-        season: entry.season ?? 1,
-        episode: entry.episode ?? 1,
-      });
-    },
-    [recordWatch]
+  const hasPublicStorage = Boolean(
+    publicStorageRootUri && isPublicDirectoryAccessible(publicStorageRootUri)
   );
+  const storageDisplayLabel = hasPublicStorage
+    ? publicStorageLabel || formatPublicFolderLabel(publicStorageRootUri)
+    : 'App storage only';
 
   const hasAnyContent =
     myList.length > 0 ||
     continueWatching.length > 0 ||
     likedItems.length > 0 ||
-    downloads.length > 0;
+    downloads.length > 0 ||
+    activeJobs.length > 0;
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + 8 }]}>
@@ -124,101 +122,51 @@ export default function ImaxProfileScreen() {
           <ChevronRight size={18} color="#8C8C8C" />
         </Pressable>
 
-        {/* Downloads Section */}
-        <View style={styles.downloadsSection}>
-          <View style={styles.sectionHeaderRow}>
-            <View style={styles.sectionTitleGroup}>
-              <Download size={18} color="#FFFFFF" />
-              <Text style={styles.sectionTitleInline}>Downloads</Text>
-            </View>
-            {downloads.length > 0 && (
-              <Text style={styles.countBadge}>{downloads.length}</Text>
-            )}
+        {/* Downloads Entry Card (matches Netflix IMAX menu rows) */}
+        <Pressable
+          onPress={() => router.push('/Downloads')}
+          style={({ pressed }) => [
+            styles.downloadsLaunchCard,
+            pressed && { opacity: 0.84 },
+          ]}
+        >
+          <View
+            style={[
+              styles.downloadsLaunchIcon,
+              activeJobCount > 0 && styles.downloadsLaunchIconActive,
+            ]}
+          >
+            <Download size={18} color="#FFFFFF" />
           </View>
-
-          {downloads.length === 0 ? (
-            <View style={styles.downloadEmptyCard}>
-              <View style={styles.downloadEmptyIcon}>
-                <Download size={20} color="#A3A3A3" />
-              </View>
-              <View style={styles.downloadEmptyCopy}>
-                <Text style={styles.downloadEmptyTitle}>No Downloads Yet</Text>
-                <Text style={styles.downloadEmptySub}>
-                  Tap Download on any movie or TV episode to save it to your IMAX downloads list.
-                </Text>
-              </View>
-            </View>
-          ) : (
-            <View style={styles.downloadList}>
-              {downloads.map((entry) => {
-                const posterUri = getImageUrl(entry.item.poster_path, 'w200');
-                const title =
-                  entry.item.media_type === 'movie'
-                    ? entry.item.title
-                    : entry.item.name || entry.item.title;
-                const episodeTag =
-                  entry.item.media_type === 'tv' && entry.season && entry.episode
-                    ? `S${entry.season} • E${entry.episode}${
-                        entry.episodeName ? ` — ${entry.episodeName}` : ''
-                      }`
-                    : 'Movie';
-
-                return (
-                  <Pressable
-                    key={entry.id}
-                    onPress={() => handleContentPress(entry.item)}
-                    style={({ pressed }) => [styles.downloadCard, pressed && { opacity: 0.86 }]}
+          <View style={styles.menuTextCol}>
+            <View style={styles.downloadsTitleRow}>
+              <Text style={styles.menuTitle}>Downloads</Text>
+              {activeJobCount + downloads.length > 0 && (
+                <View
+                  style={[
+                    styles.downloadsCountPill,
+                    activeJobCount > 0 && styles.downloadsCountPillActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.downloadsCountText,
+                      activeJobCount > 0 && styles.downloadsCountTextActive,
+                    ]}
                   >
-                    {posterUri ? (
-                      <Image
-                        source={{ uri: posterUri }}
-                        style={styles.downloadPoster}
-                        contentFit="cover"
-                        cachePolicy="memory-disk"
-                      />
-                    ) : (
-                      <View style={[styles.downloadPoster, styles.posterFallback]} />
-                    )}
-
-                    <View style={styles.downloadInfo}>
-                      <Text style={styles.downloadTitle} numberOfLines={1}>
-                        {title}
-                      </Text>
-                      <Text style={styles.downloadMeta} numberOfLines={1}>
-                        {episodeTag}
-                      </Text>
-                      <View style={styles.qualityTagRow}>
-                        <View style={styles.qualityPill}>
-                          <Text style={styles.qualityPillText}>{entry.quality}</Text>
-                        </View>
-                        <Text style={styles.sizeText}>{entry.sizeLabel}</Text>
-                      </View>
-                    </View>
-
-                    <View style={styles.downloadActions}>
-                      <Pressable
-                        onPress={() => handlePlayDownload(entry)}
-                        hitSlop={8}
-                        style={styles.downloadPlayBtn}
-                        accessibilityLabel={`Play ${title}`}
-                      >
-                        <Play size={14} color="#000000" fill="#000000" style={{ marginLeft: 1.5 }} />
-                      </Pressable>
-                      <Pressable
-                        onPress={() => removeDownload(entry.id)}
-                        hitSlop={8}
-                        style={styles.downloadDeleteBtn}
-                        accessibilityLabel={`Remove ${title} from downloads`}
-                      >
-                        <Trash2 size={16} color="#A3A3A3" />
-                      </Pressable>
-                    </View>
-                  </Pressable>
-                );
-              })}
+                    {activeJobCount > 0 ? `${activeJobCount} Active` : `${downloads.length} Saved`}
+                  </Text>
+                </View>
+              )}
             </View>
-          )}
-        </View>
+            <Text style={styles.menuSubtitle} numberOfLines={1}>
+              {totalDownloadSpeedBps > 0
+                ? `Downloading • ${formatSpeed(totalDownloadSpeedBps)}`
+                : `Offline shows, web grabber & ${storageDisplayLabel}`}
+            </Text>
+          </View>
+          <ChevronRight size={18} color="#8C8C8C" />
+        </Pressable>
 
         {continueWatching.length > 0 && (
           <View style={styles.cwSection}>
@@ -295,6 +243,7 @@ export default function ImaxProfileScreen() {
               ? playerState.item.title
               : playerState.item.name || playerState.item.title
           }
+          item={playerState.item}
         />
       )}
     </View>
@@ -362,12 +311,57 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#141414',
     marginHorizontal: 14,
+    marginBottom: 12,
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#242424',
+    gap: 12,
+  },
+  downloadsLaunchCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#141414',
+    marginHorizontal: 14,
     marginBottom: 22,
     padding: 12,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#242424',
     gap: 12,
+  },
+  downloadsLaunchIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#262626',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  downloadsLaunchIconActive: {
+    backgroundColor: '#E50914',
+  },
+  downloadsTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  downloadsCountPill: {
+    backgroundColor: '#242424',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  downloadsCountPillActive: {
+    backgroundColor: 'rgba(229, 9, 20, 0.22)',
+  },
+  downloadsCountText: {
+    color: '#D4D4D4',
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  downloadsCountTextActive: {
+    color: '#FFFFFF',
   },
   menuIconCircle: {
     width: 38,
@@ -389,142 +383,6 @@ const styles = StyleSheet.create({
     color: '#8C8C8C',
     fontSize: 12,
     marginTop: 2,
-  },
-  downloadsSection: {
-    marginBottom: 24,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    marginBottom: 10,
-  },
-  sectionTitleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  sectionTitleInline: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  countBadge: {
-    color: '#D4D4D4',
-    fontSize: 12,
-    fontWeight: '700',
-    backgroundColor: '#242424',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 10,
-  },
-  downloadEmptyCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#111111',
-    marginHorizontal: 14,
-    padding: 14,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#222222',
-    gap: 12,
-  },
-  downloadEmptyIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#1E1E1E',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  downloadEmptyCopy: {
-    flex: 1,
-  },
-  downloadEmptyTitle: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  downloadEmptySub: {
-    color: '#8C8C8C',
-    fontSize: 12,
-    marginTop: 2,
-    lineHeight: 16,
-  },
-  downloadList: {
-    paddingHorizontal: 14,
-    gap: 10,
-  },
-  downloadCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#141414',
-    borderRadius: 8,
-    padding: 10,
-    gap: 12,
-    borderWidth: 1,
-    borderColor: '#232323',
-  },
-  downloadPoster: {
-    width: 52,
-    height: 76,
-    borderRadius: 4,
-    backgroundColor: '#222222',
-  },
-  posterFallback: {
-    backgroundColor: '#1F1F1F',
-  },
-  downloadInfo: {
-    flex: 1,
-  },
-  downloadTitle: {
-    color: '#FFFFFF',
-    fontSize: 14.5,
-    fontWeight: '700',
-  },
-  downloadMeta: {
-    color: '#A3A3A3',
-    fontSize: 12,
-    marginTop: 3,
-  },
-  qualityTagRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 6,
-  },
-  qualityPill: {
-    backgroundColor: '#262626',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 3,
-  },
-  qualityPillText: {
-    color: '#FFFFFF',
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-  sizeText: {
-    color: '#8C8C8C',
-    fontSize: 11.5,
-    fontWeight: '500',
-  },
-  downloadActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  downloadPlayBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#FFFFFF',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  downloadDeleteBtn: {
-    padding: 6,
   },
   cwSection: {
     marginBottom: 24,

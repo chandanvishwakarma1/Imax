@@ -1,6 +1,8 @@
 import { ContentItem } from '@/api/getProviders';
+import { deleteOfflineDirectory } from '@/utils/hlsDownloader';
+import { deletePublicFileBestEffort } from '@/utils/publicStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 const STORAGE_KEY = '@imax_netflix_library_v1';
 
@@ -27,6 +29,13 @@ export interface DownloadEntry {
   episodeName?: string;
   sizeLabel: string;
   downloadedAt: number;
+  localUri?: string;
+  localDirUri?: string;
+  localFormat?: 'm3u8' | 'ts' | 'mp4';
+  publicUri?: string;
+  publicDisplayPath?: string;
+  sourceM3u8Url?: string;
+  bytesSize?: number;
 }
 
 export interface TasteProfile {
@@ -57,6 +66,9 @@ interface StoredLibraryState {
   downloads: DownloadEntry[];
   viewedItems: ViewedEntry[];
   recentSearches: string[];
+  publicStorageRootUri?: string;
+  publicStorageLabel?: string;
+  storagePromptDismissed?: boolean;
 }
 
 interface LibraryContextValue {
@@ -65,6 +77,9 @@ interface LibraryContextValue {
   likedItems: ContentItem[];
   downloads: DownloadEntry[];
   recentSearches: string[];
+  publicStorageRootUri?: string;
+  publicStorageLabel?: string;
+  storagePromptDismissed: boolean;
   tasteProfile: TasteProfile;
   isInMyList: (id: number, mediaType: 'movie' | 'tv') => boolean;
   toggleMyList: (item: ContentItem) => void;
@@ -75,7 +90,10 @@ interface LibraryContextValue {
   removeContinueWatching: (id: number, mediaType: 'movie' | 'tv') => void;
   isDownloaded: (id: number, mediaType: 'movie' | 'tv', season?: number, episode?: number) => boolean;
   addDownload: (entry: Omit<DownloadEntry, 'id' | 'downloadedAt'>) => void;
+  updateDownloadPublicInfo: (downloadId: string, publicUri: string, publicDisplayPath: string) => void;
   removeDownload: (downloadId: string) => void;
+  setPublicStorageFolder: (rootUri?: string, label?: string) => void;
+  dismissStoragePrompt: () => void;
   addRecentSearch: (query: string) => void;
   removeRecentSearch: (query: string) => void;
   clearRecentSearches: () => void;
@@ -121,6 +139,15 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
             downloads: Array.isArray(parsed.downloads) ? parsed.downloads : [],
             viewedItems: Array.isArray(parsed.viewedItems) ? parsed.viewedItems : [],
             recentSearches: Array.isArray(parsed.recentSearches) ? parsed.recentSearches : [],
+            publicStorageRootUri:
+              typeof parsed.publicStorageRootUri === 'string'
+                ? parsed.publicStorageRootUri
+                : undefined,
+            publicStorageLabel:
+              typeof parsed.publicStorageLabel === 'string'
+                ? parsed.publicStorageLabel
+                : undefined,
+            storagePromptDismissed: Boolean(parsed.storagePromptDismissed),
           });
         } catch {
           // Ignore malformed persisted data
@@ -263,11 +290,49 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const downloadsRef = useRef<DownloadEntry[]>([]);
+
+  useEffect(() => {
+    downloadsRef.current = state.downloads;
+  }, [state.downloads]);
+
+  const updateDownloadPublicInfo = useCallback(
+    (downloadId: string, publicUri: string, publicDisplayPath: string) => {
+      setState((prev) => ({
+        ...prev,
+        downloads: prev.downloads.map((d) =>
+          d.id === downloadId ? { ...d, publicUri, publicDisplayPath } : d
+        ),
+      }));
+    },
+    []
+  );
+
   const removeDownload = useCallback((downloadId: string) => {
+    const existing = downloadsRef.current.find((d) => d.id === downloadId);
+    if (existing?.localDirUri) {
+      deleteOfflineDirectory(existing.localDirUri);
+    }
+    if (existing?.publicUri) {
+      deletePublicFileBestEffort(existing.publicUri);
+    }
     setState((prev) => ({
       ...prev,
       downloads: prev.downloads.filter((d) => d.id !== downloadId),
     }));
+  }, []);
+
+  const setPublicStorageFolder = useCallback((rootUri?: string, label?: string) => {
+    setState((prev) => ({
+      ...prev,
+      publicStorageRootUri: rootUri,
+      publicStorageLabel: label,
+      storagePromptDismissed: rootUri ? false : prev.storagePromptDismissed,
+    }));
+  }, []);
+
+  const dismissStoragePrompt = useCallback(() => {
+    setState((prev) => ({ ...prev, storagePromptDismissed: true }));
   }, []);
 
   const recordView = useCallback((item: ContentItem) => {
@@ -302,7 +367,17 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     let releaseYearSum = 0;
     let releaseYearWeight = 0;
 
-    const now = Date.now();
+    let now = 0;
+    for (const entry of state.continueWatching) {
+      if (entry.updatedAt > now) now = entry.updatedAt;
+    }
+    for (const dl of state.downloads) {
+      if (dl.downloadedAt > now) now = dl.downloadedAt;
+    }
+    for (const viewed of state.viewedItems) {
+      if (viewed.lastViewedAt > now) now = viewed.lastViewedAt;
+    }
+
     const recencyMultiplier = (timestamp?: number) => {
       if (!timestamp) return 1;
       const ageDays = Math.max(0, (now - timestamp) / (1000 * 60 * 60 * 24));
@@ -518,6 +593,9 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       likedItems: state.likedItems,
       downloads: state.downloads,
       recentSearches: state.recentSearches,
+      publicStorageRootUri: state.publicStorageRootUri,
+      publicStorageLabel: state.publicStorageLabel,
+      storagePromptDismissed: Boolean(state.storagePromptDismissed),
       tasteProfile,
       isInMyList,
       toggleMyList,
@@ -528,7 +606,10 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       removeContinueWatching,
       isDownloaded,
       addDownload,
+      updateDownloadPublicInfo,
       removeDownload,
+      setPublicStorageFolder,
+      dismissStoragePrompt,
       addRecentSearch,
       removeRecentSearch,
       clearRecentSearches,
@@ -539,6 +620,9 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       state.likedItems,
       state.downloads,
       state.recentSearches,
+      state.publicStorageRootUri,
+      state.publicStorageLabel,
+      state.storagePromptDismissed,
       tasteProfile,
       isInMyList,
       toggleMyList,
@@ -549,7 +633,10 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       removeContinueWatching,
       isDownloaded,
       addDownload,
+      updateDownloadPublicInfo,
       removeDownload,
+      setPublicStorageFolder,
+      dismissStoragePrompt,
       addRecentSearch,
       removeRecentSearch,
       clearRecentSearches,

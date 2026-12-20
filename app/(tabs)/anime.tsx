@@ -507,6 +507,7 @@ export default function AnimeScreen() {
           season={1}
           episode={1}
           title={playerState.item.name || playerState.item.title}
+          item={playerState.item}
         />
       )}
     </View>

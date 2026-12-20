@@ -850,6 +850,7 @@ export default function Index() {
               ? playerState.item.title
               : playerState.item.name || playerState.item.title
           }
+          item={playerState.item}
         />
       )}
     </View>

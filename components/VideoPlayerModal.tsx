@@ -1,6 +1,27 @@
+import { ContentItem } from '@/api/getProviders';
+import StreamGrabberSheet from '@/components/StreamGrabberSheet';
+import {
+  extractHostname,
+  formatBlockedTargetLabel,
+  isAllowedNavigationUrl,
+  REDIRECT_BLOCKER_POST_LOAD_SCRIPT,
+} from '@/constants/redirectBlocker';
+import {
+  buildStreamGrabberBeforeLoadScript,
+  DetectedIframeCandidate,
+  DetectedStreamCandidate,
+  TRIGGER_GRABBER_RESCAN_SCRIPT,
+} from '@/constants/streamGrabber';
+import { resolvePlayerUrl, VIDEO_SOURCES } from '@/constants/videoSources';
+import {
+  attachNativeStreamGrabber,
+  buildHeadersFromNativeEvent,
+  isNativeStreamGrabberAvailable,
+  subscribeNativeInterceptedStreams,
+} from '@/utils/nativeStreamGrabber';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { RefreshCw, X } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Download, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, X } from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -11,7 +32,11 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { WebView, WebViewNavigation } from 'react-native-webview';
+import {
+  WebView,
+  WebViewMessageEvent,
+  WebViewNavigation,
+} from 'react-native-webview';
 
 interface VideoPlayerModalProps {
   visible: boolean;
@@ -21,19 +46,503 @@ interface VideoPlayerModalProps {
   season?: number;
   episode?: number;
   title?: string;
+  item?: ContentItem;
 }
 
-const VIDEO_SOURCES = [
-  { id: 'zxc', name: 'Server 1', domain: 'https://zxcstream.com/watch' },
-  { id: 'vidzen', name: 'Server 7', domain: 'https://vidzen.fun' }, //2
-  { id: 'videasy', name: 'Server 8', domain: 'https://videasy.xyz' }, //3
-  { id: 'vaplyer', name: 'Server 9', domain: 'https://peachify.net/embed' }, //4
-  { id: 'cinemaos', name: 'Server 2', domain: 'https://cinemaos.tech/player' },
-  { id: 'vidlux', name: 'Server3', domain: 'https://vidlux.xyz/embed' },
-  { id: 'vidsrcfyi', name: 'Server 4', domain: 'https://vidsrc.fyi/embed' },
-  { id: 'vidluxsite', name: 'Server 5', domain: 'https://vidlux.site/embed' },
-  { id: 'vidsrcsbs', name: 'Server 6', domain: 'https://vidsrc.sh/embed' },
-];
+type SessionProps = Omit<VideoPlayerModalProps, 'visible'>;
+
+function VideoPlayerSession({
+  onClose,
+  mediaType,
+  contentId,
+  season = 1,
+  episode = 1,
+  title = 'Now Playing',
+  item,
+}: SessionProps) {
+  const insets = useSafeAreaInsets();
+  const [selectedSource, setSelectedSource] = useState(0);
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasError, setHasError] = useState(false);
+  const [failedCount, setFailedCount] = useState(0);
+
+  const [redirectBlockerEnabled, setRedirectBlockerEnabled] = useState(true);
+  const [blockedCount, setBlockedCount] = useState(0);
+  const [blockedToast, setBlockedToast] = useState<{ label: string; id: number } | null>(
+    null
+  );
+  const [grabberVisible, setGrabberVisible] = useState(false);
+  const [grabbedStreams, setGrabbedStreams] = useState<DetectedStreamCandidate[]>([]);
+  const [detectedIframes, setDetectedIframes] = useState<DetectedIframeCandidate[]>([]);
+  const [grabberAttachedKey, setGrabberAttachedKey] = useState<string | null>(null);
+
+  const webViewRef = useRef<WebView<object>>(null);
+  const redirectBlockerEnabledRef = useRef(true);
+  const lastBlockedRef = useRef<{ url: string; at: number }>({ url: '', at: 0 });
+
+  useEffect(() => {
+    activateKeepAwakeAsync().catch(() => {});
+    return () => {
+      deactivateKeepAwake().catch(() => {});
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!blockedToast) return;
+    const timer = setTimeout(() => {
+      setBlockedToast(null);
+    }, 1900);
+    return () => clearTimeout(timer);
+  }, [blockedToast]);
+
+  const playerUrl = useMemo(
+    () =>
+      resolvePlayerUrl(
+        VIDEO_SOURCES[selectedSource] ?? VIDEO_SOURCES[0],
+        mediaType,
+        contentId,
+        season,
+        episode
+      ),
+    [selectedSource, mediaType, contentId, season, episode]
+  );
+
+  const playerOrigin = useMemo(() => {
+    try {
+      return new URL(playerUrl).origin;
+    } catch {
+      return '';
+    }
+  }, [playerUrl]);
+
+  const hasNativeGrabber = isNativeStreamGrabberAvailable();
+  const grabberSessionId = `player_${mediaType}_${contentId}_${season}_${episode}_${selectedSource}`;
+  const grabberNativeId = `imax_player_${grabberSessionId}`;
+  const isWebViewReady = !hasNativeGrabber || grabberAttachedKey === grabberSessionId;
+
+  const beforeLoadScript = useMemo(() => {
+    const allowedHost = extractHostname(playerUrl);
+    return buildStreamGrabberBeforeLoadScript(allowedHost, {
+      includeRedirectBlocker: true,
+    });
+  }, [playerUrl]);
+
+  const resolvedItem = useMemo<ContentItem>(
+    () =>
+      item ?? {
+        id: contentId,
+        title,
+        name: mediaType === 'tv' ? title : undefined,
+        overview: '',
+        poster_path: '',
+        vote_average: 0,
+        vote_count: 0,
+        genre_ids: [],
+        media_type: mediaType,
+      },
+    [item, contentId, title, mediaType]
+  );
+
+  const captureStream = useCallback((candidate: DetectedStreamCandidate) => {
+    setGrabbedStreams((prev) => {
+      const idx = prev.findIndex((s) => s.url === candidate.url);
+      if (idx === -1) return [...prev, candidate];
+      if (!prev[idx].capturedHeaders && candidate.capturedHeaders) {
+        const next = [...prev];
+        next[idx] = { ...prev[idx], ...candidate };
+        return next;
+      }
+      return prev;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!hasNativeGrabber) return;
+    let cancelled = false;
+    const unsub = subscribeNativeInterceptedStreams(grabberSessionId, (evt) => {
+      captureStream({
+        url: evt.url,
+        kind: evt.kind === 'hls' ? 'hls' : 'mp4',
+        via: evt.isMainFrame ? 'native' : 'native-iframe',
+        pageOrigin: evt.origin ?? (playerOrigin || undefined),
+        capturedHeaders: buildHeadersFromNativeEvent(evt, playerOrigin),
+        isNativeProbe: evt.kind === 'probe',
+        isSubFrame: !evt.isMainFrame,
+      });
+    });
+
+    void attachNativeStreamGrabber(grabberNativeId, grabberSessionId).finally(() => {
+      if (!cancelled) {
+        setGrabberAttachedKey(grabberSessionId);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [
+    hasNativeGrabber,
+    grabberSessionId,
+    grabberNativeId,
+    playerOrigin,
+    captureStream,
+  ]);
+
+  const captureIframe = useCallback((frame: DetectedIframeCandidate) => {
+    setDetectedIframes((prev) =>
+      prev.some((f) => f.url === frame.url) ? prev : [...prev, frame]
+    );
+  }, []);
+
+  const recordBlockedRedirect = useCallback((rawUrl: string) => {
+    const now = Date.now();
+    const clean = (rawUrl || 'popup').trim();
+    if (
+      lastBlockedRef.current.url === clean &&
+      now - lastBlockedRef.current.at < 350
+    ) {
+      return;
+    }
+    lastBlockedRef.current = { url: clean, at: now };
+    setBlockedCount((prev) => prev + 1);
+    setBlockedToast({ label: formatBlockedTargetLabel(clean), id: now });
+  }, []);
+
+  const selectSource = (index: number) => {
+    setHasError(false);
+    setIsLoading(true);
+    setGrabbedStreams([]);
+    setDetectedIframes([]);
+    setGrabberVisible(false);
+    setSelectedSource(index);
+  };
+
+  useEffect(() => {
+  console.log(`[${VIDEO_SOURCES[selectedSource].name}] Player URL:`, playerUrl);
+}, [playerUrl, selectedSource]);
+
+
+  const switchToNextSource = () => {
+    setHasError(false);
+    setIsLoading(true);
+    setGrabbedStreams([]);
+    setDetectedIframes([]);
+    setSelectedSource((prev) => (prev + 1) % VIDEO_SOURCES.length);
+  };
+
+  const handleWebViewError = (description: string) => {
+    console.warn(`Server ${selectedSource + 1} error:`, description);
+    if (failedCount < VIDEO_SOURCES.length - 1) {
+      setFailedCount((prev) => prev + 1);
+      setHasError(false);
+      setIsLoading(true);
+      setGrabbedStreams([]);
+      setDetectedIframes([]);
+      setSelectedSource((prev) => (prev + 1) % VIDEO_SOURCES.length);
+    } else {
+      setIsLoading(false);
+      setHasError(true);
+    }
+  };
+
+  const toggleRedirectBlocker = () => {
+    const next = !redirectBlockerEnabled;
+    redirectBlockerEnabledRef.current = next;
+    setRedirectBlockerEnabled(next);
+    if (!next) {
+      setBlockedToast(null);
+    }
+    webViewRef.current?.injectJavaScript(
+      `window.__IMAX_BLOCK_REDIRECTS__ = ${next}; true;`
+    );
+  };
+
+  const handleOpenWindow = (event: { nativeEvent: { targetUrl: string } }) => {
+    const targetUrl = event?.nativeEvent?.targetUrl ?? '';
+    if (!redirectBlockerEnabledRef.current && targetUrl) {
+      webViewRef.current?.injectJavaScript(
+        `window.location.href = ${JSON.stringify(targetUrl)}; true;`
+      );
+      return;
+    }
+    recordBlockedRedirect(targetUrl || 'popup');
+  };
+
+  const restoreIfHijacked = (targetUrl: string, canGoBack: boolean) => {
+    if (!redirectBlockerEnabledRef.current) return;
+    if (!targetUrl || isAllowedNavigationUrl(targetUrl, playerUrl)) return;
+
+    webViewRef.current?.stopLoading();
+    recordBlockedRedirect(targetUrl);
+    if (canGoBack) {
+      webViewRef.current?.goBack();
+    } else {
+      webViewRef.current?.injectJavaScript(
+        `window.location.replace(${JSON.stringify(playerUrl)}); true;`
+      );
+    }
+  };
+
+  const handleNavigationStateChange = (navState: WebViewNavigation) => {
+    restoreIfHijacked(navState.url, navState.canGoBack);
+  };
+
+  const handleShouldStartLoad = (request: { url: string }) => {
+    if (!redirectBlockerEnabledRef.current) {
+      const lower = request.url.trim().toLowerCase();
+      return (
+        lower === 'about:blank' ||
+        lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('blob:')
+      );
+    }
+    if (isAllowedNavigationUrl(request.url, playerUrl)) {
+      return true;
+    }
+    recordBlockedRedirect(request.url);
+    return false;
+  };
+
+  const handleWebViewMessage = (event: WebViewMessageEvent) => {
+    try {
+      const payload = JSON.parse(event.nativeEvent.data);
+      if (payload?.type === 'redirect_blocked') {
+        recordBlockedRedirect(String(payload.url ?? 'popup'));
+      } else if (payload?.type === 'stream_found' && payload.url) {
+        captureStream({
+          url: String(payload.url),
+          kind: payload.kind === 'mp4' ? 'mp4' : 'hls',
+          via: String(payload.via || 'player'),
+          pageOrigin:
+            typeof payload.pageOrigin === 'string' ? payload.pageOrigin : undefined,
+        });
+      } else if (payload?.type === 'iframe_detected' && payload.host && payload.url) {
+        captureIframe({
+          host: String(payload.host),
+          url: String(payload.url),
+        });
+      }
+    } catch {
+      // Ignore unrelated WebView messages from player pages
+    }
+  };
+
+  const openGrabberSheet = () => {
+    webViewRef.current?.injectJavaScript(TRIGGER_GRABBER_RESCAN_SCRIPT);
+    setGrabberVisible(true);
+  };
+
+  return (
+    <View
+      style={[
+        styles.container,
+        { paddingTop: insets.top, paddingBottom: insets.bottom },
+      ]}
+    >
+      <View style={styles.topBar}>
+        <View style={styles.titleCol}>
+          <Text style={styles.titleText} numberOfLines={1}>
+            {title}
+          </Text>
+          {mediaType === 'tv' && (
+            <Text style={styles.episodeText}>
+              S{season} • E{episode}
+            </Text>
+          )}
+        </View>
+
+        <View style={styles.controls}>
+          <Pressable
+            onPress={openGrabberSheet}
+            hitSlop={8}
+            style={[
+              styles.grabBtn,
+              grabbedStreams.length > 0 && styles.grabBtnDetected,
+            ]}
+            accessibilityLabel="Open video stream grabber"
+          >
+            <Download
+              size={14}
+              color={grabbedStreams.length > 0 ? '#FFFFFF' : '#D4D4D4'}
+            />
+            {grabbedStreams.length > 0 && (
+              <Text style={styles.grabCountText}>{grabbedStreams.length}</Text>
+            )}
+          </Pressable>
+
+          <Pressable
+            onPress={toggleRedirectBlocker}
+            hitSlop={8}
+            style={[
+              styles.shieldBtn,
+              redirectBlockerEnabled ? styles.shieldBtnActive : styles.shieldBtnPaused,
+            ]}
+          >
+            {redirectBlockerEnabled ? (
+              <ShieldCheck size={14} color="#22C55E" />
+            ) : (
+              <ShieldOff size={14} color="#A3A3A3" />
+            )}
+            <Text
+              style={[
+                styles.shieldText,
+                redirectBlockerEnabled ? styles.shieldTextActive : styles.shieldTextPaused,
+              ]}
+            >
+              {redirectBlockerEnabled
+                ? blockedCount > 0
+                  ? `Blocked ${blockedCount}`
+                  : 'Shield ON'
+                : 'Shield OFF'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => webViewRef.current?.reload()}
+            hitSlop={10}
+            style={styles.iconBtn}
+          >
+            <RefreshCw size={20} color="#FFFFFF" />
+          </Pressable>
+          <Pressable onPress={onClose} hitSlop={10} style={styles.iconBtn}>
+            <X size={24} color="#FFFFFF" />
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.sourceStrip}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.sourceList}
+        >
+          {VIDEO_SOURCES.map((source, index) => {
+            const active = selectedSource === index;
+            return (
+              <Pressable
+                key={source.id}
+                style={[styles.sourceButton, active && styles.activeButton]}
+                onPress={() => selectSource(index)}
+              >
+                <Text style={[styles.buttonText, active && styles.activeButtonText]}>
+                  {source.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      <View style={styles.playerContainer}>
+        <WebView
+          key={grabberSessionId}
+          nativeID={grabberNativeId}
+          ref={webViewRef}
+          source={{ uri: isWebViewReady ? playerUrl : 'about:blank' }}
+          originWhitelist={['*']}
+          domStorageEnabled
+          javaScriptEnabled
+          allowsInlineMediaPlayback
+          allowsFullscreenVideo
+          mediaPlaybackRequiresUserAction={false}
+          mixedContentMode="always"
+          androidLayerType="hardware"
+          setSupportMultipleWindows
+          javaScriptCanOpenWindowsAutomatically={false}
+          injectedJavaScriptBeforeContentLoaded={beforeLoadScript}
+          injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}
+          injectedJavaScript={REDIRECT_BLOCKER_POST_LOAD_SCRIPT}
+          injectedJavaScriptForMainFrameOnly={false}
+          onOpenWindow={handleOpenWindow}
+          onMessage={handleWebViewMessage}
+          onNavigationStateChange={handleNavigationStateChange}
+          onLoadStart={(e) => {
+            const nav = e.nativeEvent;
+            if (nav.url === 'about:blank') return;
+            if (redirectBlockerEnabledRef.current && !isAllowedNavigationUrl(nav.url, playerUrl)) {
+              restoreIfHijacked(nav.url, nav.canGoBack);
+              return;
+            }
+            setIsLoading(true);
+          }}
+          onLoadEnd={(e) => {
+            if (e.nativeEvent.url === 'about:blank') return;
+            setIsLoading(false);
+            webViewRef.current?.injectJavaScript(
+              `window.__IMAX_BLOCK_REDIRECTS__ = ${redirectBlockerEnabledRef.current}; true;`
+            );
+          }}
+          onShouldStartLoadWithRequest={handleShouldStartLoad}
+          onError={(e) => {
+            handleWebViewError(e.nativeEvent.description);
+          }}
+          renderError={(_, errorCode, errorDesc) => (
+            <View style={styles.errorOverlay}>
+              <Text style={styles.errorTitle}>Server timed out ({errorCode})</Text>
+              <Text style={styles.errorSubtitle}>{errorDesc}</Text>
+              <Pressable style={styles.retryButton} onPress={switchToNextSource}>
+                <Text style={styles.retryButtonText}>Try Next Server</Text>
+              </Pressable>
+            </View>
+          )}
+          style={styles.webview}
+        />
+
+        {blockedToast && (
+          <View pointerEvents="none" style={styles.blockedToastWrap}>
+            <View style={styles.blockedToast}>
+              <ShieldAlert size={14} color="#22C55E" />
+              <Text style={styles.blockedToastText} numberOfLines={1}>
+                Blocked redirect ({blockedToast.label})
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {hasError && (
+          <View style={styles.errorOverlay}>
+            <Text style={styles.errorTitle}>Server unavailable</Text>
+            <Text style={styles.errorSubtitle}>
+              {VIDEO_SOURCES[selectedSource].name} timed out or could not be reached.
+            </Text>
+            <Pressable style={styles.retryButton} onPress={switchToNextSource}>
+              <Text style={styles.retryButtonText}>Try Next Server</Text>
+            </Pressable>
+          </View>
+        )}
+
+        {isLoading && (
+          <View style={styles.loader}>
+            <ActivityIndicator size="large" color="#E50914" />
+          </View>
+        )}
+
+        <StreamGrabberSheet
+          key={playerUrl}
+          visible={grabberVisible}
+          onClose={() => setGrabberVisible(false)}
+          onRescanPlayer={() =>
+            webViewRef.current?.injectJavaScript(TRIGGER_GRABBER_RESCAN_SCRIPT)
+          }
+          playerUrl={playerUrl}
+          serverName={VIDEO_SOURCES[selectedSource].name}
+          mediaType={mediaType}
+          contentId={contentId}
+          season={season}
+          episode={episode}
+          title={title}
+          item={resolvedItem}
+          streams={grabbedStreams}
+          iframes={detectedIframes}
+          onStreamCaptured={captureStream}
+          onIframeCaptured={captureIframe}
+        />
+      </View>
+    </View>
+  );
+}
 
 export default function VideoPlayerModal({
   visible,
@@ -43,93 +552,8 @@ export default function VideoPlayerModal({
   season = 1,
   episode = 1,
   title = 'Now Playing',
+  item,
 }: VideoPlayerModalProps) {
-  const insets = useSafeAreaInsets();
-  const [selectedSource, setSelectedSource] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
-  const webViewRef = useRef<WebView<object>>(null);
-  const [hasError, setHasError] = useState(false);
-  const [failedCount, setFailedCount] = useState(0);
-
-
-
-  useEffect(() => {
-    if (visible) {
-      activateKeepAwakeAsync().catch(() => { });
-    } else {
-      deactivateKeepAwake().catch(() => { });
-    }
-    return () => {
-      deactivateKeepAwake().catch(() => { });
-    };
-  }, [visible]);
-
-  const playerUrl = useMemo(() => {
-    const base = VIDEO_SOURCES[selectedSource].domain;
-    const isCinemaOS = base.toLowerCase().includes('cinemaos');
-    if (mediaType === 'tv') {
-      return isCinemaOS
-        ? `${base}/${contentId}/${season}/${episode}?nextEpisode=true&autoplayNextEpisode=true&episodeSelector=true&overlay=true&color=E50914&autoplay=true`
-        : `${base}/tv/${contentId}/${season}/${episode}?nextEpisode=true&autoplayNextEpisode=true&episodeSelector=true&overlay=true&color=E50914&autoplay=true`;
-    }
-    return isCinemaOS
-      ? `${base}/${contentId}?overlay=true&color=E50914&autoplay=true`
-      : `${base}/movie/${contentId}?overlay=true&color=E50914&autoplay=true`;
-  }, [selectedSource, mediaType, contentId, season, episode]);
-
-  const switchToNextSource = () => {
-    setHasError(false);
-    setIsLoading(true);
-    setSelectedSource((prev) => (prev + 1) % VIDEO_SOURCES.length);
-  };
-
-  // Reset error when the user manually switches servers or URL changes
-  useEffect(() => {
-    setHasError(false);
-    console.log(`[Player] Loading Server ${selectedSource + 1}:`, playerUrl);
-    setIsLoading(true);
-  }, [playerUrl]);
-
-  useEffect(() => {
-  if (visible) {
-    setFailedCount(0);
-    setSelectedSource(0);
-  }
-}, [visible, contentId, season, episode]);
-
-  const handleNavigationStateChange = (navState: WebViewNavigation) => {
-    try {
-      const currentDomain = new URL(playerUrl).hostname;
-      if (navState.url && !navState.url.includes(currentDomain) && navState.url !== 'about:blank') {
-        webViewRef.current?.stopLoading();
-      }
-    } catch {
-      // Ignore malformed URLs
-    }
-  };
-  const handleWebViewError = (description: string) => {
-  console.warn(`Server ${selectedSource + 1} error:`, description);
-  setIsLoading(false);
-
-  if (failedCount < VIDEO_SOURCES.length - 1) {
-    setFailedCount((prev) => prev + 1);
-    setSelectedSource((prev) => (prev + 1) % VIDEO_SOURCES.length);
-  }
-};
-  const handleShouldStartLoad = (request: { url: string }) => {
-    try {
-      const currentDomain = new URL(playerUrl).hostname;
-      const targetDomain = new URL(request.url).hostname;
-      // Allow same domain or blank/data URLs; block random ad popups
-      if (request.url === 'about:blank' || targetDomain.includes(currentDomain)) {
-        return true;
-      }
-      return false;
-    } catch {
-      return true;
-    }
-  };
-
   return (
     <Modal
       visible={visible}
@@ -138,135 +562,18 @@ export default function VideoPlayerModal({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View
-        style={[
-          styles.container,
-          { paddingTop: insets.top, paddingBottom: insets.bottom },
-        ]}
-      >
-        <View style={styles.topBar}>
-          <View style={styles.titleCol}>
-            <Text style={styles.titleText} numberOfLines={1}>
-              {title}
-            </Text>
-            {mediaType === 'tv' && (
-              <Text style={styles.episodeText}>
-                S{season} • E{episode}
-              </Text>
-            )}
-          </View>
-
-          <View style={styles.controls}>
-            <Pressable
-              onPress={() => webViewRef.current?.reload()}
-              hitSlop={10}
-              style={styles.iconBtn}
-            >
-              <RefreshCw size={20} color="#FFFFFF" />
-            </Pressable>
-            <Pressable onPress={onClose} hitSlop={10} style={styles.iconBtn}>
-              <X size={24} color="#FFFFFF" />
-            </Pressable>
-          </View>
-        </View>
-
-        <View style={styles.sourceStrip}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.sourceList}
-          >
-            {VIDEO_SOURCES.map((source, index) => {
-              const active = selectedSource === index;
-              return (
-                <Pressable
-                  key={source.id}
-                  style={[styles.sourceButton, active && styles.activeButton]}
-                  onPress={() => setSelectedSource(index)}
-                >
-                  <Text style={[styles.buttonText, active && styles.activeButtonText]}>
-                    {source.name}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        <View style={styles.playerContainer}>
-          {/* <WebView<object>
-            key={playerUrl}
-            ref={webViewRef}
-            source={{ uri: playerUrl }}
-            originWhitelist={['*']}
-            domStorageEnabled
-            javaScriptEnabled
-            allowsInlineMediaPlayback
-            style={styles.webview}
-            onLoadStart={() => setIsLoading(true)}
-            onLoadEnd={() => setIsLoading(false)}
-            onNavigationStateChange={handleNavigationStateChange}
-            allowsFullscreenVideo
-            mediaPlaybackRequiresUserAction={false}
-            mixedContentMode="always"
-            userAgent="Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"
-            androidLayerType="hardware"
-          /> */}
-          <WebView
-            key={playerUrl}
-            ref={webViewRef}
-            source={{ uri: playerUrl }}
-            originWhitelist={['*']}
-            domStorageEnabled
-            javaScriptEnabled
-            allowsInlineMediaPlayback
-            allowsFullscreenVideo
-            mediaPlaybackRequiresUserAction={false}
-            mixedContentMode="always"
-            androidLayerType="hardware"
-            style={styles.webview}
-            onLoadStart={() => setIsLoading(true)}
-            onLoadEnd={() => setIsLoading(false)}
-            onShouldStartLoadWithRequest={handleShouldStartLoad}
-            onError={(e) => {
-              console.warn('WebView error:', e.nativeEvent.description);
-              handleWebViewError(e.nativeEvent.description)
-              setIsLoading(false);
-            }}
-            renderError={(_, errorCode, errorDesc) => (
-              <View style={styles.errorOverlay}>
-                <Text style={styles.errorTitle}>Server timed out ({errorCode})</Text>
-                <Text style={styles.errorSubtitle}>{errorDesc}</Text>
-                <Pressable
-                  style={styles.retryButton}
-                  onPress={() =>
-                    setSelectedSource((prev) => (prev + 1) % VIDEO_SOURCES.length)
-                  }
-                >
-                  <Text style={styles.retryButtonText}>Try Next Server</Text>
-                </Pressable>
-              </View>
-            )}
-          />
-
-          {hasError && (
-            <View style={styles.errorOverlay}>
-              <Text style={styles.errorTitle}>Server unavailable</Text>
-              <Text style={styles.errorSubtitle}>
-                {VIDEO_SOURCES[selectedSource].name} timed out or could not be reached.
-              </Text>
-              <Pressable style={styles.retryButton} onPress={switchToNextSource}>
-                <Text style={styles.retryButtonText}>Try Next Server</Text>
-              </Pressable>
-            </View>
-          )}
-          {isLoading && (
-            <View style={styles.loader}>
-              <ActivityIndicator size="large" color="#E50914" />
-            </View>
-          )}
-        </View>
-      </View>
+      {visible && (
+        <VideoPlayerSession
+          key={`${mediaType}-${contentId}-${season}-${episode}`}
+          onClose={onClose}
+          mediaType={mediaType}
+          contentId={contentId}
+          season={season}
+          episode={episode}
+          title={title}
+          item={item}
+        />
+      )}
     </Modal>
   );
 }
@@ -286,7 +593,7 @@ const styles = StyleSheet.create({
   },
   titleCol: {
     flex: 1,
-    marginRight: 12,
+    marginRight: 10,
   },
   titleText: {
     color: '#FFFFFF',
@@ -301,7 +608,54 @@ const styles = StyleSheet.create({
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 8,
+  },
+  grabBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: '#202020',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#3A3A3A',
+  },
+  grabBtnDetected: {
+    backgroundColor: '#E50914',
+    borderColor: '#E50914',
+  },
+  grabCountText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  shieldBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  shieldBtnActive: {
+    backgroundColor: 'rgba(34, 197, 94, 0.14)',
+    borderColor: 'rgba(34, 197, 94, 0.45)',
+  },
+  shieldBtnPaused: {
+    backgroundColor: '#222222',
+    borderColor: '#404040',
+  },
+  shieldText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  shieldTextActive: {
+    color: '#4ADE80',
+  },
+  shieldTextPaused: {
+    color: '#A3A3A3',
   },
   iconBtn: {
     padding: 4,
@@ -342,6 +696,31 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     backgroundColor: '#000000',
+  },
+  blockedToastWrap: {
+    position: 'absolute',
+    top: 12,
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+    zIndex: 20,
+  },
+  blockedToast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(18, 18, 18, 0.9)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(34, 197, 94, 0.45)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 18,
+    maxWidth: '90%',
+  },
+  blockedToastText: {
+    color: '#E5E5E5',
+    fontSize: 12,
+    fontWeight: '600',
   },
   loader: {
     ...StyleSheet.absoluteFill,
