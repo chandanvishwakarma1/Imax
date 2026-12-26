@@ -11,27 +11,73 @@ export interface VideoSourceConfig {
   ) => string;
 }
 
+export type AnimeAudioTrack = 'sub' | 'dub';
+
+export interface AnimeIds {
+  anilistId?: number;
+  malId?: number;
+}
+
+export interface AnimeVideoSourceConfig {
+  id: string;
+  name: string;
+  buildUrl: (
+    ids: AnimeIds,
+    episode: number,
+    track: AnimeAudioTrack
+  ) => string | null;
+}
+
+export interface ResolvedAnimeSource {
+  id: string;
+  name: string;
+  url: string;
+  isAnimeNative: boolean;
+  isDirectStream?: boolean;
+}
+
 /**
  * Single source of truth for playback servers, smart downloader probing,
  * and server benchmark logs. Adding a server here automatically adds it everywhere.
  */
 export const VIDEO_SOURCES: VideoSourceConfig[] = [
+  { id: 'vidrift', name: 'Server 17', domain: 'https://embed.vidrift.net/embed' },
+  // { id: 'frembed', name: 'Server 19', domain: 'https://frembed.blog/embed' }, // ad blocker [RED ALERT]
+  { id: 'zxc', name: 'Server 1', domain: 'https://zxcstream.com/watch' },
   { id: 'embed', name: 'Server 12', domain: 'https://1embed.lol' },
   { id: 'playapi', name: 'Server 13', domain: 'https://playapi.cyou/embed' },
-  { id: 'vidsrcsbs', name: 'Server 6', domain: 'https://vidsrc.sh/embed' },
   { id: 'vidzen', name: 'Server 7', domain: 'https://vidzen.fun' },
+  { id: 'vaplyer', name: 'Server 9', domain: 'https://peachify.net/embed' },
+  { id: 'vidy', name: 'Server 11', domain: 'https://vidy.st' },
+  { id: 'vidnest', name: 'Server 18', domain: 'https://vidnest.fun' },
+  { id: 'vidsrcsbs', name: 'Server 6', domain: 'https://vidsrc.sh/embed' },
   { id: 'vidsrc2.ru', name: 'Server 15', domain: 'https://vidsrc2.ru/embed' },
   { id: 'vidsrc.ir', name: 'Server 16', domain: 'https://vidsrc.ir/embed' },
-  { id: 'autoembed', name: 'Server 14', domain: 'https://autoembed.sbs/embed' }, // ad blocker [RED ALERT]
+  // { id: 'autoembed', name: 'Server 14', domain: 'https://autoembed.sbs/embed' }, // ad blocker [RED ALERT]
   { id: 'videasy', name: 'Server 8', domain: 'https://videasy.xyz' },
-  { id: 'vaplyer', name: 'Server 9', domain: 'https://peachify.net/embed' },
-  { id: 'cinesrc', name: 'Server 10', domain: 'https://cinesrc.st/embed/' },
-  { id: 'vidy', name: 'Server 11', domain: 'https://vidy.st' },
-  { id: 'zxc', name: 'Server 1', domain: 'https://zxcstream.com/watch' },
-  { id: 'cinemaos', name: 'Server 2', domain: 'https://cinemaos.tech/player' },
   { id: 'vidlux', name: 'Server 3', domain: 'https://vidlux.xyz/embed' },
-  { id: 'vidsrcfyi', name: 'Server 4', domain: 'https://vidsrc.fyi/embed' },
+  // { id: 'vidsrcfyi', name: 'Server 4', domain: 'https://vidsrc.fyi/embed' }, // ad blocker [RED ALERT]
   { id: 'vidluxsite', name: 'Server 5', domain: 'https://vidlux.site/embed' },
+];
+
+/**
+ * Dedicated Anime sources: direct-stream `imax` resolver first, alongside `ZokoAnime`
+ * (placed before `VIDEO_SOURCES` in `AnimeVideoPlayerModal`).
+ */
+export const ANIME_VIDEO_SOURCES: AnimeVideoSourceConfig[] = [
+  {
+    id: 'imax-direct',
+    name: 'imax',
+    buildUrl: () => 'imax://direct',
+  },
+  {
+    id: 'zokoanime-mal',
+    name: 'ZokoAnime',
+    buildUrl: ({ malId }, episode, track) =>
+      malId
+        ? `https://zokoanime.video/stream/mal/${malId}/${episode}/${track}?color=E50914&autoplay=1`
+        : null,
+  },
 ];
 
 export function buildPlayerUrl(
@@ -67,4 +113,95 @@ export function resolvePlayerUrl(
     return source.buildUrl(mediaType, contentId, season, episode);
   }
   return buildPlayerUrl(source.domain, mediaType, contentId, season, episode);
+}
+
+/**
+ * Returns all Anime servers first, followed by every server from `VIDEO_SOURCES`
+ * as fallback sources from the single source of truth.
+ */
+export function getAnimePlayerSources(options: {
+  anilistId?: number;
+  malId?: number;
+  tmdbId?: number;
+  tmdbMediaType?: 'movie' | 'tv';
+  fallbackContentId: number;
+  mediaType: 'movie' | 'tv';
+  season?: number;
+  episode?: number;
+  track?: AnimeAudioTrack;
+}): ResolvedAnimeSource[] {
+  const {
+    anilistId,
+    malId,
+    tmdbId,
+    tmdbMediaType,
+    fallbackContentId,
+    mediaType,
+    season = 1,
+    episode = 1,
+    track = 'sub',
+  } = options;
+
+  const safeEpisode = Math.max(1, Math.floor(episode || 1));
+  const resolved: ResolvedAnimeSource[] = [];
+
+  for (const source of ANIME_VIDEO_SOURCES) {
+    const url = source.buildUrl({ anilistId, malId }, safeEpisode, track);
+    if (url) {
+      resolved.push({
+        id: source.id,
+        name: source.name,
+        url,
+        isAnimeNative: true,
+        isDirectStream: source.id === 'imax-direct',
+      });
+    }
+  }
+
+  const fallbackId = tmdbId && tmdbId > 0 ? tmdbId : fallbackContentId;
+  const fallbackType = tmdbMediaType ?? mediaType;
+
+  for (const source of VIDEO_SOURCES) {
+    resolved.push({
+      id: source.id,
+      name: source.name,
+      url: resolvePlayerUrl(source, fallbackType, fallbackId, season, safeEpisode),
+      isAnimeNative: false,
+    });
+  }
+
+  return resolved;
+}
+
+/**
+ * Returns the direct `imax` native stream source first for Movies/TV/K-Drama,
+ * followed by every fallback embed server from `VIDEO_SOURCES`.
+ */
+export function getMediaPlayerSources(
+  mediaType: 'movie' | 'tv',
+  contentId: number,
+  season = 1,
+  episode = 1
+): ResolvedAnimeSource[] {
+  const safeEpisode = Math.max(1, Math.floor(episode || 1));
+  const resolved: ResolvedAnimeSource[] = [
+    {
+      id: 'imax-direct',
+      name: 'imax',
+      url: 'imax://direct',
+      isAnimeNative: false,
+      isDirectStream: true,
+    },
+  ];
+
+  for (const source of VIDEO_SOURCES) {
+    resolved.push({
+      id: source.id,
+      name: source.name,
+      url: resolvePlayerUrl(source, mediaType, contentId, season, safeEpisode),
+      isAnimeNative: false,
+    });
+  }
+
+  return resolved;
 }
