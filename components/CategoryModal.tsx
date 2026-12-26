@@ -1,5 +1,5 @@
 import { GENRES } from '@/constants/Genres';
-import { Check, Flame, Home, Search, Sparkles, X } from 'lucide-react-native';
+import { Cat, Check, Heart, Home, Search, X } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import {
   Dimensions,
@@ -76,9 +76,9 @@ export function CategoryModal({
       case 'home':
         return <Home size={15} color={color} />;
       case 'kdrama':
-        return <Flame size={15} color={color} />;
+        return <Heart size={15} color={color} />;
       case 'anime':
-        return <Sparkles size={15} color={color} />;
+        return <Cat size={15} color={color} />;
       default:
         return null;
     }
