@@ -1,6 +1,54 @@
-# Welcome to your Expo app 👋
+# IMAX
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A Netflix-inspired streaming, discovery, and offline download Android/Expo React Native app (`com.chandan1v.imax`) built with Expo SDK 58, Expo Router, and a custom native Android stream-grabber & batch download module.
+
+## Features
+
+- **Home, K-Drama, Anime & Search Tabs:** Personalized recommendations, category filtering, provider browsing (`AllProviders`, `ProviderDetail`), cast details (`PersonDetail`), and show/movie detail screens (`ContentDetail`) with season/episode range selection.
+- **In-App Player & Redirect Protection:** Embedded multi-source video player (`VideoPlayerModal`) with redirect blocking, trailer playback, and Continue Watching / My List / Liked library sync (`useLibrary`).
+- **1DM-Style Stream Grabber & Multi-Thread Downloader:**
+  - Custom native Android Kotlin module (`modules/imax-stream-grabber`) + config plugin (`plugins/withNativeStreamGrabber.js`) for WebView stream interception, foreground download service notifications, OkHttp parallel batch/slice downloads, and 256 KB buffered SAF/file exports to the phone `imax` folder (`utils/publicStorage.ts`).
+  - Automatic server speed benchmarking (`ServerDownloadRunnerModal`), Pause/Resume, speed limiting, and offline HLS/MP4 playback (`OfflineVideoModal`).
+- **Dual Update Distribution:** Background EAS OTA updates (`expo-updates`) + GitHub Releases APK update checker (`expo-application`, `AppUpdateModal`).
+
+## Tech Stack
+
+- **Framework:** Expo SDK 58 (`expo` `~58.1.4`), React Native `0.88.2`, React `19.3.0`, TypeScript
+- **Navigation & Data:** `expo-router`, `@tanstack/react-query`, `@react-native-async-storage/async-storage`
+- **Styling & Media:** `nativewind`, `tailwindcss`, `lucide-react-native`, `expo-video`, `expo-image`, `react-native-webview`
+- **Native Android:** Custom Expo module (`ImaxStreamGrabber`) with OkHttp 4 + Kotlin Coroutines
+
+## Getting Started
+
+1. **Install dependencies**
+
+   ```bash
+   npm install
+   ```
+
+2. **Start Metro for Expo Go / development**
+
+   ```bash
+   npx expo start
+   ```
+
+   > **Note:** Custom native features (WebView subresource stream interception, native OkHttp batch downloader, and in-app OTA/APK update checks) activate in built EAS APKs (`com.chandan1v.imax`) and gracefully fall back or skip in Expo Go.
+
+## Project Structure
+
+```text
+app/
+  _layout.tsx                  # Root providers, splash overlay, and update modal host
+  (tabs)/                      # Home, K-Drama, Anime, Search, and IMAX tabs
+  (index)/                     # ContentDetail, PersonDetail, ProviderDetail, Downloads
+components/                    # UI cards, VideoPlayerModal, AppUpdateModal, download modals
+hooks/                         # useAppUpdates, useDownloadManager, useLibrary, useProviders
+modules/imax-stream-grabber/   # Native Android Kotlin OkHttp & WebView interceptor module
+plugins/                       # Expo CNG plugin (withNativeStreamGrabber.js)
+scripts/                       # release-android.mjs (EAS build -> GitHub Release automation)
+utils/                         # apkUpdater, hlsDownloader, nativeStreamGrabber, publicStorage
+.github/workflows/             # release-apk.yml (workflow_dispatch APK release publisher)
+```
 
 ## App Updates (EAS OTA & GitHub APK Releases)
 
@@ -61,50 +109,3 @@ npm run release:android -- --build-id <eas-build-id> --notes "Release notes"
 - **`Release tag android-X already exists for a DIFFERENT build`:** The workflow refuses to overwrite an existing tag from another EAS build ID. Increment `versionCode` via a new EAS build rather than reusing an old tag.
 - **APK modal not appearing:** Ensure the release on GitHub is published (not Draft/Prerelease), tagged `android-<number>`, includes an `app.apk` asset, and `remoteVersionCode > installedVersionCode`.
 - **Expo Go shows `Expo Go / Dev`:** Expected—both `expo-updates` and `expo-application` native APK checks only activate in built EAS APKs (`com.chandan1v.imax`).
-
-## Get started
-
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
-```
-
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
