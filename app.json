@@ -64,6 +64,7 @@
     },
     "extra": {
       "router": {},
+      "devAuthUrl": "https://imax-dev-auth.vercel.app",
       "eas": {
         "projectId": "d7834859-8c89-497d-a2aa-0de08d243027"
       },
