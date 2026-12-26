@@ -1,7 +1,7 @@
 import { NetflixRibbon } from '@/components/NetflixBrand';
 import { useDownloadManager } from '@/hooks/useDownloadManager';
 import { Tabs } from 'expo-router';
-import { Flame, Home, Search, Sparkles } from 'lucide-react-native';
+import { Cat, Heart, Home, Search } from 'lucide-react-native';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -44,7 +44,7 @@ export default function TabLayout() {
         options={{
           title: 'K-Drama',
           tabBarIcon: ({ color, focused }) => (
-            <Flame size={22} color={color} strokeWidth={focused ? 2.4 : 1.8} />
+            <Heart size={22} color={color} strokeWidth={focused ? 2.4 : 1.8} />
           ),
         }}
       />
@@ -53,7 +53,7 @@ export default function TabLayout() {
         options={{
           title: 'Anime',
           tabBarIcon: ({ color, focused }) => (
-            <Sparkles size={22} color={color} strokeWidth={focused ? 2.4 : 1.8} />
+            <Cat size={22} color={color} strokeWidth={focused ? 2.4 : 1.8} />
           ),
         }}
       />
