@@ -1,4 +1,11 @@
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
+import {
+  copyUrisToDestinationNative,
+  downloadBatchNative,
+  isNativeBatchDownloaderAvailable,
+  isNativeFileCopyAvailable,
+  NativeBatchDownloadItem,
+} from './nativeStreamGrabber';
 
 export type HlsQualityTarget = 240 | 480 | 720 | 1080;
 export type HlsOutputMode = 'm3u8' | 'ts' | 'mp4';
@@ -9,7 +16,31 @@ export interface StreamSpeedProbeResult {
   resolvedUrl?: string;
   speedBytesPerSec: number;
   variantHeight?: number;
+  estimatedBytes?: number;
+  resumable?: boolean;
   reason?: string;
+  isFallback?: boolean;
+}
+
+export interface GrabbedStreamOption {
+  label: string;
+  url: string;
+  kind: 'hls' | 'mp4';
+  qualityTarget: HlsQualityTarget;
+  estimatedBytes?: number;
+  bandwidth?: number;
+}
+
+export interface GrabbedStreamInspection {
+  downloadable: boolean;
+  kind: 'hls' | 'mp4';
+  reason?: string;
+  estimatedBytes?: number;
+  durationSeconds?: number;
+  speedBytesPerSec?: number;
+  resumable?: boolean;
+  suggestedFileName?: string;
+  options: GrabbedStreamOption[];
 }
 
 export interface HlsVariant {
@@ -19,6 +50,14 @@ export interface HlsVariant {
   height?: number;
   codecs?: string;
   audioGroup?: string;
+}
+
+export interface HlsAudioRendition {
+  groupId: string;
+  uri: string;
+  language?: string;
+  name?: string;
+  isDefault: boolean;
 }
 
 export interface HlsSegment {
@@ -62,6 +101,7 @@ export interface HlsDownloadOptions {
   maxBytesPerSec?: number;
   preservePartialOnAbort?: boolean;
   resumeIfExists?: boolean;
+  allowLiveSnapshot?: boolean;
   signal?: AbortSignal;
   onProgress?: (progress: HlsDownloadProgress) => void;
 }
@@ -79,12 +119,12 @@ export interface HlsDownloadResult {
 }
 
 const DOWNLOAD_ROOT_NAME = 'hls_downloads';
-const SEGMENT_CONCURRENCY = 8;
+const SEGMENT_CONCURRENCY = 6;
 const SEGMENT_RETRIES = 3;
 const STALL_TIMEOUT_MS = 35_000;
 const REQUEST_TIMEOUT_MS = 60_000;
 const PROGRESS_THROTTLE_MS = 250;
-const MERGE_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MB streaming copy to cut async bridge calls
+const MERGE_CHUNK_BYTES = 4 * 1024 * 1024;
 
 function sanitizeFolderName(id: string): string {
   return id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || `hls_${Date.now()}`;
@@ -106,28 +146,18 @@ function parseAttributes(raw: string): Record<string, string> {
   return attrs;
 }
 
-/**
- * Pure RFC-3986 relative URL resolver.
- * React Native's built-in `URL(relative, base)` polyfill does NOT strip the
- * trailing filename from `base`, turning `x36xhzz.m3u8` + `url_2/a.m3u8` into
- * `.../x36xhzz.m3u8/url_2/a.m3u8`.
- */
 export function resolveHlsUrl(relativeOrAbsolute: string, baseUrl: string): string {
   const rel = relativeOrAbsolute.trim();
   if (/^https?:\/\//i.test(rel)) return rel;
 
   const baseMatch = /^(https?:)\/\/([^/?#]+)(\/[^?#]*)?/i.exec(baseUrl.trim());
-  if (!baseMatch) {
-    return rel;
-  }
+  if (!baseMatch) return rel;
 
   const protocol = baseMatch[1];
   const authority = baseMatch[2];
   const basePath = baseMatch[3] ?? '/';
 
-  if (rel.startsWith('//')) {
-    return `${protocol}${rel}`;
-  }
+  if (rel.startsWith('//')) return `${protocol}${rel}`;
 
   const normalizePath = (rawPath: string): string => {
     const queryIdx = rawPath.search(/[?#]/);
@@ -136,19 +166,14 @@ export function resolveHlsUrl(relativeOrAbsolute: string, baseUrl: string): stri
     const stack: string[] = [];
     for (const part of pathOnly.split('/')) {
       if (!part || part === '.') continue;
-      if (part === '..') {
-        stack.pop();
-      } else {
-        stack.push(part);
-      }
+      if (part === '..') stack.pop();
+      else stack.push(part);
     }
     const trailingSlash = pathOnly.endsWith('/') && stack.length > 0 ? '/' : '';
     return `/${stack.join('/')}${trailingSlash}${suffix}`;
   };
 
-  if (rel.startsWith('/')) {
-    return `${protocol}//${authority}${normalizePath(rel)}`;
-  }
+  if (rel.startsWith('/')) return `${protocol}//${authority}${normalizePath(rel)}`;
 
   const lastSlash = basePath.lastIndexOf('/');
   const baseDir = lastSlash >= 0 ? basePath.slice(0, lastSlash + 1) : '/';
@@ -159,17 +184,28 @@ export function isMasterPlaylist(text: string): boolean {
   return text.includes('#EXT-X-STREAM-INF');
 }
 
-export function hasSeparateAudioRenditions(text: string): boolean {
+export function parseAudioRenditions(text: string, masterUrl: string): HlsAudioRendition[] {
   const lines = text.split(/\r?\n/);
+  const renditions: HlsAudioRendition[] = [];
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line.startsWith('#EXT-X-MEDIA:')) continue;
     const attrs = parseAttributes(line.slice('#EXT-X-MEDIA:'.length));
-    if (attrs.TYPE?.toUpperCase() === 'AUDIO' && attrs.URI) {
-      return true;
+    if (attrs.TYPE?.toUpperCase() === 'AUDIO' && attrs.URI && attrs['GROUP-ID']) {
+      renditions.push({
+        groupId: attrs['GROUP-ID'],
+        uri: resolveHlsUrl(attrs.URI, masterUrl),
+        language: attrs.LANGUAGE,
+        name: attrs.NAME,
+        isDefault: attrs.DEFAULT?.toUpperCase() === 'YES',
+      });
     }
   }
-  return false;
+  return renditions;
+}
+
+export function hasSeparateAudioRenditions(text: string): boolean {
+  return parseAudioRenditions(text, 'https://example.invalid/').length > 0;
 }
 
 export function parseMasterPlaylist(text: string, masterUrl: string): HlsVariant[] {
@@ -184,13 +220,11 @@ export function parseMasterPlaylist(text: string, masterUrl: string): HlsVariant
     let urlLine = '';
     for (let j = i + 1; j < lines.length; j++) {
       const candidate = lines[j].trim();
-      if (!candidate) continue;
-      if (candidate.startsWith('#')) continue;
+      if (!candidate || candidate.startsWith('#')) continue;
       urlLine = candidate;
       i = j;
       break;
     }
-
     if (!urlLine) continue;
 
     let width: number | undefined;
@@ -223,18 +257,15 @@ export function pickVariantForQuality(
   if (variants.length === 0) {
     throw new Error('No playable variants found in HLS master playlist.');
   }
-
   const withHeight = variants.filter((v) => typeof v.height === 'number' && v.height > 0);
   if (withHeight.length === 0) {
     return [...variants].sort((a, b) => a.bandwidth - b.bandwidth)[0];
   }
-
   const sortedAsc = [...withHeight].sort((a, b) => (a.height ?? 0) - (b.height ?? 0));
   const candidatesAtOrBelow = sortedAsc.filter((v) => (v.height ?? 0) <= targetHeight);
-  if (candidatesAtOrBelow.length > 0) {
-    return candidatesAtOrBelow[candidatesAtOrBelow.length - 1];
-  }
-  return sortedAsc[0];
+  return candidatesAtOrBelow.length > 0
+    ? candidatesAtOrBelow[candidatesAtOrBelow.length - 1]
+    : sortedAsc[0];
 }
 
 export function parseMediaPlaylist(text: string, playlistUrl: string): ParsedMediaPlaylist {
@@ -297,23 +328,32 @@ export function parseMediaPlaylist(text: string, playlistUrl: string): ParsedMed
 export function buildLocalM3u8(
   playlist: ParsedMediaPlaylist,
   segmentFilenames: string[],
-  initFilename?: string
+  initFilename?: string,
+  audioRendition?: { groupId: string; uri: string; name?: string }
 ): string {
-  const out: string[] = [
-    '#EXTM3U',
+  const out: string[] = ['#EXTM3U'];
+
+  if (audioRendition) {
+    out.push(
+      `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="${audioRendition.groupId}",NAME="${
+        audioRendition.name || 'Audio'
+      }",DEFAULT=YES,AUTOSELECT=YES,URI="${audioRendition.uri}"`
+    );
+  }
+
+  out.push(
     `#EXT-X-VERSION:${Math.max(playlist.version, initFilename ? 7 : 3)}`,
     `#EXT-X-TARGETDURATION:${Math.ceil(playlist.targetDuration)}`,
     '#EXT-X-MEDIA-SEQUENCE:0',
-    '#EXT-X-PLAYLIST-TYPE:VOD',
-  ];
+    '#EXT-X-PLAYLIST-TYPE:VOD'
+  );
 
   if (initFilename) {
     out.push(`#EXT-X-MAP:URI="${initFilename}"`);
   }
 
   for (let i = 0; i < playlist.segments.length; i++) {
-    const duration = playlist.segments[i].duration.toFixed(3);
-    out.push(`#EXTINF:${duration},`);
+    out.push(`#EXTINF:${playlist.segments[i].duration.toFixed(3)},`);
     out.push(segmentFilenames[i]);
   }
 
@@ -324,53 +364,36 @@ export function buildLocalM3u8(
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
   const mb = bytes / (1024 * 1024);
-  if (mb >= 1024) {
-    return `${(mb / 1024).toFixed(2)} GB`;
-  }
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
   return `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
 }
 
 export function formatSpeed(bytesPerSec: number): string {
   if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '--';
   const kb = bytesPerSec / 1024;
-  if (kb >= 1024) {
-    return `${(kb / 1024).toFixed(2)} MB/s`;
-  }
-  if (kb >= 1) {
-    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB/s`;
-  }
+  if (kb >= 1024) return `${(kb / 1024).toFixed(2)} MB/s`;
+  if (kb >= 1) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB/s`;
   return `${Math.round(bytesPerSec)} B/s`;
 }
 
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0.0s';
-  if (seconds < 60) {
-    return `${seconds.toFixed(1)}s`;
-  }
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
   const mins = Math.floor(seconds / 60);
   const secs = Math.round(seconds % 60);
-  if (secs === 60) {
-    return `${mins + 1}m 0s`;
-  }
-  return `${mins}m ${secs}s`;
+  return secs === 60 ? `${mins + 1}m 0s` : `${mins}m ${secs}s`;
 }
 
 export function formatRemainingTime(seconds?: number): string {
   if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
     return 'Estimating time...';
   }
-  if (seconds < 1) {
-    return '~1s left';
-  }
-  if (seconds < 60) {
-    return `~${Math.ceil(seconds)}s left`;
-  }
+  if (seconds < 1) return '~1s left';
+  if (seconds < 60) return `~${Math.ceil(seconds)}s left`;
   if (seconds < 3600) {
     const mins = Math.floor(seconds / 60);
     const secs = Math.round(seconds % 60);
-    if (secs === 60) {
-      return `~${mins + 1}m left`;
-    }
+    if (secs === 60) return `~${mins + 1}m left`;
     return secs > 0 ? `~${mins}m ${secs}s left` : `~${mins}m left`;
   }
   const hrs = Math.floor(seconds / 3600);
@@ -385,10 +408,9 @@ export function formatDownloadSizeLabel(
 ): string {
   const prefix = isTotalEstimated ? '~' : '';
   if (totalBytes && totalBytes > 0) {
-    if (downloadedBytes > 0) {
-      return `${formatBytes(downloadedBytes)} / ${prefix}${formatBytes(totalBytes)}`;
-    }
-    return `${prefix}${formatBytes(totalBytes)}`;
+    return downloadedBytes > 0
+      ? `${formatBytes(downloadedBytes)} / ${prefix}${formatBytes(totalBytes)}`
+      : `${prefix}${formatBytes(totalBytes)}`;
   }
   return downloadedBytes > 0 ? formatBytes(downloadedBytes) : 'Sizing...';
 }
@@ -401,7 +423,7 @@ function getExtensionFromUrl(url: string, fallback: string): string {
     if (path.endsWith('.aac')) return '.aac';
     if (path.endsWith('.ts')) return '.ts';
   } catch {
-    // Ignore malformed URLs and fall back cleanly
+    // fallback
   }
   return fallback;
 }
@@ -420,13 +442,13 @@ function withTimeout<T>(promise: Promise<T>, label: string, ms = REQUEST_TIMEOUT
       reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`));
     }, ms);
     promise.then(
-      (value) => {
+      (v) => {
         clearTimeout(timer);
-        resolve(value);
+        resolve(v);
       },
-      (err) => {
+      (e) => {
         clearTimeout(timer);
-        reject(err);
+        reject(e);
       }
     );
   });
@@ -452,6 +474,17 @@ interface SegmentDownloadResult {
   via: 'task' | 'fetch';
 }
 
+function isHardHttpStatusError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /HTTP(?:\s+status(?:\s+code)?)?:?\s*(401|403|404|410)\b/i.test(msg);
+}
+
+function getHttpStatusFromError(err: unknown): number | null {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  const match = /HTTP(?:\s+status(?:\s+code)?)?:?\s*(\d{3})\b/i.exec(msg);
+  return match ? Number(match[1]) : null;
+}
+
 async function downloadSegmentWithRetry(
   url: string,
   destination: File,
@@ -471,7 +504,6 @@ async function downloadSegmentWithRetry(
     let reportedBytes = 0;
     let stallTimer: ReturnType<typeof setTimeout> | null = null;
     const perAttemptAbort = new AbortController();
-
     const forwardAbort = () => perAttemptAbort.abort();
     signal?.addEventListener('abort', forwardAbort, { once: true });
 
@@ -479,11 +511,7 @@ async function downloadSegmentWithRetry(
       if (stallTimer) clearTimeout(stallTimer);
       stallTimer = setTimeout(() => {
         perAttemptAbort.abort();
-        rejectFn(
-          new Error(
-            `${label} stalled (no data for ${Math.round(STALL_TIMEOUT_MS / 1000)}s).`
-          )
-        );
+        rejectFn(new Error(`${label} stalled.`));
       }, STALL_TIMEOUT_MS);
     };
 
@@ -505,7 +533,15 @@ async function downloadSegmentWithRetry(
 
         resetStallTimer(finishReject, `Segment ${index} download`);
 
-        const opts = {
+        if (partFile.exists) {
+          try {
+            partFile.delete();
+          } catch {
+            // ignore
+          }
+        }
+
+        const task = File.createDownloadTask(url, partFile, {
           ...(reqHeaders ? { headers: reqHeaders } : {}),
           onProgress: (data: { bytesWritten: number; totalBytes: number }) => {
             if (settled) return;
@@ -515,17 +551,8 @@ async function downloadSegmentWithRetry(
             }
           },
           signal: perAttemptAbort.signal,
-        };
+        });
 
-        if (partFile.exists) {
-          try {
-            partFile.delete();
-          } catch {
-            // Ignore cleanup before retry
-          }
-        }
-
-        const task = File.createDownloadTask(url, partFile, opts);
         task
           .downloadAsync()
           .then(
@@ -535,9 +562,7 @@ async function downloadSegmentWithRetry(
                 extra?.expectedBytes &&
                 Math.abs(finalSize - extra.expectedBytes) > 1024
               ) {
-                finishReject(
-                  new Error(`Range size mismatch (${finalSize} vs ${extra.expectedBytes})`)
-                );
+                finishReject(new Error(`Range size mismatch (${finalSize} vs ${extra.expectedBytes})`));
                 return;
               }
               finishResolve(finalSize);
@@ -548,7 +573,7 @@ async function downloadSegmentWithRetry(
             try {
               task.release();
             } catch {
-              // Ignore already released native handle
+              // ignore
             }
           });
       });
@@ -557,7 +582,7 @@ async function downloadSegmentWithRetry(
         try {
           destination.delete();
         } catch {
-          // Overwrite handled by moveSync
+          // ignore
         }
       }
       partFile.moveSync(destination, { overwrite: true });
@@ -567,42 +592,41 @@ async function downloadSegmentWithRetry(
       try {
         if (partFile.exists) partFile.delete();
       } catch {
-        // Ignore temp cleanup
+        // ignore
       }
       throwIfAborted(signal);
-      console.warn(
-        `[HLS] seg ${index} task attempt ${attempt} failed:`,
-        nativeErr instanceof Error ? nativeErr.message : String(nativeErr)
-      );
 
-      // Fallback: fetch directly into Uint8Array and write atomically to disk
+      // Fail fast on hard HTTP auth/not-found errors instead of doubling down with fetch retries
+      if (isHardHttpStatusError(nativeErr)) {
+        throw nativeErr instanceof Error ? nativeErr : new Error(String(nativeErr));
+      }
+
       try {
         const res = await withTimeout(
           fetch(url, reqHeaders ? { headers: reqHeaders, signal } : { signal }),
           `Segment ${index} fetch fallback`,
           REQUEST_TIMEOUT_MS
         );
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status} on ${url}`);
-        }
+        if (!res.ok) throw new Error(`HTTP ${res.status} on ${url}`);
         if (extra?.rangeHeader && res.status !== 206) {
-          throw new Error(`Server returned HTTP ${res.status} instead of 206 Partial Content`);
+          throw new Error(`Server returned HTTP ${res.status} instead of 206`);
         }
-        const buf = await res.arrayBuffer();
-        const bytes = new Uint8Array(buf);
+        const bytes = new Uint8Array(await res.arrayBuffer());
         if (destination.exists) destination.delete();
         destination.create({ overwrite: true });
         await destination.write(bytes);
         return { bytes: bytes.byteLength, via: 'fetch' };
       } catch (fallbackErr) {
         throwIfAborted(signal);
+        if (isHardHttpStatusError(fallbackErr)) {
+          throw fallbackErr instanceof Error ? fallbackErr : new Error(String(fallbackErr));
+        }
         lastError = fallbackErr ?? nativeErr;
-        console.warn(
-          `[HLS] seg ${index} fetch attempt ${attempt} failed:`,
-          fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)
-        );
         if (attempt < SEGMENT_RETRIES) {
-          await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+          const status = getHttpStatusFromError(lastError);
+          const delayMs =
+            status === 429 || status === 503 ? 900 * (attempt + 1) : 400 * (attempt + 1);
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
         }
       }
     } finally {
@@ -610,14 +634,9 @@ async function downloadSegmentWithRetry(
       signal?.removeEventListener('abort', forwardAbort);
     }
   }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error(`Failed downloading segment: ${url}`);
+  throw lastError instanceof Error ? lastError : new Error(`Failed downloading segment: ${url}`);
 }
 
-/**
- * Simple cooperative byte-rate limiter shared by concurrent worker loops.
- */
 function createByteRateLimiter(maxBytesPerSec?: number) {
   if (!maxBytesPerSec || maxBytesPerSec <= 0) {
     return async (_bytes: number, _signal?: AbortSignal) => {};
@@ -647,19 +666,30 @@ function createByteRateLimiter(maxBytesPerSec?: number) {
   };
 }
 
-/**
- * Streams multiple local files sequentially into one target file in 4 MB chunks.
- */
 async function mergeFilesSequentially(
   inputFiles: File[],
   outputFile: File,
   signal?: AbortSignal,
   onChunkMerged?: (mergedCount: number) => void
 ): Promise<number> {
-  if (outputFile.exists) {
-    outputFile.delete();
-  }
+  if (outputFile.exists) outputFile.delete();
   outputFile.create({ overwrite: true });
+
+  if (isNativeFileCopyAvailable() && inputFiles.length > 0) {
+    const copyId = `merge_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const nativeBytes = await copyUrisToDestinationNative({
+      copyId,
+      sourceUris: inputFiles.map((f) => f.uri),
+      destUri: outputFile.uri,
+      append: false,
+      signal,
+      onProgress: (ev) => {
+        onChunkMerged?.(ev.completedFiles);
+      },
+    });
+    onChunkMerged?.(inputFiles.length);
+    return nativeBytes || outputFile.size || 0;
+  }
 
   const outHandle = outputFile.open(FileMode.Append);
   let lastEmitAt = 0;
@@ -667,8 +697,7 @@ async function mergeFilesSequentially(
   try {
     for (let i = 0; i < inputFiles.length; i++) {
       throwIfAborted(signal);
-      const partFile = inputFiles[i];
-      const inHandle = partFile.open(FileMode.ReadOnly);
+      const inHandle = inputFiles[i].open(FileMode.ReadOnly);
       try {
         while (true) {
           throwIfAborted(signal);
@@ -679,10 +708,8 @@ async function mergeFilesSequentially(
       } finally {
         inHandle.close();
       }
-
       const now = Date.now();
-      const isLast = i === inputFiles.length - 1;
-      if (isLast || now - lastEmitAt >= PROGRESS_THROTTLE_MS) {
+      if (i === inputFiles.length - 1 || now - lastEmitAt >= PROGRESS_THROTTLE_MS) {
         lastEmitAt = now;
         onChunkMerged?.(i + 1);
       }
@@ -690,7 +717,6 @@ async function mergeFilesSequentially(
   } finally {
     outHandle.close();
   }
-
   return outputFile.size || 0;
 }
 
@@ -698,19 +724,189 @@ export function deleteOfflineDirectory(localDirUri?: string): void {
   if (!localDirUri) return;
   try {
     const dir = new Directory(localDirUri);
-    if (dir.exists) {
-      dir.delete();
-    }
+    if (dir.exists) dir.delete();
   } catch {
-    // Best-effort cleanup
+    // ignore
   }
 }
 
-/**
- * Downloads a non-DRM VOD HLS `.m3u8` stream straight to disk and compiles it
- * either as a local relative `offline.m3u8` manifest (fast + seeking + fMP4 safe)
- * or a single concatenated MPEG-TS `compiled.ts` file (chunked on-device merge).
- */
+async function downloadSegmentSet(params: {
+  playlist: ParsedMediaPlaylist;
+  jobDir: Directory;
+  prefix: string;
+  headers?: Record<string, string>;
+  workerThreads: number;
+  maxBytesPerSec?: number;
+  rateLimit: ReturnType<typeof createByteRateLimiter>;
+  resumeIfExists: boolean;
+  signal?: AbortSignal;
+  onSegmentDone?: (
+    done: number,
+    total: number,
+    bytes: number,
+    deltaBytes: number,
+    nativeSpeedBps?: number,
+    liveWorkers?: number
+  ) => void;
+}): Promise<{
+  bytes: number;
+  initFilename?: string;
+  segmentFilenames: string[];
+  segmentFiles: File[];
+}> {
+  const {
+    playlist,
+    jobDir,
+    prefix,
+    headers,
+    workerThreads,
+    maxBytesPerSec,
+    rateLimit,
+    resumeIfExists,
+    signal,
+    onSegmentDone,
+  } = params;
+
+  let cachedBytes = 0;
+  let initFilename: string | undefined;
+  let pendingInitItem: NativeBatchDownloadItem | null = null;
+  let initFileRef: File | null = null;
+
+  if (playlist.initMapUrl) {
+    initFilename = `${prefix}init.mp4`;
+    initFileRef = new File(jobDir, initFilename);
+    if (resumeIfExists && initFileRef.exists && initFileRef.size > 0) {
+      cachedBytes += initFileRef.size;
+    } else {
+      pendingInitItem = {
+        url: playlist.initMapUrl,
+        destPath: initFileRef.uri,
+      };
+    }
+  }
+
+  const totalSegments = playlist.segments.length;
+  const segmentFilenames: string[] = [];
+  const segmentFiles: File[] = [];
+  const pendingIndices: number[] = [];
+  let cachedCompleted = 0;
+
+  for (let i = 0; i < totalSegments; i++) {
+    const ext = getExtensionFromUrl(playlist.segments[i].url, '.ts');
+    const name = `${prefix}seg_${String(i).padStart(5, '0')}${ext}`;
+    const segFile = new File(jobDir, name);
+    segmentFilenames.push(name);
+    segmentFiles.push(segFile);
+    if (resumeIfExists && segFile.exists && segFile.size > 0) {
+      cachedCompleted += 1;
+      cachedBytes += segFile.size;
+    } else {
+      pendingIndices.push(i);
+    }
+  }
+
+  if (isNativeBatchDownloaderAvailable() && (pendingInitItem || pendingIndices.length > 0)) {
+    const batchItems: NativeBatchDownloadItem[] = [];
+    if (pendingInitItem) {
+      batchItems.push(pendingInitItem);
+    }
+    for (const idx of pendingIndices) {
+      batchItems.push({
+        url: playlist.segments[idx].url,
+        destPath: segmentFiles[idx].uri,
+      });
+    }
+
+    const batchId = `hls_${prefix || 'v'}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const hasInitPending = Boolean(pendingInitItem);
+    let lastReportedBytes = cachedBytes;
+
+    const batchRes = await downloadBatchNative({
+      batchId,
+      items: batchItems,
+      headers,
+      threads: workerThreads,
+      maxBytesPerSec,
+      resumeIfExists,
+      signal,
+      onProgress: (ev) => {
+        const initOffset = hasInitPending && ev.completedCount > 0 ? 1 : 0;
+        const donePending = Math.max(
+          0,
+          Math.min(pendingIndices.length, ev.completedCount - initOffset)
+        );
+        const totalDone = Math.min(totalSegments, cachedCompleted + donePending);
+        const aggBytes = cachedBytes + ev.downloadedBytes;
+        const delta = Math.max(0, aggBytes - lastReportedBytes);
+        lastReportedBytes = aggBytes;
+        onSegmentDone?.(
+          totalDone,
+          totalSegments,
+          aggBytes,
+          delta,
+          ev.speedBytesPerSec,
+          ev.activeWorkers
+        );
+      },
+    });
+
+    const finalBytes = cachedBytes + batchRes.downloadedBytes;
+    const finalDelta = Math.max(0, finalBytes - lastReportedBytes);
+    if (finalDelta > 0 || cachedCompleted + pendingIndices.length === totalSegments) {
+      onSegmentDone?.(
+        totalSegments,
+        totalSegments,
+        finalBytes,
+        finalDelta,
+        batchRes.avgBytesPerSec,
+        workerThreads
+      );
+    }
+    return { bytes: finalBytes, initFilename, segmentFilenames, segmentFiles };
+  }
+
+  let totalBytes = cachedBytes;
+  if (pendingInitItem && initFileRef) {
+    const initRes = await downloadSegmentWithRetry(
+      pendingInitItem.url,
+      initFileRef,
+      -1,
+      headers,
+      signal
+    );
+    await rateLimit(initRes.bytes, signal);
+    totalBytes += initRes.bytes;
+  }
+
+  let completed = cachedCompleted;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < pendingIndices.length) {
+      throwIfAborted(signal);
+      const idx = pendingIndices[cursor++];
+      const res = await downloadSegmentWithRetry(
+        playlist.segments[idx].url,
+        segmentFiles[idx],
+        idx,
+        headers,
+        signal
+      );
+      await rateLimit(res.bytes, signal);
+      completed += 1;
+      totalBytes += res.bytes;
+      onSegmentDone?.(completed, totalSegments, totalBytes, res.bytes);
+    }
+  };
+
+  if (pendingIndices.length > 0) {
+    await Promise.all(
+      Array.from({ length: Math.min(workerThreads, pendingIndices.length) }, () => worker())
+    );
+  }
+
+  return { bytes: totalBytes, initFilename, segmentFilenames, segmentFiles };
+}
+
 export async function downloadAndCompileHls(
   options: HlsDownloadOptions
 ): Promise<HlsDownloadResult> {
@@ -724,12 +920,13 @@ export async function downloadAndCompileHls(
     maxBytesPerSec,
     preservePartialOnAbort = false,
     resumeIfExists = false,
+    allowLiveSnapshot = true,
     signal,
     onProgress,
   } = options;
+
   const workerThreads = Math.max(1, Math.min(16, maxThreads ?? SEGMENT_CONCURRENCY));
   const rateLimit = createByteRateLimiter(maxBytesPerSec);
-
   const trimmedUrl = m3u8Url.trim();
   if (!/^https?:\/\//i.test(trimmedUrl)) {
     throw new Error('Enter a valid http:// or https:// .m3u8 playlist URL.');
@@ -753,299 +950,202 @@ export async function downloadAndCompileHls(
   let manifestText = await fetchText(trimmedUrl, headers, signal);
   let resolvedVariantHeight: number | undefined;
   let chosenBandwidthBitsPerSec = 0;
+  let audioRenditionMeta: { groupId: string; uri: string; name?: string } | undefined;
 
   if (!manifestText.trimStart().startsWith('#EXTM3U')) {
     throw new Error('URL did not return a valid #EXTM3U HLS playlist.');
   }
 
   if (isMasterPlaylist(manifestText)) {
-    if (hasSeparateAudioRenditions(manifestText)) {
-      throw new Error(
-        'This stream splits video and audio into separate HLS tracks. Use a muxed .m3u8 stream for this prototype.'
-      );
-    }
     const variants = parseMasterPlaylist(manifestText, trimmedUrl);
     const chosen = pickVariantForQuality(variants, quality);
     mediaUrl = chosen.url;
     resolvedVariantHeight = chosen.height;
     chosenBandwidthBitsPerSec = chosen.bandwidth || 0;
 
-    onProgress?.({
-      phase: 'manifest',
-      completedSegments: 0,
-      totalSegments: 0,
-      downloadedBytes: 0,
-      percent: 5,
-      elapsedSeconds: elapsedFromStart(),
-      speedBytesPerSec: 0,
-      message: `Selected ${chosen.height ? `${chosen.height}p` : 'stream'} variant...`,
-    });
-    console.log('[HLS] Fetching media playlist:', mediaUrl);
+    if (chosen.audioGroup) {
+      const audios = parseAudioRenditions(manifestText, trimmedUrl).filter(
+        (a) => a.groupId === chosen.audioGroup
+      );
+      const pickedAudio = audios.find((a) => a.isDefault) ?? audios[0];
+      if (pickedAudio) {
+        audioRenditionMeta = {
+          groupId: pickedAudio.groupId,
+          uri: pickedAudio.uri,
+          name: pickedAudio.name,
+        };
+      }
+    }
 
     manifestText = await fetchText(mediaUrl, headers, signal);
   }
 
   const parsed = parseMediaPlaylist(manifestText, mediaUrl);
-  console.log('[HLS] Parsed segments:', parsed.segments.length, 'first:', parsed.segments[0]?.url);
-
   if (parsed.encrypted) {
     throw new Error(
-      `This HLS stream is encrypted (${parsed.encryptionMethod ?? 'DRM'}) and cannot be downloaded or compiled offline.`
+      `This HLS stream is encrypted (${parsed.encryptionMethod ?? 'DRM'}) and cannot be downloaded offline.`
     );
   }
-
-  if (!parsed.isVod) {
+  if (!parsed.isVod && !allowLiveSnapshot) {
     throw new Error('Live HLS streams without #EXT-X-ENDLIST cannot be downloaded offline.');
   }
-
   if (parsed.segments.length === 0) {
     throw new Error('No media segments found in this HLS playlist.');
   }
 
   const canMergeTs =
+    !audioRenditionMeta &&
     !parsed.initMapUrl &&
-    parsed.segments.every(
-      (s) => getExtensionFromUrl(s.url, '.ts') === '.ts'
-    );
-  const finalMode: HlsOutputMode =
-    outputMode === 'ts' && canMergeTs ? 'ts' : 'm3u8';
+    parsed.segments.every((s) => getExtensionFromUrl(s.url, '.ts') === '.ts');
+  const finalMode: HlsOutputMode = outputMode === 'ts' && canMergeTs ? 'ts' : 'm3u8';
 
   const rootDir = new Directory(Paths.document, DOWNLOAD_ROOT_NAME);
   rootDir.create({ intermediates: true, idempotent: true });
-
   const jobDir = new Directory(rootDir, sanitizeFolderName(id));
-  if (!resumeIfExists && jobDir.exists) {
-    jobDir.delete();
-  }
+  if (!resumeIfExists && jobDir.exists) jobDir.delete();
   jobDir.create({ intermediates: true, idempotent: true });
 
   try {
-    let totalBytes = 0;
-    let initFilename: string | undefined;
-
-    if (parsed.initMapUrl) {
-      initFilename = 'init.mp4';
-      const initFile = new File(jobDir, initFilename);
-      if (resumeIfExists && initFile.exists && initFile.size > 0) {
-        totalBytes += initFile.size;
-      } else {
-        const initRes = await downloadSegmentWithRetry(
-          parsed.initMapUrl,
-          initFile,
-          -1,
-          headers,
-          signal
-        );
-        totalBytes += initRes.bytes;
-      }
-    }
+    const downloadStartAt = Date.now();
+    let windowStartAt = downloadStartAt;
+    let windowBytes = 0;
+    let smoothedSpeedBps = 0;
+    let lastEmitAt = 0;
+    let downloadedThisSession = 0;
 
     const totalSegments = parsed.segments.length;
-    const segmentFilenames: string[] = [];
-    const segmentFiles: File[] = [];
-    const pendingIndices: number[] = [];
-    let completed = 0;
-
-    for (let i = 0; i < totalSegments; i++) {
-      const ext = getExtensionFromUrl(parsed.segments[i].url, '.ts');
-      const name = `seg_${String(i).padStart(5, '0')}${ext}`;
-      const segFile = new File(jobDir, name);
-      segmentFilenames.push(name);
-      segmentFiles.push(segFile);
-      if (resumeIfExists && segFile.exists && segFile.size > 0) {
-        completed += 1;
-        totalBytes += segFile.size;
-      } else {
-        pendingIndices.push(i);
-      }
-    }
-
     const totalDurationSec = parsed.segments.reduce((sum, s) => sum + s.duration, 0);
     const bandwidthEstimateBytes =
       chosenBandwidthBitsPerSec > 0 && totalDurationSec > 0
         ? Math.round((chosenBandwidthBitsPerSec / 8) * totalDurationSec)
         : 0;
 
-    let queueCursor = 0;
-    let downloadedThisSessionBytes = 0;
-    let taskCount = 0;
-    let fetchCount = 0;
-    let lastEmitAt = 0;
-    const downloadStartAt = Date.now();
-    let windowStartAt = downloadStartAt;
-    let windowBytes = 0;
-    let smoothedSpeedBps = 0;
-
-    const emitDownloadingProgress = (force = false) => {
-      const now = Date.now();
-      if (!force && now - lastEmitAt < PROGRESS_THROTTLE_MS) return;
-      lastEmitAt = now;
-      const pct = Math.min(90, 6 + Math.round((completed / totalSegments) * 84));
-      const dlSec = Math.max(0.25, (now - downloadStartAt) / 1000);
-      const overallAvgBps =
-        downloadedThisSessionBytes > 0 ? downloadedThisSessionBytes / dlSec : 0;
-      const speedBps = smoothedSpeedBps > 0 ? smoothedSpeedBps : overallAvgBps;
-
-      const estimatedTotalBytes =
-        completed >= 2
-          ? Math.max(totalBytes, Math.round((totalBytes / completed) * totalSegments))
-          : bandwidthEstimateBytes > 0
-            ? bandwidthEstimateBytes
-            : undefined;
-
-      const etaBps =
-        smoothedSpeedBps > 0 && overallAvgBps > 0
-          ? smoothedSpeedBps * 0.55 + overallAvgBps * 0.45
-          : speedBps;
-      let estimatedRemainingSeconds: number | undefined;
-      if (completed === totalSegments) {
-        estimatedRemainingSeconds = 0;
-      } else if (completed >= 2) {
-        if (estimatedTotalBytes && etaBps > 0) {
-          estimatedRemainingSeconds = Math.max(0, (estimatedTotalBytes - totalBytes) / etaBps);
-        } else {
-          const remainingCount = totalSegments - completed;
-          const completedSessionCount = Math.max(1, pendingIndices.length > 0 ? completed : 1);
-          estimatedRemainingSeconds = Math.max(0, (remainingCount * dlSec) / completedSessionCount);
-        }
-      }
-
-      onProgress?.({
-        phase: 'downloading',
-        completedSegments: completed,
-        totalSegments,
-        downloadedBytes: totalBytes,
-        totalBytes: estimatedTotalBytes,
-        isTotalEstimated: completed < totalSegments,
-        percent: pct,
-        elapsedSeconds: elapsedFromStart(),
-        estimatedRemainingSeconds,
-        speedBytesPerSec: speedBps,
-        activeConnections: Math.min(workerThreads, Math.max(1, pendingIndices.length)),
-        message: `Downloading ${completed}/${totalSegments} clips (${formatDownloadSizeLabel(
-          totalBytes,
-          estimatedTotalBytes,
-          completed < totalSegments
-        )})`,
-      });
-    };
-
-    emitDownloadingProgress(true);
-
-    const worker = async () => {
-      while (queueCursor < pendingIndices.length) {
-        throwIfAborted(signal);
-        const currentIndex = pendingIndices[queueCursor];
-        queueCursor += 1;
-
-        const segRes = await downloadSegmentWithRetry(
-          parsed.segments[currentIndex].url,
-          segmentFiles[currentIndex],
-          currentIndex,
-          headers,
-          signal
-        );
-
-        await rateLimit(segRes.bytes, signal);
-
-        completed += 1;
-        totalBytes += segRes.bytes;
-        downloadedThisSessionBytes += segRes.bytes;
-        windowBytes += segRes.bytes;
-
+    const videoPack = await downloadSegmentSet({
+      playlist: parsed,
+      jobDir,
+      prefix: '',
+      headers,
+      workerThreads,
+      maxBytesPerSec,
+      rateLimit,
+      resumeIfExists,
+      signal,
+      onSegmentDone: (completed, total, totalBytes, deltaBytes, nativeSpeedBps, liveWorkers) => {
+        downloadedThisSession += deltaBytes;
+        windowBytes += deltaBytes;
         const now = Date.now();
         const winSec = (now - windowStartAt) / 1000;
-        if (winSec >= 1.2 || completed === totalSegments) {
+        if (winSec >= 1.2 || completed === total) {
           const instant = windowBytes / Math.max(0.15, winSec);
           smoothedSpeedBps =
-            smoothedSpeedBps > 0
-              ? instant * 0.65 + smoothedSpeedBps * 0.35
-              : instant;
+            smoothedSpeedBps > 0 ? instant * 0.65 + smoothedSpeedBps * 0.35 : instant;
           if (winSec >= 2.2) {
             windowStartAt = now;
             windowBytes = 0;
           }
         }
+        if (completed !== total && now - lastEmitAt < PROGRESS_THROTTLE_MS) return;
+        lastEmitAt = now;
+        const dlSec = Math.max(0.25, (now - downloadStartAt) / 1000);
+        const speedBps =
+          nativeSpeedBps && nativeSpeedBps > 0
+            ? nativeSpeedBps
+            : smoothedSpeedBps > 0
+              ? smoothedSpeedBps
+              : downloadedThisSession / dlSec;
+        const estimatedTotalBytes =
+          completed >= 2
+            ? Math.max(totalBytes, Math.round((totalBytes / completed) * total))
+            : bandwidthEstimateBytes || undefined;
 
-        if (segRes.via === 'task') {
-          taskCount += 1;
-        } else {
-          fetchCount += 1;
+        onProgress?.({
+          phase: 'downloading',
+          completedSegments: completed,
+          totalSegments: total,
+          downloadedBytes: totalBytes,
+          totalBytes: estimatedTotalBytes,
+          isTotalEstimated: completed < total,
+          percent: Math.min(90, 6 + Math.round((completed / total) * 84)),
+          elapsedSeconds: elapsedFromStart(),
+          estimatedRemainingSeconds:
+            completed === total
+              ? 0
+              : estimatedTotalBytes && speedBps > 0
+                ? Math.max(0, (estimatedTotalBytes - totalBytes) / speedBps)
+                : undefined,
+          speedBytesPerSec: speedBps,
+          activeConnections: liveWorkers ?? workerThreads,
+          message: `Downloading ${completed}/${total} clips`,
+        });
+      },
+    });
+
+    let totalBytes = videoPack.bytes;
+    let localAudioUriForManifest: string | undefined;
+
+    if (audioRenditionMeta) {
+      try {
+        const audioPlaylistText = await fetchText(audioRenditionMeta.uri, headers, signal);
+        const parsedAudio = parseMediaPlaylist(audioPlaylistText, audioRenditionMeta.uri);
+        if (!parsedAudio.encrypted && parsedAudio.segments.length > 0) {
+          const audioPack = await downloadSegmentSet({
+            playlist: parsedAudio,
+            jobDir,
+            prefix: 'aud_',
+            headers,
+            workerThreads: Math.max(2, Math.min(6, workerThreads)),
+            maxBytesPerSec,
+            rateLimit,
+            resumeIfExists,
+            signal,
+          });
+          totalBytes += audioPack.bytes;
+          const audioManifestFile = new File(jobDir, 'audio.m3u8');
+          audioManifestFile.create({ overwrite: true });
+          const audioM3u8 = buildLocalM3u8(
+            parsedAudio,
+            audioPack.segmentFilenames,
+            audioPack.initFilename
+          );
+          await audioManifestFile.write(audioM3u8);
+          localAudioUriForManifest = 'audio.m3u8';
         }
-        emitDownloadingProgress(completed === totalSegments);
+      } catch {
+        // Keep video-only offline manifest if audio rendition fails
       }
-    };
-
-    if (pendingIndices.length > 0) {
-      const workers = Array.from(
-        { length: Math.min(workerThreads, pendingIndices.length) },
-        () => worker()
-      );
-      await Promise.all(workers);
     }
 
     const downloadElapsedSec = Math.max(0.1, (Date.now() - downloadStartAt) / 1000);
     const avgBytesPerSec = totalBytes / downloadElapsedSec;
-    console.log(
-      `[HLS] Done ${totalSegments} segs (${formatBytes(totalBytes)}) in ${downloadElapsedSec.toFixed(1)}s (${formatSpeed(avgBytesPerSec)}) via task=${taskCount}, fetch=${fetchCount}`
-    );
-
-    throwIfAborted(signal);
-
-    const durationSeconds = parsed.segments.reduce((sum, s) => sum + s.duration, 0);
+    const durationSeconds = totalDurationSec;
 
     if (finalMode === 'ts') {
-      onProgress?.({
-        phase: 'compiling',
-        completedSegments: totalSegments,
-        totalSegments,
-        downloadedBytes: totalBytes,
-        percent: 91,
-        elapsedSeconds: elapsedFromStart(),
-        speedBytesPerSec: avgBytesPerSec,
-        message: 'Compiling segments into single .ts file...',
-      });
-
       const compiledFile = new File(jobDir, 'compiled.ts');
       const mergedBytes = await mergeFilesSequentially(
-        segmentFiles,
+        videoPack.segmentFiles,
         compiledFile,
         signal,
         (mergedCount) => {
-          const pct = Math.min(99, 91 + Math.round((mergedCount / totalSegments) * 8));
           onProgress?.({
             phase: 'compiling',
             completedSegments: mergedCount,
             totalSegments,
             downloadedBytes: totalBytes,
-            percent: pct,
+            percent: Math.min(99, 91 + Math.round((mergedCount / totalSegments) * 8)),
             elapsedSeconds: elapsedFromStart(),
             speedBytesPerSec: avgBytesPerSec,
-            message: `Compiling ${mergedCount}/${totalSegments} segments on device...`,
+            message: `Compiling ${mergedCount}/${totalSegments} segments...`,
           });
         }
       );
-
-      for (const segFile of segmentFiles) {
+      for (const f of videoPack.segmentFiles) {
         try {
-          if (segFile.exists) segFile.delete();
+          if (f.exists) f.delete();
         } catch {
-          // Ignore individual cleanup failures
+          // ignore
         }
       }
-
       const totalElapsedSec = elapsedFromStart();
-      onProgress?.({
-        phase: 'done',
-        completedSegments: totalSegments,
-        totalSegments,
-        downloadedBytes: mergedBytes || totalBytes,
-        percent: 100,
-        elapsedSeconds: totalElapsedSec,
-        speedBytesPerSec: avgBytesPerSec,
-        message: `Compiled single .ts (${formatBytes(mergedBytes || totalBytes)}) in ${formatDuration(totalElapsedSec)}`,
-      });
-
       return {
         localUri: compiledFile.uri,
         localDirUri: jobDir.uri,
@@ -1059,23 +1159,20 @@ export async function downloadAndCompileHls(
       };
     }
 
-    onProgress?.({
-      phase: 'compiling',
-      completedSegments: totalSegments,
-      totalSegments,
-      downloadedBytes: totalBytes,
-      totalBytes,
-      isTotalEstimated: false,
-      percent: 96,
-      elapsedSeconds: elapsedFromStart(),
-      estimatedRemainingSeconds: 1,
-      speedBytesPerSec: avgBytesPerSec,
-      message: 'Writing offline HLS manifest...',
-    });
-
     const manifestFile = new File(jobDir, 'offline.m3u8');
     manifestFile.create({ overwrite: true });
-    const localM3u8 = buildLocalM3u8(parsed, segmentFilenames, initFilename);
+    const localM3u8 = buildLocalM3u8(
+      parsed,
+      videoPack.segmentFilenames,
+      videoPack.initFilename,
+      localAudioUriForManifest && audioRenditionMeta
+        ? {
+            groupId: audioRenditionMeta.groupId,
+            uri: localAudioUriForManifest,
+            name: audioRenditionMeta.name,
+          }
+        : undefined
+    );
     await manifestFile.write(localM3u8);
 
     const finalBytes = totalBytes + localM3u8.length;
@@ -1092,10 +1189,7 @@ export async function downloadAndCompileHls(
       elapsedSeconds: totalElapsedSec,
       estimatedRemainingSeconds: 0,
       speedBytesPerSec: avgBytesPerSec,
-      message:
-        outputMode === 'ts' && !canMergeTs
-          ? `Saved as local HLS (${formatBytes(finalBytes)}) in ${formatDuration(totalElapsedSec)}`
-          : `Saved offline HLS (${formatBytes(finalBytes)}) in ${formatDuration(totalElapsedSec)}`,
+      message: `Saved offline HLS (${formatBytes(finalBytes)})`,
     });
 
     return {
@@ -1110,18 +1204,11 @@ export async function downloadAndCompileHls(
       avgBytesPerSec,
     };
   } catch (err) {
-    if (!preservePartialOnAbort) {
-      deleteOfflineDirectory(jobDir.uri);
-    }
+    if (!preservePartialOnAbort) deleteOfflineDirectory(jobDir.uri);
     throw err;
   }
 }
 
-/**
- * Probes whether a candidate `.m3u8` or `.mp4` stream URL is downloadable
- * (unencrypted, accessible VOD) and measures real throughput in bytes/sec
- * from its opening segment or initial byte range.
- */
 export async function probeStreamSpeed(options: {
   streamUrl: string;
   quality: HlsQualityTarget;
@@ -1135,7 +1222,7 @@ export async function probeStreamSpeed(options: {
   }
 
   try {
-    const looksHls = /\.m3u8(\?|$|#)/i.test(trimmedUrl);
+    const looksHls = /\.m3u8(\?|$|#)|format=m3u8/i.test(trimmedUrl);
     if (!looksHls) {
       const rangeHeaders: Record<string, string> = {
         ...(headers ?? {}),
@@ -1152,10 +1239,11 @@ export async function probeStreamSpeed(options: {
           downloadable: false,
           speedBytesPerSec: 0,
           reason: `HTTP ${res.status}`,
+          isFallback: true,
         };
       }
       const ct = (res.headers.get('content-type') || '').toLowerCase();
-      if (ct.includes('mpegurl') || trimmedUrl.toLowerCase().includes('m3u8')) {
+      if (ct.includes('mpegurl')) {
         const text = await res.text();
         if (!text.trimStart().startsWith('#EXTM3U')) {
           return { downloadable: false, speedBytesPerSec: 0, reason: 'Invalid playlist' };
@@ -1165,16 +1253,27 @@ export async function probeStreamSpeed(options: {
       if (ct.includes('text/html') || ct.includes('application/json')) {
         return { downloadable: false, speedBytesPerSec: 0, reason: 'Not a direct video' };
       }
+      const cr = res.headers.get('content-range');
+      const crMatch = cr ? /\/(\d+)$/.exec(cr.trim()) : null;
+      const contentLenHeader = Number(res.headers.get('content-length') || 0);
+      const estimatedBytes = crMatch
+        ? Number(crMatch[1])
+        : res.status === 200 && contentLenHeader > 0
+          ? contentLenHeader
+          : undefined;
+      const acceptRanges = (res.headers.get('accept-ranges') || '').toLowerCase();
+      const resumable =
+        res.status === 206 || Boolean(crMatch) || acceptRanges.includes('bytes');
       const buf = await res.arrayBuffer();
       const dt = Math.max(0.05, (Date.now() - t0) / 1000);
-      if (buf.byteLength < 1024) {
-        return { downloadable: false, speedBytesPerSec: 0, reason: 'Empty stream' };
-      }
       return {
-        downloadable: true,
+        downloadable: buf.byteLength >= 512,
         kind: 'mp4',
         resolvedUrl: trimmedUrl,
         speedBytesPerSec: buf.byteLength / dt,
+        estimatedBytes,
+        resumable,
+        isFallback: buf.byteLength < 1024,
       };
     }
 
@@ -1186,19 +1285,14 @@ export async function probeStreamSpeed(options: {
     if (!manifestText.trimStart().startsWith('#EXTM3U')) {
       return { downloadable: false, speedBytesPerSec: 0, reason: 'Not an HLS playlist' };
     }
-    return await probeHlsManifestSpeed(
-      trimmedUrl,
-      manifestText,
-      quality,
-      headers,
-      signal
-    );
+    return await probeHlsManifestSpeed(trimmedUrl, manifestText, quality, headers, signal);
   } catch (err) {
     if (signal?.aborted) throw err;
     return {
       downloadable: false,
       speedBytesPerSec: 0,
       reason: err instanceof Error ? err.message : 'Probe failed',
+      isFallback: true,
     };
   }
 }
@@ -1215,13 +1309,6 @@ async function probeHlsManifestSpeed(
   let variantHeight: number | undefined;
 
   if (isMasterPlaylist(manifestText)) {
-    if (hasSeparateAudioRenditions(manifestText)) {
-      return {
-        downloadable: false,
-        speedBytesPerSec: 0,
-        reason: 'Separate audio track',
-      };
-    }
     const variants = parseMasterPlaylist(manifestText, masterOrMediaUrl);
     const chosen = pickVariantForQuality(variants, quality);
     mediaUrl = chosen.url;
@@ -1241,16 +1328,15 @@ async function probeHlsManifestSpeed(
       reason: `Encrypted (${parsed.encryptionMethod ?? 'DRM'})`,
     };
   }
-  if (!parsed.isVod || parsed.segments.length === 0) {
-    return {
-      downloadable: false,
-      speedBytesPerSec: 0,
-      reason: 'Not a VOD playlist',
-    };
+  if (parsed.segments.length === 0) {
+    return { downloadable: false, speedBytesPerSec: 0, reason: 'No segments' };
   }
 
   const segUrl = parsed.segments[0].url;
-  const tempProbeFile = new File(Paths.cache, `probe_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.bin`);
+  const tempProbeFile = new File(
+    Paths.cache,
+    `probe_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.bin`
+  );
   const t0 = Date.now();
   try {
     const segRes = await withTimeout(
@@ -1266,34 +1352,24 @@ async function probeHlsManifestSpeed(
       speedBytesPerSec: segRes.bytes / dt,
       variantHeight,
     };
+  } catch {
+    // Playlist responded cleanly; keep as best-effort fallback instead of discarding
+    return {
+      downloadable: true,
+      kind: 'hls',
+      resolvedUrl: masterOrMediaUrl,
+      speedBytesPerSec: 128 * 1024,
+      variantHeight,
+      isFallback: true,
+      reason: 'Segment probe slow (fallback)',
+    };
   } finally {
     try {
       if (tempProbeFile.exists) tempProbeFile.delete();
     } catch {
-      // Best-effort temp cleanup
+      // ignore
     }
   }
-}
-
-export interface GrabbedStreamOption {
-  label: string;
-  url: string;
-  kind: 'hls' | 'mp4';
-  qualityTarget: HlsQualityTarget;
-  estimatedBytes?: number;
-  bandwidth?: number;
-}
-
-export interface GrabbedStreamInspection {
-  downloadable: boolean;
-  kind: 'hls' | 'mp4';
-  reason?: string;
-  estimatedBytes?: number;
-  durationSeconds?: number;
-  speedBytesPerSec?: number;
-  resumable?: boolean;
-  suggestedFileName?: string;
-  options: GrabbedStreamOption[];
 }
 
 function deriveSuggestedFileName(
@@ -1351,15 +1427,7 @@ async function inspectHlsTextForGrabber(
   }
 
   if (isMasterPlaylist(text)) {
-    if (hasSeparateAudioRenditions(text)) {
-      return {
-        downloadable: false,
-        kind: 'hls',
-        reason: 'Separate audio track',
-        options: [],
-      };
-    }
-
+    const separateAudio = hasSeparateAudioRenditions(text);
     const variants = parseMasterPlaylist(text, sourceUrl);
     if (variants.length === 0) {
       return { downloadable: false, kind: 'hls', reason: 'No playable variants', options: [] };
@@ -1384,11 +1452,11 @@ async function inspectHlsTextForGrabber(
         options: [],
       };
     }
-    if (!parsedSample.isVod || parsedSample.segments.length === 0) {
+    if (parsedSample.segments.length === 0) {
       return {
         downloadable: false,
         kind: 'hls',
-        reason: 'Live or empty stream',
+        reason: 'Empty stream',
         options: [],
       };
     }
@@ -1402,7 +1470,7 @@ async function inspectHlsTextForGrabber(
       const resLabel = v.height ? `${v.height}p HLS` : `Stream #${i + 1} HLS`;
       return {
         label: estBytes ? `${resLabel} (~${formatBytes(estBytes)})` : resLabel,
-        url: v.url,
+        url: separateAudio ? sourceUrl : v.url,
         kind: 'hls',
         qualityTarget: heightToQualityTarget(v.height),
         estimatedBytes: estBytes,
@@ -1430,11 +1498,11 @@ async function inspectHlsTextForGrabber(
       options: [],
     };
   }
-  if (!parsed.isVod || parsed.segments.length === 0) {
+  if (parsed.segments.length === 0) {
     return {
       downloadable: false,
       kind: 'hls',
-      reason: 'Live or empty stream',
+      reason: 'Empty stream',
       options: [],
     };
   }
@@ -1457,10 +1525,6 @@ async function inspectHlsTextForGrabber(
   };
 }
 
-/**
- * Inspects a grabbed stream URL (1DM-style): validates accessibility & non-DRM status,
- * reads exact MP4 Content-Range size or expands HLS master variants into selectable qualities.
- */
 export async function inspectGrabbedStream(options: {
   streamUrl: string;
   headers?: Record<string, string>;
@@ -1553,18 +1617,14 @@ export async function inspectGrabbedStream(options: {
   }
 }
 
-/**
- * Downloads a direct non-DRM MP4/video file straight to disk.
- * When the server supports HTTP Range (`206 Partial Content`), splits into
- * multi-part slices across parallel threads (default 8) with Pause/Resume support;
- * falls back cleanly to single-stream `File.createDownloadTask` otherwise.
- */
 export async function downloadDirectMp4(options: {
   id: string;
   mp4Url: string;
   headers?: Record<string, string>;
   maxThreads?: number;
   maxBytesPerSec?: number;
+  knownTotalBytes?: number;
+  knownResumable?: boolean;
   preservePartialOnAbort?: boolean;
   resumeIfExists?: boolean;
   signal?: AbortSignal;
@@ -1576,6 +1636,8 @@ export async function downloadDirectMp4(options: {
     headers,
     maxThreads,
     maxBytesPerSec,
+    knownTotalBytes,
+    knownResumable,
     preservePartialOnAbort = false,
     resumeIfExists = false,
     signal,
@@ -1591,88 +1653,58 @@ export async function downloadDirectMp4(options: {
 
   const rootDir = new Directory(Paths.document, DOWNLOAD_ROOT_NAME);
   rootDir.create({ intermediates: true, idempotent: true });
-
   const jobDir = new Directory(rootDir, sanitizeFolderName(id));
-  if (!resumeIfExists && jobDir.exists) {
-    jobDir.delete();
-  }
+  if (!resumeIfExists && jobDir.exists) jobDir.delete();
   jobDir.create({ intermediates: true, idempotent: true });
 
   const outFile = new File(jobDir, 'video.mp4');
-  const metaFile = new File(jobDir, 'mp4_resume.json');
   const startAt = Date.now();
-  let lastEmitAt = 0;
   let lastBytes = 0;
-  let winStartAt = startAt;
-  let winBytes = 0;
-  let smoothedSpeedBps = 0;
+  let lastEmitAt = 0;
 
   try {
-    onProgress?.({
-      phase: 'manifest',
-      completedSegments: 0,
-      totalSegments: 1,
-      downloadedBytes: 0,
-      percent: 3,
-      elapsedSeconds: 0,
-      speedBytesPerSec: 0,
-      activeConnections: 1,
-      message: 'Checking multi-part Range support...',
-    });
-
     let knownRangeTotal = 0;
-    let sliceSize = 4 * 1024 * 1024;
-    if (resumeIfExists && metaFile.exists) {
-      try {
-        const parsedMeta = JSON.parse(metaFile.textSync()) as {
-          totalBytes?: number;
-          sliceSize?: number;
-        };
-        if (parsedMeta.totalBytes && parsedMeta.totalBytes > 512 * 1024) {
-          knownRangeTotal = parsedMeta.totalBytes;
-          if (parsedMeta.sliceSize && parsedMeta.sliceSize > 256 * 1024) {
-            sliceSize = parsedMeta.sliceSize;
-          }
-        }
-      } catch {
-        // Ignore stale resume metadata and re-probe
-      }
-    }
-
-    if (!knownRangeTotal) {
+    if (knownResumable === false) {
+      knownRangeTotal = 0;
+    } else if (knownTotalBytes && knownTotalBytes >= 512 * 1024 && knownResumable === true) {
+      knownRangeTotal = knownTotalBytes;
+    } else {
       try {
         const probeRes = await withTimeout(
-          fetch(trimmedUrl, {
-            headers: { ...(headers ?? {}), Range: 'bytes=0-0' },
-            signal,
-          }),
+          fetch(trimmedUrl, { headers: { ...(headers ?? {}), Range: 'bytes=0-0' }, signal }),
           'Range probe',
           8_000
         );
+        if (
+          probeRes.status === 401 ||
+          probeRes.status === 403 ||
+          probeRes.status === 404 ||
+          probeRes.status === 410
+        ) {
+          throw new Error(`HTTP ${probeRes.status} on ${trimmedUrl}`);
+        }
         if (probeRes.status === 206) {
-          const total = parseContentRangeTotal(probeRes.headers.get('content-range'));
-          if (total && total >= 512 * 1024) {
+          const cr = probeRes.headers.get('content-range');
+          const m = cr ? /\/(\d+)$/.exec(cr.trim()) : null;
+          const total = m ? Number(m[1]) : 0;
+          if (total >= 512 * 1024) {
             knownRangeTotal = total;
-            sliceSize = Math.max(4 * 1024 * 1024, Math.ceil(total / 256));
           }
         }
-        try {
-          await probeRes.arrayBuffer();
-        } catch {
-          // Ignore unused probe body
-        }
-      } catch (probeErr) {
-        if (signal?.aborted) throw probeErr;
+      } catch (e) {
+        if (signal?.aborted || isHardHttpStatusError(e)) throw e;
       }
     }
 
-    if (knownRangeTotal >= 512 * 1024 && workerThreads >= 1) {
-      if (!metaFile.exists) {
-        metaFile.create({ overwrite: true });
-        await metaFile.write(
-          JSON.stringify({ totalBytes: knownRangeTotal, sliceSize })
-        );
-      }
+    const canUseMultiPart = knownRangeTotal >= 2 * 1024 * 1024 && workerThreads > 1;
+    if (canUseMultiPart) {
+      const baseSliceSize =
+        knownRangeTotal >= 512 * 1024 * 1024
+          ? 16 * 1024 * 1024
+          : knownRangeTotal >= 128 * 1024 * 1024
+            ? 8 * 1024 * 1024
+            : 4 * 1024 * 1024;
+      const sliceSize = Math.max(baseSliceSize, Math.ceil(knownRangeTotal / 256));
 
       const slices: { index: number; start: number; end: number; expected: number; file: File }[] = [];
       for (let start = 0, idx = 0; start < knownRangeTotal; start += sliceSize, idx += 1) {
@@ -1686,261 +1718,214 @@ export async function downloadDirectMp4(options: {
         });
       }
 
-      const pendingSlices: typeof slices = [];
-      let totalDownloadedBytes = 0;
-      let completedSlices = 0;
+      const pending = slices.filter(
+        (s) => !(resumeIfExists && s.file.exists && Math.abs((s.file.size || 0) - s.expected) <= 16)
+      );
+      const cachedCompleted = slices.length - pending.length;
+      const cachedBytes = slices.reduce(
+        (sum, s) =>
+          resumeIfExists && s.file.exists && Math.abs((s.file.size || 0) - s.expected) <= 16
+            ? sum + (s.file.size || 0)
+            : sum,
+        0
+      );
 
-      for (const s of slices) {
-        if (resumeIfExists && s.file.exists && Math.abs((s.file.size || 0) - s.expected) <= 16) {
-          completedSlices += 1;
-          totalDownloadedBytes += s.file.size || s.expected;
-        } else {
-          pendingSlices.push(s);
-        }
-      }
+      let downloadedBytes = cachedBytes;
 
-      let cursor = 0;
-      let sessionBytes = 0;
-      const dlStartAt = Date.now();
-      winStartAt = dlStartAt;
-      winBytes = 0;
-
-      const emitMultiPartProgress = (force = false) => {
-        const now = Date.now();
-        if (!force && now - lastEmitAt < PROGRESS_THROTTLE_MS) return;
-        lastEmitAt = now;
-        const pct = Math.min(
-          92,
-          Math.max(4, Math.round((totalDownloadedBytes / knownRangeTotal) * 92))
-        );
-        const dlSec = Math.max(0.25, (now - dlStartAt) / 1000);
-        const avgOverall = sessionBytes > 0 ? sessionBytes / dlSec : 0;
-        const speed = smoothedSpeedBps > 0 ? smoothedSpeedBps : avgOverall;
-        const etaSpeed =
-          smoothedSpeedBps > 0 && avgOverall > 0
-            ? smoothedSpeedBps * 0.55 + avgOverall * 0.45
-            : speed;
-        const remainingSec =
-          etaSpeed > 0
-            ? Math.max(0, (knownRangeTotal - totalDownloadedBytes) / etaSpeed)
-            : undefined;
-
-        onProgress?.({
-          phase: 'downloading',
-          completedSegments: completedSlices,
-          totalSegments: slices.length,
-          downloadedBytes: totalDownloadedBytes,
-          totalBytes: knownRangeTotal,
-          isTotalEstimated: false,
-          percent: pct,
-          elapsedSeconds: (now - startAt) / 1000,
-          estimatedRemainingSeconds: remainingSec,
-          speedBytesPerSec: speed,
-          activeConnections: Math.min(workerThreads, Math.max(1, pendingSlices.length)),
-          message: `Parts ${completedSlices}/${slices.length} (${formatBytes(totalDownloadedBytes)} / ${formatBytes(knownRangeTotal)})`,
+      if (isNativeBatchDownloaderAvailable() && pending.length > 0) {
+        const batchId = `mp4_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const batchRes = await downloadBatchNative({
+          batchId,
+          items: pending.map((s) => ({
+            url: trimmedUrl,
+            destPath: s.file.uri,
+            rangeHeader: `bytes=${s.start}-${s.end}`,
+            expectedBytes: s.expected,
+          })),
+          headers,
+          threads: workerThreads,
+          maxBytesPerSec,
+          resumeIfExists,
+          signal,
+          onProgress: (ev) => {
+            const aggBytes = cachedBytes + ev.downloadedBytes;
+            const completed = Math.min(slices.length, cachedCompleted + ev.completedCount);
+            const elapsed = Math.max(0.25, (Date.now() - startAt) / 1000);
+            const speed =
+              ev.speedBytesPerSec > 0 ? ev.speedBytesPerSec : ev.sessionBytes / elapsed;
+            const remSec =
+              speed > 0 && knownRangeTotal > aggBytes
+                ? (knownRangeTotal - aggBytes) / speed
+                : undefined;
+            downloadedBytes = aggBytes;
+            onProgress?.({
+              phase: 'downloading',
+              completedSegments: completed,
+              totalSegments: slices.length,
+              downloadedBytes: aggBytes,
+              totalBytes: knownRangeTotal,
+              percent: Math.min(92, Math.round((aggBytes / knownRangeTotal) * 92)),
+              elapsedSeconds: elapsed,
+              estimatedRemainingSeconds: remSec,
+              speedBytesPerSec: speed,
+              activeConnections: ev.activeWorkers || workerThreads,
+              message: `Parts ${completed}/${slices.length}`,
+            });
+          },
         });
-      };
+        downloadedBytes = cachedBytes + batchRes.downloadedBytes;
+      } else {
+        let completed = cachedCompleted;
+        let cursor = 0;
 
-      emitMultiPartProgress(true);
-
-      const partWorker = async () => {
-        while (cursor < pendingSlices.length) {
-          throwIfAborted(signal);
-          const slice = pendingSlices[cursor];
-          cursor += 1;
-
-          const res = await downloadSegmentWithRetry(
-            trimmedUrl,
-            slice.file,
-            slice.index,
-            headers,
-            signal,
-            {
+        const worker = async () => {
+          while (cursor < pending.length) {
+            throwIfAborted(signal);
+            const slice = pending[cursor++];
+            const res = await downloadSegmentWithRetry(trimmedUrl, slice.file, slice.index, headers, signal, {
               rangeHeader: `bytes=${slice.start}-${slice.end}`,
               expectedBytes: slice.expected,
-            }
-          );
-
-          await rateLimit(res.bytes, signal);
-
-          completedSlices += 1;
-          totalDownloadedBytes += res.bytes;
-          sessionBytes += res.bytes;
-          winBytes += res.bytes;
-
-          const now = Date.now();
-          const winSec = (now - winStartAt) / 1000;
-          if (winSec >= 1.0 || completedSlices === slices.length) {
-            const instant = winBytes / Math.max(0.15, winSec);
-            smoothedSpeedBps =
-              smoothedSpeedBps > 0
-                ? instant * 0.65 + smoothedSpeedBps * 0.35
-                : instant;
-            if (winSec >= 2.0) {
-              winStartAt = now;
-              winBytes = 0;
-            }
+            });
+            await rateLimit(res.bytes, signal);
+            completed += 1;
+            downloadedBytes += res.bytes;
+            const elapsed = Math.max(0.25, (Date.now() - startAt) / 1000);
+            const speed = (downloadedBytes - cachedBytes) / elapsed;
+            onProgress?.({
+              phase: 'downloading',
+              completedSegments: completed,
+              totalSegments: slices.length,
+              downloadedBytes,
+              totalBytes: knownRangeTotal,
+              percent: Math.min(92, Math.round((downloadedBytes / knownRangeTotal) * 92)),
+              elapsedSeconds: elapsed,
+              estimatedRemainingSeconds:
+                speed > 0 && knownRangeTotal > downloadedBytes
+                  ? (knownRangeTotal - downloadedBytes) / speed
+                  : undefined,
+              speedBytesPerSec: speed,
+              activeConnections: workerThreads,
+              message: `Parts ${completed}/${slices.length}`,
+            });
           }
+        };
 
-          emitMultiPartProgress(completedSlices === slices.length);
+        if (pending.length > 0) {
+          await Promise.all(
+            Array.from({ length: Math.min(workerThreads, pending.length) }, () => worker())
+          );
         }
-      };
-
-      if (pendingSlices.length > 0) {
-        const workers = Array.from(
-          { length: Math.min(workerThreads, pendingSlices.length) },
-          () => partWorker()
-        );
-        await Promise.all(workers);
       }
 
-      throwIfAborted(signal);
       onProgress?.({
         phase: 'compiling',
         completedSegments: slices.length,
         totalSegments: slices.length,
-        downloadedBytes: totalDownloadedBytes,
+        downloadedBytes,
         totalBytes: knownRangeTotal,
-        isTotalEstimated: false,
         percent: 94,
-        elapsedSeconds: (Date.now() - startAt) / 1000,
-        estimatedRemainingSeconds: 2,
-        speedBytesPerSec: smoothedSpeedBps,
-        message: 'Stitching multi-part MP4 slices...',
+        elapsedSeconds: Math.max(0.1, (Date.now() - startAt) / 1000),
+        speedBytesPerSec: downloadedBytes / Math.max(0.1, (Date.now() - startAt) / 1000),
+        message: 'Merging MP4 parts...',
       });
 
       const mergedBytes = await mergeFilesSequentially(
         slices.map((s) => s.file),
         outFile,
-        signal,
-        (mergedCount) => {
-          onProgress?.({
-            phase: 'compiling',
-            completedSegments: mergedCount,
-            totalSegments: slices.length,
-            downloadedBytes: totalDownloadedBytes,
-            totalBytes: knownRangeTotal,
-            percent: Math.min(99, 94 + Math.round((mergedCount / slices.length) * 5)),
-            elapsedSeconds: (Date.now() - startAt) / 1000,
-            speedBytesPerSec: smoothedSpeedBps,
-            message: `Stitching part ${mergedCount}/${slices.length}...`,
-          });
-        }
+        signal
       );
-
       for (const s of slices) {
         try {
           if (s.file.exists) s.file.delete();
         } catch {
-          // Ignore part cleanup
+          // ignore
         }
       }
-      try {
-        if (metaFile.exists) metaFile.delete();
-      } catch {
-        // Ignore meta cleanup
-      }
-
-      const finalBytes = mergedBytes || outFile.size || totalDownloadedBytes;
       const totalElapsed = Math.max(0.1, (Date.now() - startAt) / 1000);
-      const avgBps = finalBytes / totalElapsed;
-
-      onProgress?.({
-        phase: 'done',
-        completedSegments: slices.length,
+      return {
+        localUri: outFile.uri,
+        localDirUri: jobDir.uri,
+        localFormat: 'mp4',
+        bytesSize: mergedBytes || downloadedBytes,
         totalSegments: slices.length,
-        downloadedBytes: finalBytes,
-        totalBytes: finalBytes,
-        isTotalEstimated: false,
-        percent: 100,
+        durationSeconds: 0,
         elapsedSeconds: totalElapsed,
-        estimatedRemainingSeconds: 0,
-        speedBytesPerSec: avgBps,
-        message: `Saved multi-part MP4 (${formatBytes(finalBytes)}) in ${formatDuration(totalElapsed)}`,
-      });
+        avgBytesPerSec: (mergedBytes || downloadedBytes) / totalElapsed,
+      };
+    }
 
+    if (isNativeBatchDownloaderAvailable()) {
+      const targetTotal = knownTotalBytes && knownTotalBytes > 0 ? knownTotalBytes : undefined;
+      const batchId = `mp4s_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const batchRes = await downloadBatchNative({
+        batchId,
+        items: [{ url: trimmedUrl, destPath: outFile.uri }],
+        headers,
+        threads: 1,
+        maxBytesPerSec,
+        resumeIfExists: false,
+        signal,
+        onProgress: (ev) => {
+          const elapsed = Math.max(0.25, (Date.now() - startAt) / 1000);
+          const speed = ev.speedBytesPerSec > 0 ? ev.speedBytesPerSec : ev.downloadedBytes / elapsed;
+          const remSec =
+            targetTotal && speed > 0 && targetTotal > ev.downloadedBytes
+              ? (targetTotal - ev.downloadedBytes) / speed
+              : undefined;
+          onProgress?.({
+            phase: 'downloading',
+            completedSegments: ev.completedCount,
+            totalSegments: 1,
+            downloadedBytes: ev.downloadedBytes,
+            totalBytes: targetTotal,
+            percent: targetTotal
+              ? Math.min(99, Math.round((ev.downloadedBytes / targetTotal) * 99))
+              : 50,
+            elapsedSeconds: elapsed,
+            estimatedRemainingSeconds: remSec,
+            speedBytesPerSec: speed,
+            activeConnections: 1,
+            message: `Downloaded ${formatBytes(ev.downloadedBytes)}`,
+          });
+        },
+      });
+      const finalBytes = outFile.size || batchRes.downloadedBytes;
+      const totalElapsed = Math.max(0.1, (Date.now() - startAt) / 1000);
       return {
         localUri: outFile.uri,
         localDirUri: jobDir.uri,
         localFormat: 'mp4',
         bytesSize: finalBytes,
-        totalSegments: slices.length,
+        totalSegments: 1,
         durationSeconds: 0,
         elapsedSeconds: totalElapsed,
-        avgBytesPerSec: avgBps,
+        avgBytesPerSec: finalBytes / totalElapsed,
       };
     }
-
-    onProgress?.({
-      phase: 'downloading',
-      completedSegments: 0,
-      totalSegments: 1,
-      downloadedBytes: 0,
-      percent: 5,
-      elapsedSeconds: 0,
-      speedBytesPerSec: 0,
-      activeConnections: 1,
-      message: 'Starting single-stream MP4 download...',
-    });
 
     const task = File.createDownloadTask(trimmedUrl, outFile, {
       ...(headers ? { headers } : {}),
       signal,
       onProgress: (data) => {
-        const now = Date.now();
-        const delta = Math.max(0, data.bytesWritten - lastBytes);
         lastBytes = data.bytesWritten;
-        winBytes += delta;
-
-        const winSec = (now - winStartAt) / 1000;
-        if (winSec >= 1.0) {
-          const instant = winBytes / Math.max(0.15, winSec);
-          smoothedSpeedBps =
-            smoothedSpeedBps > 0
-              ? instant * 0.65 + smoothedSpeedBps * 0.35
-              : instant;
-          if (winSec >= 2.0) {
-            winStartAt = now;
-            winBytes = 0;
-          }
-        }
-
+        const now = Date.now();
         if (now - lastEmitAt < PROGRESS_THROTTLE_MS) return;
         lastEmitAt = now;
-
-        const pct =
-          data.totalBytes > 0
-            ? Math.min(99, Math.max(5, Math.round((data.bytesWritten / data.totalBytes) * 99)))
-            : 50;
-        const elapsed = (now - startAt) / 1000;
-        const avgOverall = data.bytesWritten / Math.max(0.25, elapsed);
-        const speed = smoothedSpeedBps > 0 ? smoothedSpeedBps : avgOverall;
-        const etaSpeed =
-          smoothedSpeedBps > 0 && avgOverall > 0
-            ? smoothedSpeedBps * 0.55 + avgOverall * 0.45
-            : speed;
-        const knownTotal = data.totalBytes > 0 ? data.totalBytes : undefined;
-        const remainingSec =
-          knownTotal && etaSpeed > 0
-            ? Math.max(0, (knownTotal - data.bytesWritten) / etaSpeed)
-            : undefined;
-
+        const elapsed = Math.max(0.25, (now - startAt) / 1000);
         onProgress?.({
           phase: 'downloading',
           completedSegments: 0,
           totalSegments: 1,
           downloadedBytes: data.bytesWritten,
-          totalBytes: knownTotal,
-          isTotalEstimated: false,
-          percent: pct,
-          elapsedSeconds: elapsed,
-          estimatedRemainingSeconds: remainingSec,
-          speedBytesPerSec: speed,
-          activeConnections: 1,
-          message:
+          totalBytes: data.totalBytes > 0 ? data.totalBytes : undefined,
+          percent:
             data.totalBytes > 0
-              ? `Downloaded ${formatBytes(data.bytesWritten)} / ${formatBytes(data.totalBytes)}`
-              : `Downloaded ${formatBytes(data.bytesWritten)}`,
+              ? Math.min(99, Math.round((data.bytesWritten / data.totalBytes) * 99))
+              : 50,
+          elapsedSeconds: elapsed,
+          speedBytesPerSec: data.bytesWritten / elapsed,
+          activeConnections: 1,
+          message: `Downloaded ${formatBytes(data.bytesWritten)}`,
         });
       },
     });
@@ -1952,29 +1937,12 @@ export async function downloadDirectMp4(options: {
       try {
         task.release();
       } catch {
-        // Ignore
+        // ignore
       }
     }
 
-    throwIfAborted(signal);
     const finalBytes = resultFile?.size || outFile.size || lastBytes;
     const totalElapsed = Math.max(0.1, (Date.now() - startAt) / 1000);
-    const avgBps = finalBytes / totalElapsed;
-
-    onProgress?.({
-      phase: 'done',
-      completedSegments: 1,
-      totalSegments: 1,
-      downloadedBytes: finalBytes,
-      totalBytes: finalBytes,
-      isTotalEstimated: false,
-      percent: 100,
-      elapsedSeconds: totalElapsed,
-      estimatedRemainingSeconds: 0,
-      speedBytesPerSec: avgBps,
-      message: `Saved offline MP4 (${formatBytes(finalBytes)}) in ${formatDuration(totalElapsed)}`,
-    });
-
     return {
       localUri: outFile.uri,
       localDirUri: jobDir.uri,
@@ -1983,20 +1951,14 @@ export async function downloadDirectMp4(options: {
       totalSegments: 1,
       durationSeconds: 0,
       elapsedSeconds: totalElapsed,
-      avgBytesPerSec: avgBps,
+      avgBytesPerSec: finalBytes / totalElapsed,
     };
   } catch (err) {
-    if (!preservePartialOnAbort) {
-      deleteOfflineDirectory(jobDir.uri);
-    }
+    if (!preservePartialOnAbort) deleteOfflineDirectory(jobDir.uri);
     throw err;
   }
 }
 
-/**
- * Resolves the underlying media files from a saved offline entry so they can
- * be streamed into a single file inside the user's phone storage `imax` folder.
- */
 export function getSourceFilesForExport(
   localUri: string,
   localDirUri?: string,
@@ -2004,7 +1966,6 @@ export function getSourceFilesForExport(
 ): { files: File[]; ext: 'mp4' | 'ts'; mimeType: string } | null {
   try {
     if (!localUri) return null;
-
     if (localFormat === 'mp4' || localFormat === 'ts') {
       const f = new File(localUri);
       if (!f.exists) return null;
@@ -2014,13 +1975,10 @@ export function getSourceFilesForExport(
         mimeType: localFormat === 'mp4' ? 'video/mp4' : 'video/mp2t',
       };
     }
-
     const m3u8File = new File(localUri);
     if (!m3u8File.exists) return null;
     const baseDir = localDirUri ? new Directory(localDirUri) : m3u8File.parentDirectory;
-    const text = m3u8File.textSync();
-    const lines = text.split(/\r?\n/);
-
+    const lines = m3u8File.textSync().split(/\r?\n/);
     const files: File[] = [];
     let hasFmp4 = false;
 
@@ -2036,14 +1994,10 @@ export function getSourceFilesForExport(
             hasFmp4 = true;
           }
         }
-        continue;
-      }
-      if (!line.startsWith('#')) {
+      } else if (!line.startsWith('#')) {
         const segFile = new File(baseDir, line);
         if (!segFile.exists) return null;
-        if (line.toLowerCase().endsWith('.m4s') || line.toLowerCase().endsWith('.mp4')) {
-          hasFmp4 = true;
-        }
+        if (/\.(m4s|mp4)$/i.test(line)) hasFmp4 = true;
         files.push(segFile);
       }
     }

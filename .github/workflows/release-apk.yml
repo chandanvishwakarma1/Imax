@@ -1,0 +1,159 @@
+name: Release Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: 'Exact EAS Build ID'
+        required: true
+        type: string
+      artifact_url:
+        description: 'Direct HTTPS URL to the built EAS .apk artifact'
+        required: true
+        type: string
+      app_version:
+        description: 'Expo app version (e.g. 1.0.0)'
+        required: true
+        type: string
+      version_code:
+        description: 'Android numeric versionCode (e.g. 14)'
+        required: true
+        type: string
+      release_notes:
+        description: 'Optional release notes shown in the update modal'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate workflow inputs
+        env:
+          BUILD_ID: ${{ inputs.build_id }}
+          ARTIFACT_URL: ${{ inputs.artifact_url }}
+          APP_VERSION: ${{ inputs.app_version }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          if ! [[ "$BUILD_ID" =~ ^[0-9a-fA-F-]{8,64}$ ]]; then
+            echo "::error::Invalid EAS build_id format."
+            exit 1
+          fi
+          if ! [[ "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Invalid Android version_code (must be a positive integer)."
+            exit 1
+          fi
+          if ! [[ "$APP_VERSION" =~ ^[0-9A-Za-z._+-]{1,32}$ ]]; then
+            echo "::error::Invalid app_version format."
+            exit 1
+          fi
+          if ! [[ "$ARTIFACT_URL" =~ ^https://([a-zA-Z0-9.-]+\.)?(expo\.dev|storage\.googleapis\.com)/ ]]; then
+            echo "::error::artifact_url must be an HTTPS URL from expo.dev or storage.googleapis.com."
+            exit 1
+          fi
+
+      - name: Check existing release tag for conflicts
+        id: check_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BUILD_ID: ${{ inputs.build_id }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          TAG="android-${VERSION_CODE}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          if gh release view "$TAG" --repo "$REPO" --json body,assets > existing_release.json 2>/dev/null; then
+            EXISTING_BODY="$(jq -r '.body // ""' existing_release.json)"
+            HAS_APK="$(jq -r '[.assets[].name] | index("app.apk") != null' existing_release.json)"
+
+            if grep -Fq "EAS Build ID: \`${BUILD_ID}\`" <<< "$EXISTING_BODY"; then
+              if [[ "$HAS_APK" == "true" ]]; then
+                echo "Release ${TAG} already exists with app.apk for EAS build ${BUILD_ID}."
+                echo "skip_publish=true" >> "$GITHUB_OUTPUT"
+                echo "upload_only=false" >> "$GITHUB_OUTPUT"
+              else
+                echo "Release ${TAG} exists for same EAS build ${BUILD_ID} without app.apk; will upload asset."
+                echo "skip_publish=false" >> "$GITHUB_OUTPUT"
+                echo "upload_only=true" >> "$GITHUB_OUTPUT"
+              fi
+            else
+              echo "::error::Release tag ${TAG} already exists for a DIFFERENT build. Refusing to overwrite."
+              exit 1
+            fi
+          else
+            echo "skip_publish=false" >> "$GITHUB_OUTPUT"
+            echo "upload_only=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download and verify APK archive
+        if: steps.check_release.outputs.skip_publish != 'true'
+        env:
+          ARTIFACT_URL: ${{ inputs.artifact_url }}
+        run: |
+          curl -fsSL --retry 3 --retry-delay 3 -o app.apk "$ARTIFACT_URL"
+
+          FILE_SIZE="$(wc -c < app.apk)"
+          if [[ "$FILE_SIZE" -lt 1048576 ]]; then
+            echo "::error::Downloaded app.apk is unexpectedly small (${FILE_SIZE} bytes)."
+            exit 1
+          fi
+
+          unzip -t -qq app.apk
+          if ! unzip -l app.apk | grep -q "AndroidManifest.xml"; then
+            echo "::error::Downloaded file is missing AndroidManifest.xml and is not a valid APK."
+            exit 1
+          fi
+
+          SHA256="$(sha256sum app.apk | awk '{print $1}')"
+          echo "APK verified (${FILE_SIZE} bytes, sha256=${SHA256})"
+          {
+            echo "apk_size=${FILE_SIZE}"
+            echo "apk_sha256=${SHA256}"
+          } >> "$GITHUB_OUTPUT"
+        id: download_apk
+
+      - name: Publish GitHub Release
+        if: steps.check_release.outputs.skip_publish != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.check_release.outputs.tag }}
+          UPLOAD_ONLY: ${{ steps.check_release.outputs.upload_only }}
+          BUILD_ID: ${{ inputs.build_id }}
+          APP_VERSION: ${{ inputs.app_version }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          APK_SHA256: ${{ steps.download_apk.outputs.apk_sha256 }}
+        run: |
+          if [[ "$UPLOAD_ONLY" == "true" ]]; then
+            gh release upload "$TAG" app.apk --repo "$REPO" --clobber
+            exit 0
+          fi
+
+          cat > release_notes.md <<EOF
+          ## IMAX Android v${APP_VERSION} (Build ${VERSION_CODE})
+
+          - **App Version:** \`${APP_VERSION}\`
+          - **Android Version Code:** \`${VERSION_CODE}\`
+          - **EAS Build ID:** \`${BUILD_ID}\`
+          - **APK SHA-256:** \`${APK_SHA256}\`
+          EOF
+
+          if [[ -n "${RELEASE_NOTES// /}" ]]; then
+            {
+              echo ""
+              echo "### What's New"
+              printf '%s\n' "$RELEASE_NOTES"
+            } >> release_notes.md
+          fi
+
+          gh release create "$TAG" app.apk \
+            --repo "$REPO" \
+            --title "IMAX v${APP_VERSION} (Build ${VERSION_CODE})" \
+            --notes-file release_notes.md \
+            --latest

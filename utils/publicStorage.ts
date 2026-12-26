@@ -1,4 +1,8 @@
 import { Directory, File, FileMode } from 'expo-file-system';
+import {
+  copyUrisToDestinationNative,
+  isNativeFileCopyAvailable,
+} from './nativeStreamGrabber';
 
 export interface PublicMediaTargetMeta {
   title: string;
@@ -236,10 +240,47 @@ export async function exportFilesToPublicImaxFolder(options: {
     currentDir = getOrCreateChildDirectory(currentDir, folder);
   }
 
-  const destFile = replaceChildFile(currentDir, targetSpec.fileName, mimeType);
+  let destFile = replaceChildFile(currentDir, targetSpec.fileName, mimeType);
   const totalBytes = sourceFiles.reduce((sum, f) => sum + (f.size || 0), 0);
   let writtenBytes = 0;
   let lastEmitAt = 0;
+
+  if (isNativeFileCopyAvailable()) {
+    const copyId = `export_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    try {
+      const nativeWritten = await copyUrisToDestinationNative({
+        copyId,
+        sourceUris: sourceFiles.map((f) => f.uri),
+        destUri: destFile.uri,
+        append: false,
+        signal,
+        onProgress: (ev) => {
+          onProgress?.(
+            Math.min(99, ev.percent),
+            ev.writtenBytes,
+            ev.totalBytes || totalBytes
+          );
+        },
+      });
+      onProgress?.(100, nativeWritten, totalBytes || nativeWritten);
+      return {
+        publicUri: destFile.uri,
+        displayPath: targetSpec.displayPath,
+        bytesWritten: nativeWritten,
+      };
+    } catch (nativeErr) {
+      if (signal?.aborted) {
+        try {
+          destFile.delete();
+        } catch {
+          // Ignore partial delete error
+        }
+        throw nativeErr;
+      }
+      // Replace any partial SAF file before falling back to JS FileHandle copy
+      destFile = replaceChildFile(currentDir, targetSpec.fileName, mimeType);
+    }
+  }
 
   const outHandle = destFile.open(FileMode.WriteOnly);
   try {

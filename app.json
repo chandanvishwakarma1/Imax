@@ -26,7 +26,13 @@
         "monochromeImage": "./assets/icon/monochrome-icon.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.chandan1v.imax"
+      "package": "com.chandan1v.imax",
+      "permissions": [
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.WAKE_LOCK"
+      ]
     },
     "web": {
       "output": "static"
@@ -59,8 +65,20 @@
       "router": {},
       "eas": {
         "projectId": "d7834859-8c89-497d-a2aa-0de08d243027"
+      },
+      "apkUpdates": {
+        "owner": "chandanvishwakarma1",
+        "repo": "Imax"
       }
     },
-    "owner": "chandan1v"
+    "owner": "chandan1v",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/d7834859-8c89-497d-a2aa-0de08d243027",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    }
   }
 }

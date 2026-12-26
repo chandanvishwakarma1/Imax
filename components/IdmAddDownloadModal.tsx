@@ -60,7 +60,7 @@ interface IdmAddDownloadModalProps {
   openProgressModalOnStart?: boolean;
 }
 
-const THREAD_CHOICES = [1, 4, 8, 12, 16];
+const THREAD_CHOICES = [1, 4, 6, 8, 12, 16];
 
 function buildDefaultFileName(target: IdmPendingTarget): string {
   return (
@@ -91,7 +91,7 @@ function IdmAddDownloadBody({
 
   const [fileName, setFileName] = useState(() => buildDefaultFileName(target));
   const [streamUrl, setStreamUrl] = useState(() => target.streamUrl);
-  const [threads, setThreads] = useState(() => idmSettings.defaultThreads || 8);
+  const [threads, setThreads] = useState(() => idmSettings.defaultThreads || 6);
   const needsMetaProbe =
     target.estimatedBytes === undefined || target.resumable === undefined;
   const [probingMeta, setProbingMeta] = useState(needsMetaProbe);
@@ -157,6 +157,8 @@ function IdmAddDownloadBody({
       episode: target.episode,
       qualityTarget: target.qualityTarget ?? 720,
       sizeLabel: metaSize ? formatBytes(metaSize) : 'Auto',
+      estimatedBytes: metaSize,
+      resumable: metaResumable,
       item: target.item,
       streamUrl: cleanUrl,
       kind: detectedKind,

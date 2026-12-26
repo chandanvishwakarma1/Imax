@@ -1051,7 +1051,7 @@ export default function DownloadsManagerScreen() {
 
             <Text style={styles.settingLabel}>Parallel Connections / Parts</Text>
             <View style={styles.chipsRow}>
-              {[1, 4, 8, 12, 16].map((n) => {
+              {[1, 4, 6, 8, 12, 16].map((n) => {
                 const active = idmSettings.defaultThreads === n;
                 return (
                   <Pressable

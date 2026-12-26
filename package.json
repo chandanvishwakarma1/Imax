@@ -8,7 +8,10 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "ota:preview": "eas update --channel preview --environment preview",
+    "ota:production": "eas update --channel production --environment production",
+    "release:android": "node ./scripts/release-android.mjs"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
@@ -19,6 +22,7 @@
     "@tanstack/react-query": "^5.100.1",
     "babel-preset-expo": "~58.0.0",
     "expo": "~58.1.4",
+    "expo-application": "~58.1.2",
     "expo-constants": "~58.0.16",
     "expo-file-system": "~58.0.18",
     "expo-font": "~58.0.12",
@@ -33,6 +37,7 @@
     "expo-status-bar": "~58.0.6",
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
+    "expo-updates": "~58.0.25",
     "expo-video": "~58.0.14",
     "expo-web-browser": "~58.1.0",
     "lucide-react-native": "^1.8.0",

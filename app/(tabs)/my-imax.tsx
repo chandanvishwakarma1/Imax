@@ -3,6 +3,7 @@ import { HorizontalSection } from '@/components/HorizontalSection';
 import { NetflixRibbon } from '@/components/NetflixBrand';
 import { ContinueWatchingCard, POSTER_GAP } from '@/components/NetflixCard';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
+import { useAppUpdates } from '@/hooks/useAppUpdates';
 import { useDownloadManager } from '@/hooks/useDownloadManager';
 import { ContinueWatchingEntry, useLibrary } from '@/hooks/useLibrary';
 import { formatSpeed } from '@/utils/hlsDownloader';
@@ -13,11 +14,12 @@ import {
   ChevronRight,
   Download,
   Play,
+  RefreshCw,
   Search,
   Tv,
 } from 'lucide-react-native';
 import React, { useCallback, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function ImaxProfileScreen() {
@@ -34,6 +36,7 @@ export default function ImaxProfileScreen() {
     removeContinueWatching,
   } = useLibrary();
   const { activeJobs, activeJobCount, totalDownloadSpeedBps } = useDownloadManager();
+  const appUpdates = useAppUpdates();
 
   const [playerState, setPlayerState] = useState<{
     visible: boolean;
@@ -126,7 +129,7 @@ export default function ImaxProfileScreen() {
         <Pressable
           onPress={() => router.push('/Downloads')}
           style={({ pressed }) => [
-            styles.downloadsLaunchCard,
+            styles.menuCard,
             pressed && { opacity: 0.84 },
           ]}
         >
@@ -163,6 +166,44 @@ export default function ImaxProfileScreen() {
               {totalDownloadSpeedBps > 0
                 ? `Downloading • ${formatSpeed(totalDownloadSpeedBps)}`
                 : `Offline shows, web grabber & ${storageDisplayLabel}`}
+            </Text>
+          </View>
+          <ChevronRight size={18} color="#8C8C8C" />
+        </Pressable>
+
+        {/* OTA & APK App Updates Row */}
+        <Pressable
+          onPress={() => void appUpdates.checkForUpdatesManual()}
+          style={({ pressed }) => [
+            styles.downloadsLaunchCard,
+            pressed && { opacity: 0.84 },
+          ]}
+        >
+          <View
+            style={[
+              styles.downloadsLaunchIcon,
+              appUpdates.isUpdateReady && styles.downloadsLaunchIconActive,
+            ]}
+          >
+            {appUpdates.isBusy ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <RefreshCw size={17} color="#FFFFFF" />
+            )}
+          </View>
+          <View style={styles.menuTextCol}>
+            <View style={styles.downloadsTitleRow}>
+              <Text style={styles.menuTitle}>App Updates</Text>
+              {appUpdates.isUpdateReady && (
+                <View style={[styles.downloadsCountPill, styles.downloadsCountPillActive]}>
+                  <Text style={[styles.downloadsCountText, styles.downloadsCountTextActive]}>
+                    Ready
+                  </Text>
+                </View>
+              )}
+            </View>
+            <Text style={styles.menuSubtitle} numberOfLines={1}>
+              {appUpdates.statusLabel}
             </Text>
           </View>
           <ChevronRight size={18} color="#8C8C8C" />

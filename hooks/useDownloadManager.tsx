@@ -46,11 +46,22 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Modal, PermissionsAndroid, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Modal,
+  PermissionsAndroid,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 
 const IDM_TASKS_STORAGE_KEY = '@imax_idm_tasks_v1';
 const IDM_SETTINGS_STORAGE_KEY = '@imax_idm_settings_v1';
+
+const DESKTOP_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
 
 export interface IdmSettings {
   maxConcurrentDownloads: number;
@@ -61,7 +72,7 @@ export interface IdmSettings {
 
 export const DEFAULT_IDM_SETTINGS: IdmSettings = {
   maxConcurrentDownloads: 2,
-  defaultThreads: 8,
+  defaultThreads: 6,
   speedLimitKbps: 0,
   desktopUserAgent: false,
 };
@@ -94,6 +105,8 @@ export interface GrabbedStreamDownloadRequest {
   episode?: number;
   qualityTarget?: HlsQualityTarget;
   sizeLabel?: string;
+  estimatedBytes?: number;
+  resumable?: boolean;
   item?: ContentItem;
   streamUrl: string;
   kind: 'hls' | 'mp4';
@@ -119,9 +132,12 @@ export interface ServerProbeRow {
   status: ServerProbeStatus;
   detail?: string;
   speedBytesPerSec?: number;
+  estimatedBytes?: number;
+  resumable?: boolean;
   streamUrl?: string;
   kind?: 'hls' | 'mp4';
   headers?: Record<string, string>;
+  candidateUrls?: string[];
 }
 
 export type RunnerPhase =
@@ -213,6 +229,10 @@ function qualityTargetToLabel(q: HlsQualityTarget): '480p' | '720p' | '1080p' {
   return '480p';
 }
 
+function inferStreamKind(url: string): 'hls' | 'mp4' {
+  return /\.mp4(\?|$|#)/i.test(url) ? 'mp4' : 'hls';
+}
+
 function createInitialProbeRows(): ServerProbeRow[] {
   return VIDEO_SOURCES.map((s, idx) => ({
     id: s.id,
@@ -220,15 +240,33 @@ function createInitialProbeRows(): ServerProbeRow[] {
     domain: s.domain,
     status: idx === 0 ? 'checking' : 'pending',
     detail: idx === 0 ? 'Opening page...' : 'Queued',
+    candidateUrls: [],
   }));
 }
 
-function pickBestReadyRow(list: ServerProbeRow[]): ServerProbeRow | null {
+/**
+ * 1DM-style picker: prefers benchmarked fast rows, then any row that kept a
+ * captured fallback streamUrl + headers so probing never vetoes a real stream.
+ */
+function pickBestCandidateRow(list: ServerProbeRow[]): ServerProbeRow | null {
   const ready = list.filter(
     (r) => r.status === 'ready' && r.streamUrl && (r.speedBytesPerSec ?? 0) > 0
   );
-  if (ready.length === 0) return null;
-  return [...ready].sort((a, b) => (b.speedBytesPerSec ?? 0) - (a.speedBytesPerSec ?? 0))[0];
+  if (ready.length > 0) {
+    return [...ready].sort(
+      (a, b) => (b.speedBytesPerSec ?? 0) - (a.speedBytesPerSec ?? 0)
+    )[0];
+  }
+
+  const fallback = list.find((r) => Boolean(r.streamUrl));
+  if (!fallback?.streamUrl) return null;
+
+  return {
+    ...fallback,
+    status: 'ready',
+    kind: fallback.kind ?? inferStreamKind(fallback.streamUrl),
+    speedBytesPerSec: fallback.speedBytesPerSec ?? 64 * 1024,
+  };
 }
 
 function isAbortError(err: unknown, signal?: AbortSignal): boolean {
@@ -263,7 +301,6 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
     referer: string;
     hop: number;
   } | null>(null);
-  const [probeAttachedKey, setProbeAttachedKey] = useState<string | null>(null);
 
   const jobsRef = useRef<ActiveDownloadJob[]>([]);
   const idmSettingsRef = useRef<IdmSettings>(DEFAULT_IDM_SETTINGS);
@@ -307,8 +344,14 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
           try {
             const parsed = JSON.parse(rawSettings) as Partial<IdmSettings>;
             setIdmSettings({
-              maxConcurrentDownloads: Math.max(1, Math.min(4, Number(parsed.maxConcurrentDownloads) || 2)),
-              defaultThreads: Math.max(1, Math.min(16, Number(parsed.defaultThreads) || 8)),
+              maxConcurrentDownloads: Math.max(
+                1,
+                Math.min(4, Number(parsed.maxConcurrentDownloads) || 2)
+              ),
+              defaultThreads: Math.max(
+                1,
+                Math.min(16, Number(parsed.defaultThreads) || 6)
+              ),
               speedLimitKbps: Math.max(0, Number(parsed.speedLimitKbps) || 0),
               desktopUserAgent: Boolean(parsed.desktopUserAgent),
             });
@@ -325,7 +368,9 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
                 .map((j) => ({
                   ...j,
                   phase:
-                    j.phase === 'downloading' || j.phase === 'saving_storage' || j.phase === 'queued'
+                    j.phase === 'downloading' ||
+                    j.phase === 'saving_storage' ||
+                    j.phase === 'queued'
                       ? ('paused' as const)
                       : j.phase,
                   progress: j.progress
@@ -368,7 +413,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
         ),
         defaultThreads: Math.max(
           1,
-          Math.min(16, Number(patch.defaultThreads ?? prev.defaultThreads) || 8)
+          Math.min(16, Number(patch.defaultThreads ?? prev.defaultThreads) || 6)
         ),
         speedLimitKbps: Math.max(0, Number(patch.speedLimitKbps ?? prev.speedLimitKbps) || 0),
         desktopUserAgent: Boolean(patch.desktopUserAgent ?? prev.desktopUserAgent),
@@ -416,7 +461,6 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
     []
   );
 
-  // Live elapsed timer for any actively downloading / exporting jobs
   const hasRunningTimers = useMemo(
     () => jobs.some((j) => j.phase === 'downloading' || j.phase === 'saving_storage'),
     [jobs]
@@ -454,12 +498,8 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
   const ensurePhoneFolderPromptIfNeeded = useCallback(async () => {
     if (Platform.OS !== 'android') return;
     const currentRoot = publicRootRef.current;
-    if (currentRoot && isPublicDirectoryAccessible(currentRoot)) {
-      return;
-    }
-    if (storagePromptDismissed) {
-      return;
-    }
+    if (currentRoot && isPublicDirectoryAccessible(currentRoot)) return;
+    if (storagePromptDismissed) return;
 
     await new Promise<void>((resolve) => {
       folderPromptResolverRef.current = resolve;
@@ -487,7 +527,12 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
     () =>
       jobs
         .filter((j) => j.winner?.streamUrl && j.phase !== 'done' && j.phase !== 'probing')
-        .map((j) => `${j.jobId}:${j.phase}:${j.progress?.percent ?? 0}:${j.winner?.streamUrl}:${j.fileName ?? ''}:${j.threads}`)
+        .map(
+          (j) =>
+            `${j.jobId}:${j.phase}:${j.progress?.percent ?? 0}:${j.winner?.streamUrl}:${
+              j.fileName ?? ''
+            }:${j.threads}`
+        )
         .join('|'),
     [jobs]
   );
@@ -503,7 +548,6 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
     return () => clearTimeout(timer);
   }, [tasksHydrated, persistSignature]);
 
-  // Keep Android foreground service notification synchronized with active 1DM downloads
   useEffect(() => {
     const running = jobs.filter(
       (j) => j.phase === 'downloading' || j.phase === 'saving_storage' || j.phase === 'probing'
@@ -543,12 +587,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
                   ? ` • ${formatDuration(primary.progress.estimatedRemainingSeconds)} left`
                   : ''
               }`;
-      updateNativeDownloadNotification(
-        title,
-        detail,
-        pct,
-        primary.phase === 'probing'
-      );
+      updateNativeDownloadNotification(title, detail, pct, primary.phase === 'probing');
     };
 
     syncNotif();
@@ -560,7 +599,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
     async (
       jobId: string,
       chosen: ServerProbeRow,
-      opts: { resumeIfExists?: boolean } = {}
+      opts: { resumeIfExists?: boolean; triedUrls?: Set<string> } = {}
     ) => {
       const job = jobsRef.current.find((j) => j.jobId === jobId);
       if (!job || !chosen.streamUrl) return;
@@ -585,29 +624,35 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
       const maxBytesPerSec =
         settings.speedLimitKbps > 0 ? settings.speedLimitKbps * 1024 : undefined;
 
+      const triedUrls = opts.triedUrls ?? new Set<string>();
+      triedUrls.add(chosen.streamUrl);
+
+      const mergedHeaders: Record<string, string> = {
+        ...(settings.desktopUserAgent ? { 'User-Agent': DESKTOP_USER_AGENT } : {}),
+        ...(chosen.headers ?? {}),
+      };
+
       updateJob(jobId, (prev) => ({
         ...prev,
         phase: 'downloading',
-        winner: chosen,
+        winner: { ...chosen, headers: mergedHeaders },
         errorText: null,
         publicExportNote: null,
         elapsedSeconds: 0,
-        progress: opts.resumeIfExists && prev.progress
-          ? {
-              ...prev.progress,
-              message: `Resuming from ${chosen.name}...`,
-            }
-          : {
-              phase: 'downloading',
-              completedSegments: 0,
-              totalSegments: 0,
-              downloadedBytes: 0,
-              percent: 2,
-              elapsedSeconds: 0,
-              speedBytesPerSec: 0,
-              activeConnections: workerThreads,
-              message: `Connecting to ${chosen.name}...`,
-            },
+        progress:
+          opts.resumeIfExists && prev.progress
+            ? { ...prev.progress, message: `Resuming from ${chosen.name}...` }
+            : {
+                phase: 'downloading',
+                completedSegments: 0,
+                totalSegments: 0,
+                downloadedBytes: 0,
+                percent: 2,
+                elapsedSeconds: 0,
+                speedBytesPerSec: 0,
+                activeConnections: workerThreads,
+                message: `Connecting to ${chosen.name}...`,
+              },
       }));
 
       const storageJobKey =
@@ -619,14 +664,17 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
         }_${job.createdAt}`;
 
       try {
+        const kind = chosen.kind ?? inferStreamKind(chosen.streamUrl);
         const result =
-          chosen.kind === 'mp4'
+          kind === 'mp4'
             ? await downloadDirectMp4({
                 id: storageJobKey,
                 mp4Url: chosen.streamUrl,
-                headers: chosen.headers,
+                headers: mergedHeaders,
                 maxThreads: workerThreads,
                 maxBytesPerSec,
+                knownTotalBytes: chosen.estimatedBytes,
+                knownResumable: chosen.resumable,
                 preservePartialOnAbort: true,
                 resumeIfExists: Boolean(opts.resumeIfExists),
                 signal: controller.signal,
@@ -641,11 +689,12 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
                 m3u8Url: chosen.streamUrl,
                 quality: qualityToTarget(job.target),
                 outputMode: 'm3u8',
-                headers: chosen.headers,
+                headers: mergedHeaders,
                 maxThreads: workerThreads,
                 maxBytesPerSec,
                 preservePartialOnAbort: true,
                 resumeIfExists: Boolean(opts.resumeIfExists),
+                allowLiveSnapshot: true,
                 signal: controller.signal,
                 onProgress: (p) => {
                   updateJob(jobId, (prev) =>
@@ -731,7 +780,9 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
                       elapsedSeconds: (Date.now() - startedAt) / 1000,
                       estimatedRemainingSeconds: remSec,
                       speedBytesPerSec: exportSpeed,
-                      message: `Saving to imax (${formatBytes(written)} / ${formatBytes(targetTotal)})`,
+                      message: `Saving to imax (${formatBytes(written)} / ${formatBytes(
+                        targetTotal
+                      )})`,
                     },
                   }));
                 },
@@ -787,8 +838,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
           avgBytesPerSec: result.bytesSize / Math.max(0.1, totalElapsed),
         };
 
-        const modalCurrentlyOpenForJob = runnerModalJobIdRef.current === jobId;
-        if (modalCurrentlyOpenForJob) {
+        if (runnerModalJobIdRef.current === jobId) {
           updateJob(jobId, (prev) => ({
             ...prev,
             phase: 'done',
@@ -809,11 +859,12 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
               speedBytesPerSec: finalStats.avgBytesPerSec,
               message: publicDisplayPath
                 ? `Saved in ${publicDisplayPath}`
-                : `Ready offline (${formatBytes(result.bytesSize)}) in ${formatDuration(totalElapsed)}`,
+                : `Ready offline (${formatBytes(result.bytesSize)}) in ${formatDuration(
+                    totalElapsed
+                  )}`,
             },
           }));
         } else {
-          // Modal was minimized: item now lives in Library Downloads; remove finished active card cleanly.
           setJobs((prev) => prev.filter((j) => j.jobId !== jobId));
         }
       } catch (err) {
@@ -838,14 +889,30 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
           deleteOfflineDirectory(getDownloadJobDirectoryUri(storageJobKey));
           return;
         }
+
+        // 1DM-style token-rotation fallback: try next captured URL on the same row before failing
+        const latestJob = jobsRef.current.find((j) => j.jobId === jobId);
+        const matchingRow = latestJob?.rows.find((r) => r.id === chosen.id);
+        const nextUrl = matchingRow?.candidateUrls?.find((u) => !triedUrls.has(u));
+        if (nextUrl) {
+          void executeCandidateDownload(
+            jobId,
+            {
+              ...chosen,
+              streamUrl: nextUrl,
+              kind: inferStreamKind(nextUrl),
+            },
+            { resumeIfExists: opts.resumeIfExists, triedUrls }
+          );
+          return;
+        }
+
         updateJob(jobId, (prev) => ({
           ...prev,
           phase: 'error',
           errorText:
             err instanceof Error ? err.message : 'Download failed on selected server.',
-          progress: prev.progress
-            ? { ...prev.progress, speedBytesPerSec: 0 }
-            : null,
+          progress: prev.progress ? { ...prev.progress, speedBytesPerSec: 0 } : null,
         }));
       } finally {
         downloadAbortsRef.current.delete(jobId);
@@ -894,11 +961,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
           winner: chosen,
           errorText: null,
           progress: prev.progress
-            ? {
-                ...prev.progress,
-                speedBytesPerSec: 0,
-                message: 'Waiting in queue...',
-              }
+            ? { ...prev.progress, speedBytesPerSec: 0, message: 'Waiting in queue...' }
             : {
                 phase: 'downloading',
                 completedSegments: 0,
@@ -919,7 +982,6 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
     [executeCandidateDownload, updateJob]
   );
 
-  // Auto-promote oldest queued download whenever a concurrent slot frees up.
   useEffect(() => {
     const runningCount = jobs.filter(
       (j) => j.phase === 'downloading' || j.phase === 'saving_storage'
@@ -931,12 +993,13 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
       .find((j) => j.phase === 'queued' && j.winner?.streamUrl);
     if (queuedCandidate?.winner) {
       void executeCandidateDownload(queuedCandidate.jobId, queuedCandidate.winner, {
-        resumeIfExists: Boolean(queuedCandidate.progress && queuedCandidate.progress.downloadedBytes > 0),
+        resumeIfExists: Boolean(
+          queuedCandidate.progress && queuedCandidate.progress.downloadedBytes > 0
+        ),
       });
     }
   }, [jobs, idmSettings.maxConcurrentDownloads, executeCandidateDownload]);
 
-  // Only one job uses the hidden WebView probe at a time
   const activeProbeJob = useMemo(
     () => jobs.find((j) => j.phase === 'probing') ?? null,
     [jobs]
@@ -961,23 +1024,22 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
         if (rIdx === expectedIdx && (row.status === 'checking' || row.status === 'benchmarking')) {
           return {
             ...row,
-            status: 'skipped' as const,
-            detail: lastRejectReasonRef.current || reasonText,
+            status: row.streamUrl ? ('ready' as const) : ('skipped' as const),
+            speedBytesPerSec: row.streamUrl ? row.speedBytesPerSec ?? 64 * 1024 : row.speedBytesPerSec,
+            detail: row.streamUrl
+              ? 'Captured fallback ready'
+              : lastRejectReasonRef.current || reasonText,
           };
         }
         if (rIdx === expectedIdx + 1 && row.status === 'pending') {
-          return {
-            ...row,
-            status: 'checking' as const,
-            detail: 'Opening page...',
-          };
+          return { ...row, status: 'checking' as const, detail: 'Opening page...' };
         }
         return row;
       });
 
       const nextIdx = expectedIdx + 1;
       if (nextIdx >= VIDEO_SOURCES.length) {
-        const best = pickBestReadyRow(updatedRows);
+        const best = pickBestCandidateRow(updatedRows);
         updateJob(jobId, (prev) => ({
           ...prev,
           rows: updatedRows,
@@ -1004,7 +1066,6 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
     [enqueueOrStartCandidate, updateJob]
   );
 
-  // Per-server 9.5s timeout (allowing 1-hop iframe probe when needed)
   useEffect(() => {
     if (!activeProbeJobId || activeProbeIndex < 0 || activeProbeIndex >= VIDEO_SOURCES.length) {
       return;
@@ -1056,12 +1117,13 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
     ? `${activeProbeJob.jobId}_${activeProbeJob.probeIndex}_${activeOverride?.hop ?? 0}`
     : '';
   const probeNativeId = `imax_probe_${probeSessionId}`;
-  const isProbeWebViewReady = !hasNativeGrabber || probeAttachedKey === probeSessionId;
 
-  const probeHeaders = useMemo(
-    () => (activeOverride?.referer ? { Referer: activeOverride.referer } : undefined),
-    [activeOverride?.referer]
-  );
+  const probeHeaders = useMemo(() => {
+    const base: Record<string, string> = {};
+    if (activeOverride?.referer) base.Referer = activeOverride.referer;
+    if (idmSettings.desktopUserAgent) base['User-Agent'] = DESKTOP_USER_AGENT;
+    return Object.keys(base).length > 0 ? base : undefined;
+  }, [activeOverride?.referer, idmSettings.desktopUserAgent]);
 
   const probeScript = useMemo(() => {
     if (!probeUrl) return '';
@@ -1086,6 +1148,26 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
       ) {
         return;
       }
+
+      // Always record captured URL in candidateUrls for token-rotation fallback
+      updateJob(jobId, (prev) => ({
+        ...prev,
+        rows: prev.rows.map((row, rIdx) => {
+          if (rIdx !== idx) return row;
+          const existing = row.candidateUrls ?? [];
+          const nextCandidates = existing.includes(candidateUrl)
+            ? existing
+            : [candidateUrl, ...existing].slice(0, 8);
+          return {
+            ...row,
+            candidateUrls: nextCandidates,
+            streamUrl: row.streamUrl || candidateUrl,
+            kind: row.kind || inferStreamKind(candidateUrl),
+            headers: row.headers || reqHeaders,
+          };
+        }),
+      }));
+
       if (seenProbeUrlsRef.current.has(candidateUrl) || benchmarkRunningRef.current) {
         return;
       }
@@ -1099,13 +1181,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
       updateJob(jobId, (prev) => ({
         ...prev,
         rows: prev.rows.map((row, rIdx) =>
-          rIdx === idx
-            ? {
-                ...row,
-                status: 'benchmarking',
-                detail: sourceLabel,
-              }
-            : row
+          rIdx === idx ? { ...row, status: 'benchmarking', detail: sourceLabel } : row
         ),
       }));
 
@@ -1131,7 +1207,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
 
           if (!probeRes.downloadable) {
             benchmarkRunningRef.current = false;
-            lastRejectReasonRef.current = probeRes.reason || 'Stream not downloadable';
+            lastRejectReasonRef.current = probeRes.reason || 'Probe rejected';
             updateJob(jobId, (prev) => ({
               ...prev,
               rows: prev.rows.map((row, rIdx) =>
@@ -1139,7 +1215,10 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
                   ? {
                       ...row,
                       status: 'checking',
-                      detail: `Rejected (${lastRejectReasonRef.current}), listening...`,
+                      streamUrl: row.streamUrl || candidateUrl,
+                      kind: row.kind || inferStreamKind(candidateUrl),
+                      headers: reqHeaders ?? row.headers,
+                      detail: `Fallback kept (${lastRejectReasonRef.current})`,
                     }
                   : row
               ),
@@ -1151,12 +1230,15 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
             ...VIDEO_SOURCES[idx],
             status: 'ready',
             speedBytesPerSec: probeRes.speedBytesPerSec,
+            estimatedBytes: probeRes.estimatedBytes,
+            resumable: probeRes.resumable,
             streamUrl: probeRes.resolvedUrl || candidateUrl,
-            kind: probeRes.kind,
+            kind: probeRes.kind ?? inferStreamKind(candidateUrl),
             headers: reqHeaders,
-            detail: `${(probeRes.kind ?? 'hls').toUpperCase()} • ${formatSpeed(
-              probeRes.speedBytesPerSec
-            )}`,
+            candidateUrls: latestJob.rows[idx]?.candidateUrls ?? [candidateUrl],
+            detail: `${probeRes.isFallback ? 'FALLBACK ' : ''}${(
+              probeRes.kind ?? 'hls'
+            ).toUpperCase()} • ${formatSpeed(probeRes.speedBytesPerSec)}`,
           };
 
           const nextIdx = idx + 1;
@@ -1169,7 +1251,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
           });
 
           if (nextIdx >= VIDEO_SOURCES.length) {
-            const best = pickBestReadyRow(nextRows) ?? readyRow;
+            const best = pickBestCandidateRow(nextRows) ?? readyRow;
             updateJob(jobId, (prev) => ({ ...prev, rows: nextRows }));
             enqueueOrStartCandidate(jobId, best);
           } else {
@@ -1203,7 +1285,6 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
       return;
     }
 
-    let cancelled = false;
     let fallbackOrigin = VIDEO_SOURCES[activeProbeIndex]?.domain.replace(/\/+$/, '') ?? '';
     try {
       if (probeUrl) fallbackOrigin = new URL(probeUrl).origin;
@@ -1211,8 +1292,12 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
       // keep trimmed domain
     }
 
+    const fallbackUa = idmSettingsRef.current.desktopUserAgent
+      ? DESKTOP_USER_AGENT
+      : undefined;
+
     const unsub = subscribeNativeInterceptedStreams(probeSessionId, (evt) => {
-      const headers = buildHeadersFromNativeEvent(evt, fallbackOrigin);
+      const headers = buildHeadersFromNativeEvent(evt, fallbackOrigin, fallbackUa);
       runCandidateSpeedBenchmark(
         activeProbeJobId,
         activeProbeIndex,
@@ -1224,14 +1309,9 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
       );
     });
 
-    void attachNativeStreamGrabber(probeNativeId, probeSessionId).finally(() => {
-      if (!cancelled) {
-        setProbeAttachedKey(probeSessionId);
-      }
-    });
+    void attachNativeStreamGrabber(probeNativeId, probeSessionId);
 
     return () => {
-      cancelled = true;
       unsub();
     };
   }, [
@@ -1277,7 +1357,6 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
             ),
           }));
 
-          // Native shouldInterceptRequest inspects cross-origin iframes directly without hopping.
           if (hasNativeGrabber) return;
 
           if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
@@ -1334,14 +1413,17 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
         } catch {
           // Keep fallback domain
         }
-        const reqHeaders = {
+        const reqHeaders: Record<string, string> = {
           Referer: `${originHeader}/`,
           Origin: originHeader,
+          ...(idmSettingsRef.current.desktopUserAgent
+            ? { 'User-Agent': DESKTOP_USER_AGENT }
+            : {}),
         };
 
         runCandidateSpeedBenchmark(jobId, idx, candidateUrl, reqHeaders);
       } catch {
-        // Ignore unrelated WebView postMessages
+        // Ignore unrelated postMessages
       }
     },
     [
@@ -1404,10 +1486,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
         createdAt,
       };
 
-      setJobs((prev) => [
-        newJob,
-        ...prev.filter((j) => j.downloadId !== downloadId),
-      ]);
+      setJobs((prev) => [newJob, ...prev.filter((j) => j.downloadId !== downloadId)]);
       setRunnerModalJobId(jobId);
       return jobId;
     },
@@ -1539,7 +1618,10 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
         status: 'ready',
         streamUrl: req.streamUrl,
         kind: req.kind,
+        estimatedBytes: req.estimatedBytes,
+        resumable: req.resumable,
         headers: req.headers,
+        candidateUrls: [req.streamUrl],
       };
 
       const threads = Math.max(
@@ -1579,9 +1661,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
         setRunnerModalJobId(jobId);
       }
 
-      enqueueOrStartCandidate(jobId, grabbedRow, {
-        startPaused: req.startPaused,
-      });
+      enqueueOrStartCandidate(jobId, grabbedRow, { startPaused: req.startPaused });
       return jobId;
     },
     [ensurePhoneFolderPromptIfNeeded, enqueueOrStartCandidate]
@@ -1594,7 +1674,6 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
   const closeJobModal = useCallback(() => {
     const currentId = runnerModalJobIdRef.current;
     setRunnerModalJobId(null);
-    // Clean up already-completed job card once the modal closes (it is already in Library Downloads).
     if (currentId) {
       const job = jobsRef.current.find((j) => j.jobId === currentId);
       if (job?.phase === 'done') {
@@ -1603,30 +1682,37 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
     }
   }, []);
 
-  const pauseJob = useCallback((jobId: string) => {
-    const job = jobsRef.current.find((j) => j.jobId === jobId);
-    if (!job) return;
-    if (job.phase === 'queued') {
+  const pauseJob = useCallback(
+    (jobId: string) => {
+      const job = jobsRef.current.find((j) => j.jobId === jobId);
+      if (!job) return;
+      if (job.phase === 'queued') {
+        updateJob(jobId, (prev) => ({
+          ...prev,
+          phase: 'paused',
+          progress: prev.progress
+            ? { ...prev.progress, speedBytesPerSec: 0, message: 'Paused — tap Resume' }
+            : null,
+        }));
+        return;
+      }
+      if (job.phase !== 'downloading') return;
+      abortIntentRef.current.set(jobId, 'pause');
+      downloadAbortsRef.current.get(jobId)?.abort();
       updateJob(jobId, (prev) => ({
         ...prev,
         phase: 'paused',
         progress: prev.progress
-          ? { ...prev.progress, speedBytesPerSec: 0, message: 'Paused — tap Resume' }
+          ? {
+              ...prev.progress,
+              speedBytesPerSec: 0,
+              message: 'Paused — tap Resume to continue',
+            }
           : null,
       }));
-      return;
-    }
-    if (job.phase !== 'downloading') return;
-    abortIntentRef.current.set(jobId, 'pause');
-    downloadAbortsRef.current.get(jobId)?.abort();
-    updateJob(jobId, (prev) => ({
-      ...prev,
-      phase: 'paused',
-      progress: prev.progress
-        ? { ...prev.progress, speedBytesPerSec: 0, message: 'Paused — tap Resume to continue' }
-        : null,
-    }));
-  }, [updateJob]);
+    },
+    [updateJob]
+  );
 
   const resumeJob = useCallback(
     (jobId: string, forceStart = false) => {
@@ -1636,10 +1722,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
         return;
       }
       if (job.winner?.streamUrl) {
-        enqueueOrStartCandidate(jobId, job.winner, {
-          forceStart,
-          resumeIfExists: true,
-        });
+        enqueueOrStartCandidate(jobId, job.winner, { forceStart, resumeIfExists: true });
       }
     },
     [enqueueOrStartCandidate]
@@ -1650,10 +1733,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
       const job = jobsRef.current.find((j) => j.jobId === jobId);
       if (!job) return;
       if (job.winner?.streamUrl) {
-        enqueueOrStartCandidate(jobId, job.winner, {
-          forceStart: true,
-          resumeIfExists: true,
-        });
+        enqueueOrStartCandidate(jobId, job.winner, { forceStart: true, resumeIfExists: true });
       } else if (job.sourceKind === 'server_probe') {
         updateJob(jobId, (prev) => ({
           ...prev,
@@ -1677,10 +1757,8 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
 
   const resumeAllJobs = useCallback(() => {
     for (const job of jobsRef.current) {
-      if (job.phase === 'paused' || job.phase === 'error') {
-        if (job.winner?.streamUrl) {
-          enqueueOrStartCandidate(job.jobId, job.winner, { resumeIfExists: true });
-        }
+      if ((job.phase === 'paused' || job.phase === 'error') && job.winner?.streamUrl) {
+        enqueueOrStartCandidate(job.jobId, job.winner, { resumeIfExists: true });
       }
     }
   }, [enqueueOrStartCandidate]);
@@ -1689,10 +1767,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
     (jobId: string, nextFileName: string) => {
       const cleaned = nextFileName.trim();
       if (!cleaned) return;
-      updateJob(jobId, (prev) => ({
-        ...prev,
-        fileName: cleaned,
-      }));
+      updateJob(jobId, (prev) => ({ ...prev, fileName: cleaned }));
     },
     [updateJob]
   );
@@ -1710,9 +1785,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
       if (!job) return;
 
       const resolvedKind: 'hls' | 'mp4' =
-        newKind ??
-        job.winner?.kind ??
-        (/\.mp4(\?|$|#)/i.test(clean) ? 'mp4' : 'hls');
+        newKind ?? job.winner?.kind ?? inferStreamKind(clean);
 
       const refreshedRow: ServerProbeRow = {
         id: job.winner?.id ?? 'refreshed',
@@ -1722,17 +1795,11 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
         streamUrl: clean,
         kind: resolvedKind,
         headers: newHeaders ?? job.winner?.headers,
+        candidateUrls: [clean, ...(job.winner?.candidateUrls ?? [])].slice(0, 8),
       };
 
-      updateJob(jobId, (prev) => ({
-        ...prev,
-        winner: refreshedRow,
-        errorText: null,
-      }));
-      enqueueOrStartCandidate(jobId, refreshedRow, {
-        forceStart: true,
-        resumeIfExists: true,
-      });
+      updateJob(jobId, (prev) => ({ ...prev, winner: refreshedRow, errorText: null }));
+      enqueueOrStartCandidate(jobId, refreshedRow, { forceStart: true, resumeIfExists: true });
     },
     [enqueueOrStartCandidate, updateJob]
   );
@@ -1781,7 +1848,7 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
     (jobId: string) => {
       const job = jobsRef.current.find((j) => j.jobId === jobId);
       if (!job) return;
-      const best = pickBestReadyRow(job.rows);
+      const best = pickBestCandidateRow(job.rows);
       if (best) {
         void executeCandidateDownload(jobId, best);
       }
@@ -1799,14 +1866,13 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
         }));
         return;
       }
-      const kind: 'hls' | 'mp4' = /\.mp4(\?|$|#)/i.test(clean) ? 'mp4' : 'hls';
       await executeCandidateDownload(jobId, {
         id: 'manual',
         name: 'Direct URL',
         domain: clean,
         status: 'ready',
         streamUrl: clean,
-        kind,
+        kind: inferStreamKind(clean),
       });
     },
     [executeCandidateDownload, updateJob]
@@ -1995,19 +2061,13 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
     <DownloadManagerContext.Provider value={value}>
       {children}
 
-      {/* Root-mounted hidden probe WebView keeps testing servers even if user taps X */}
+      {/* Root-mounted hidden probe WebView (never blanks on iframe hops) */}
       {activeProbeJob && probeUrl !== '' && (
         <View pointerEvents="none" style={styles.hiddenProbeWrap}>
           <WebView
             key={`${activeProbeJob.jobId}-${activeProbeJob.probeIndex}-${probeUrl}`}
             nativeID={probeNativeId}
-            source={
-              isProbeWebViewReady
-                ? probeHeaders
-                  ? { uri: probeUrl, headers: probeHeaders }
-                  : { uri: probeUrl }
-                : { uri: 'about:blank' }
-            }
+            source={probeHeaders ? { uri: probeUrl, headers: probeHeaders } : { uri: probeUrl }}
             originWhitelist={['*']}
             javaScriptEnabled
             domStorageEnabled
@@ -2041,37 +2101,37 @@ export function DownloadManagerProvider({ children }: { children: React.ReactNod
           statusBarTranslucent
           onRequestClose={handlePromptAppOnly}
         >
-        <View style={styles.promptBackdrop}>
-          <View style={styles.promptCard}>
-            <View style={styles.promptHeader}>
-              <View style={styles.promptIconCircle}>
-                <FolderOpen size={20} color="#E50914" />
+          <View style={styles.promptBackdrop}>
+            <View style={styles.promptCard}>
+              <View style={styles.promptHeader}>
+                <View style={styles.promptIconCircle}>
+                  <FolderOpen size={20} color="#E50914" />
+                </View>
+                <Pressable onPress={handlePromptAppOnly} hitSlop={8}>
+                  <X size={20} color="#A3A3A3" />
+                </Pressable>
               </View>
-              <Pressable onPress={handlePromptAppOnly} hitSlop={8}>
-                <X size={20} color="#A3A3A3" />
+              <Text style={styles.promptTitle}>Save Videos to Phone &apos;imax&apos; Folder</Text>
+              <Text style={styles.promptBody}>
+                Choose a folder on your phone storage (for example Movies or Download). IMAX will
+                create an <Text style={styles.promptBold}>imax</Text> folder inside it and save each
+                Movie or Show inside its own folder.
+              </Text>
+
+              <Pressable
+                onPress={() => void handlePromptChooseFolder()}
+                style={styles.promptPrimaryBtn}
+              >
+                <FolderOpen size={16} color="#FFFFFF" />
+                <Text style={styles.promptPrimaryText}>Choose Phone Folder</Text>
+              </Pressable>
+
+              <Pressable onPress={handlePromptAppOnly} style={styles.promptSecondaryBtn}>
+                <HardDrive size={15} color="#D4D4D4" />
+                <Text style={styles.promptSecondaryText}>Keep Inside App Storage Only</Text>
               </Pressable>
             </View>
-            <Text style={styles.promptTitle}>Save Videos to Phone &apos;imax&apos; Folder</Text>
-            <Text style={styles.promptBody}>
-              Choose a folder on your phone storage (for example Movies or Download). IMAX will
-              create an <Text style={styles.promptBold}>imax</Text> folder inside it and save each
-              Movie or Show inside its own folder.
-            </Text>
-
-            <Pressable
-              onPress={() => void handlePromptChooseFolder()}
-              style={styles.promptPrimaryBtn}
-            >
-              <FolderOpen size={16} color="#FFFFFF" />
-              <Text style={styles.promptPrimaryText}>Choose Phone Folder</Text>
-            </Pressable>
-
-            <Pressable onPress={handlePromptAppOnly} style={styles.promptSecondaryBtn}>
-              <HardDrive size={15} color="#D4D4D4" />
-              <Text style={styles.promptSecondaryText}>Keep Inside App Storage Only</Text>
-            </Pressable>
           </View>
-        </View>
         </Modal>
       )}
     </DownloadManagerContext.Provider>

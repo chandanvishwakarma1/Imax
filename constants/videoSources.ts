@@ -18,7 +18,11 @@ export interface VideoSourceConfig {
 export const VIDEO_SOURCES: VideoSourceConfig[] = [
   { id: 'embed', name: 'Server 12', domain: 'https://1embed.lol' },
   { id: 'playapi', name: 'Server 13', domain: 'https://playapi.cyou/embed' },
+  { id: 'vidsrcsbs', name: 'Server 6', domain: 'https://vidsrc.sh/embed' },
   { id: 'vidzen', name: 'Server 7', domain: 'https://vidzen.fun' },
+  { id: 'vidsrc2.ru', name: 'Server 15', domain: 'https://vidsrc2.ru/embed' },
+  { id: 'vidsrc.ir', name: 'Server 16', domain: 'https://vidsrc.ir/embed' },
+  { id: 'autoembed', name: 'Server 14', domain: 'https://autoembed.sbs/embed' }, // ad blocker [RED ALERT]
   { id: 'videasy', name: 'Server 8', domain: 'https://videasy.xyz' },
   { id: 'vaplyer', name: 'Server 9', domain: 'https://peachify.net/embed' },
   { id: 'cinesrc', name: 'Server 10', domain: 'https://cinesrc.st/embed/' },
@@ -28,7 +32,6 @@ export const VIDEO_SOURCES: VideoSourceConfig[] = [
   { id: 'vidlux', name: 'Server 3', domain: 'https://vidlux.xyz/embed' },
   { id: 'vidsrcfyi', name: 'Server 4', domain: 'https://vidsrc.fyi/embed' },
   { id: 'vidluxsite', name: 'Server 5', domain: 'https://vidlux.site/embed' },
-  { id: 'vidsrcsbs', name: 'Server 6', domain: 'https://vidsrc.sh/embed' },
 ];
 
 export function buildPlayerUrl(
