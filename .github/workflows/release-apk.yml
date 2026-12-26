@@ -69,15 +69,15 @@ jobs:
 
           if gh release view "$TAG" --repo "$REPO" --json body,assets > existing_release.json 2>/dev/null; then
             EXISTING_BODY="$(jq -r '.body // ""' existing_release.json)"
-            HAS_APK="$(jq -r '[.assets[].name] | index("app.apk") != null' existing_release.json)"
+            HAS_APK="$(jq -r '[.assets[].name] | index("imax.apk") != null' existing_release.json)"
 
             if grep -Fq "EAS Build ID: \`${BUILD_ID}\`" <<< "$EXISTING_BODY"; then
               if [[ "$HAS_APK" == "true" ]]; then
-                echo "Release ${TAG} already exists with app.apk for EAS build ${BUILD_ID}."
+                echo "Release ${TAG} already exists with imax.apk for EAS build ${BUILD_ID}."
                 echo "skip_publish=true" >> "$GITHUB_OUTPUT"
                 echo "upload_only=false" >> "$GITHUB_OUTPUT"
               else
-                echo "Release ${TAG} exists for same EAS build ${BUILD_ID} without app.apk; will upload asset."
+                echo "Release ${TAG} exists for same EAS build ${BUILD_ID} without imax.apk; will upload asset."
                 echo "skip_publish=false" >> "$GITHUB_OUTPUT"
                 echo "upload_only=true" >> "$GITHUB_OUTPUT"
               fi
@@ -95,21 +95,21 @@ jobs:
         env:
           ARTIFACT_URL: ${{ inputs.artifact_url }}
         run: |
-          curl -fsSL --retry 3 --retry-delay 3 -o app.apk "$ARTIFACT_URL"
+          curl -fsSL --retry 3 --retry-delay 3 -o imax.apk "$ARTIFACT_URL"
 
-          FILE_SIZE="$(wc -c < app.apk)"
+          FILE_SIZE="$(wc -c < imax.apk)"
           if [[ "$FILE_SIZE" -lt 1048576 ]]; then
-            echo "::error::Downloaded app.apk is unexpectedly small (${FILE_SIZE} bytes)."
+            echo "::error::Downloaded imax.apk is unexpectedly small (${FILE_SIZE} bytes)."
             exit 1
           fi
 
-          unzip -t -qq app.apk
-          if ! unzip -l app.apk | grep -q "AndroidManifest.xml"; then
+          unzip -t -qq imax.apk
+          if ! unzip -l imax.apk | grep -q "AndroidManifest.xml"; then
             echo "::error::Downloaded file is missing AndroidManifest.xml and is not a valid APK."
             exit 1
           fi
 
-          SHA256="$(sha256sum app.apk | awk '{print $1}')"
+          SHA256="$(sha256sum imax.apk | awk '{print $1}')"
           echo "APK verified (${FILE_SIZE} bytes, sha256=${SHA256})"
           {
             echo "apk_size=${FILE_SIZE}"
@@ -131,7 +131,7 @@ jobs:
           APK_SHA256: ${{ steps.download_apk.outputs.apk_sha256 }}
         run: |
           if [[ "$UPLOAD_ONLY" == "true" ]]; then
-            gh release upload "$TAG" app.apk --repo "$REPO" --clobber
+            gh release upload "$TAG" imax.apk --repo "$REPO" --clobber
             exit 0
           fi
 
@@ -152,7 +152,7 @@ jobs:
             } >> release_notes.md
           fi
 
-          gh release create "$TAG" app.apk \
+          gh release create "$TAG" imax.apk \
             --repo "$REPO" \
             --title "IMAX v${APP_VERSION} (Build ${VERSION_CODE})" \
             --notes-file release_notes.md \

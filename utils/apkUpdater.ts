@@ -140,7 +140,9 @@ export function parseGitHubReleaseForApkUpdate(
   if (apkAssets.length === 0) return null;
 
   const preferredAsset =
-    apkAssets.find((a) => String(a.name).trim().toLowerCase() === 'app.apk') ?? apkAssets[0];
+    apkAssets.find((a) => String(a.name).trim().toLowerCase() === 'imax.apk') ??
+    apkAssets.find((a) => String(a.name).trim().toLowerCase() === 'app.apk') ??
+    apkAssets[0];
 
   const assetName = String(preferredAsset.name).trim();
   const downloadUrl = String(preferredAsset.browser_download_url).trim();

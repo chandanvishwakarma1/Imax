@@ -219,8 +219,8 @@ export function AppUpdatesProvider({ children }: { children: React.ReactNode }) 
           releaseTitle: `IMAX v${appVersion} (Build ${currentCode + 1})`,
           releaseNotes:
             'Faster native downloads, improved offline storage export, and UI polish.',
-          downloadUrl: `https://github.com/${owner}/${repo}/releases/latest/download/app.apk`,
-          assetName: 'app.apk',
+          downloadUrl: `https://github.com/${owner}/${repo}/releases/latest/download/imax.apk`,
+          assetName: 'imax.apk',
         },
       });
     },

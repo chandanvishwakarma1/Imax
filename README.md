@@ -93,7 +93,7 @@ npm run release:android -- --build-id <eas-build-id> --notes "Release notes"
 1. Triggers `eas build --platform android --profile production --wait --json --non-interactive` and aborts if the build fails or is cancelled.
 2. Fetches exact metadata (`id`, `artifacts.buildUrl`, `appVersion`, `appBuildVersion`) via `eas build:view <id> --json`.
 3. Dispatches `.github/workflows/release-apk.yml` (`workflow_dispatch`).
-4. GitHub Actions downloads the APK, validates it is a real `.apk` archive (`unzip -t` + `AndroidManifest.xml` check), and publishes release tag `android-<versionCode>` with `app.apk` marked as **Latest**.
+4. GitHub Actions downloads the APK, validates it is a real `.apk` archive (`unzip -t` + `AndroidManifest.xml` check), and publishes release tag `android-<versionCode>` with `imax.apk` marked as **Latest**.
 
 ### 4. Testing the Update Modal & APK Upgrade
 
@@ -101,11 +101,11 @@ npm run release:android -- --build-id <eas-build-id> --notes "Release notes"
 - **Test APK Upgrade on Device:**
   1. Install an older EAS `production` APK (`versionCode` N, e.g. `14`) on Android.
   2. Publish a newer release (`android-<N+1>`) with `npm run release:android` (same EAS keystore & `com.chandan1v.imax` package ID).
-  3. Launch the installed APK: **Update Available** appears after startup. Tap **Update Now** to download `app.apk` in Android and confirm the in-place **Update** prompt (app data is preserved).
+  3. Launch the installed APK: **Update Available** appears after startup. Tap **Update Now** to download `imax.apk` in Android and confirm the in-place **Update** prompt (app data is preserved).
 
 ### 5. Troubleshooting
 
 - **`GitHub authentication required`:** Install `gh` and run `gh auth login`, or set `$env:GITHUB_TOKEN`.
 - **`Release tag android-X already exists for a DIFFERENT build`:** The workflow refuses to overwrite an existing tag from another EAS build ID. Increment `versionCode` via a new EAS build rather than reusing an old tag.
-- **APK modal not appearing:** Ensure the release on GitHub is published (not Draft/Prerelease), tagged `android-<number>`, includes an `app.apk` asset, and `remoteVersionCode > installedVersionCode`.
+- **APK modal not appearing:** Ensure the release on GitHub is published (not Draft/Prerelease), tagged `android-<number>`, includes an `imax.apk` asset, and `remoteVersionCode > installedVersionCode`.
 - **Expo Go shows `Expo Go / Dev`:** Expected—both `expo-updates` and `expo-application` native APK checks only activate in built EAS APKs (`com.chandan1v.imax`).
