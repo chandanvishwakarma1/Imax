@@ -2,11 +2,18 @@ import { ContentItem } from '@/api/getProviders';
 import { CategoryModal, CategoryOption, HOME_CATEGORIES } from '@/components/CategoryModal';
 import HeroBanner from '@/components/HeroBanner';
 import { HorizontalSection } from '@/components/HorizontalSection';
+import { LazyNsfwRow } from '@/components/LazyNsfwRow';
 import { NetflixRibbon } from '@/components/NetflixBrand';
 import { ContinueWatchingCard, POSTER_GAP } from '@/components/NetflixCard';
+import { NsfwCategoryOption, NSFW_QUICK_CATEGORIES } from '@/components/NsfwCategoryModal';
+import { NsfwFilterBar } from '@/components/NsfwFilterBar';
 import { NsfwFilterBadge } from '@/components/NsfwFilterBadge';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { GENRE_NAMES } from '@/constants/Genres';
+import {
+  HOME_NSFW_ROTATING_ROWS,
+  selectDailyNsfwRows,
+} from '@/constants/nsfwCatalog';
 import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { ContinueWatchingEntry, useLibrary } from '@/hooks/useLibrary';
 import {
@@ -20,6 +27,7 @@ import {
   useNetflixTop10Series,
   useNewReleases,
   useNsfwCatalog,
+  useNsfwCategoryContent,
   usePersonalizedRecommendations,
   usePopularAnime,
   usePopularMovies,
@@ -121,6 +129,12 @@ type FeedRowDescriptor =
       kind: 'anime';
       key: string;
       title: string;
+    }
+  | {
+      kind: 'nsfw-lazy';
+      key: string;
+      title: string;
+      categoryId: string;
     };
 
 const LazyAcclaimedRow = React.memo(function LazyAcclaimedRow({
@@ -311,6 +325,14 @@ export default function Index() {
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [selectedCategory, setSelectedCategory] = useState<CategoryOption>(HOME_CATEGORIES[0]);
   const [categoryModalVisible, setCategoryModalVisible] = useState(false);
+  const [nsfwCategory, setNsfwCategory] = useState<NsfwCategoryOption>(NSFW_QUICK_CATEGORIES[0]);
+  const [nsfwModalVisible, setNsfwModalVisible] = useState(false);
+  const nsfwCategoryQuery = useNsfwCategoryContent(
+    nsfwCategory.id,
+    'all',
+    1,
+    nsfwEnabled && nsfwCategory.id !== 'all'
+  );
   const [scrolledHeader, setScrolledHeader] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -492,6 +514,9 @@ export default function Index() {
 
   const heroItem = useMemo(() => {
     if (isDeveloper && nsfwOnly) {
+      if (nsfwCategory.id !== 'all' && nsfwCategoryQuery.data?.[0]) {
+        return nsfwCategoryQuery.data[0];
+      }
       return nsfwWorldQuery.data?.[0] ?? nsfwRomanceQuery.data?.[0] ?? null;
     }
     if (
@@ -517,6 +542,8 @@ export default function Index() {
   }, [
     isDeveloper,
     nsfwOnly,
+    nsfwCategory.id,
+    nsfwCategoryQuery.data,
     nsfwWorldQuery.data,
     nsfwRomanceQuery.data,
     selectedCategory,
@@ -543,10 +570,81 @@ export default function Index() {
       : trendingQuery.isError && netflixTop10Query.isError && newReleasesQuery.isError);
 
   const { feedRows, coreSeenKeys } = useMemo(() => {
+    const excludeSet = new Set(tasteProfile.excludeKeys);
     if (isDeveloper && nsfwOnly) {
-      return {
-        feedRows: [
-          {
+      const nsfwEntries: {
+        row: Extract<FeedRowDescriptor, { kind: 'core' }>;
+        rotationStrength?: number;
+      }[] = [];
+
+      if (nsfwCategory.id !== 'all') {
+        nsfwEntries.push({
+          row: {
+            kind: 'core' as const,
+            key: `all-nsfw-cat-${nsfwCategory.id}`,
+            title: `Top in ${nsfwCategory.label}`,
+            data: nsfwCategoryQuery.data ?? [],
+            isLoading: nsfwCategoryQuery.isLoading,
+            isError: nsfwCategoryQuery.isError,
+            showBrandBadges: true,
+            viewAllSection: `nsfw-cat:${nsfwCategory.id}:all`,
+          },
+        });
+      }
+
+      nsfwEntries.push({
+        row: {
+          kind: 'core' as const,
+          key: 'all-nsfw-personalized',
+          title: 'Recommended for You',
+          data: personalizedQuery.data ?? [],
+          isLoading: personalizedQuery.isLoading,
+          isError: personalizedQuery.isError,
+          showBrandBadges: true,
+          viewAllSection: 'nsfw:all:worldwide-r18',
+        },
+        rotationStrength: 3.0,
+      });
+
+      const nsfwAnchorItems = filterByMedia(anchorRecsQuery.data ?? []);
+      if (
+        tasteProfile.hasSignals &&
+        tasteProfile.primaryAnchor &&
+        (anchorRecsQuery.isLoading || nsfwAnchorItems.length > 0)
+      ) {
+        nsfwEntries.push({
+          row: {
+            kind: 'core' as const,
+            key: `all-nsfw-anchor-${tasteProfile.primaryAnchor.media_type}-${tasteProfile.primaryAnchor.id}`,
+            title: tasteProfile.anchorReason,
+            data: nsfwAnchorItems,
+            isLoading: anchorRecsQuery.isLoading,
+            isError: anchorRecsQuery.isError,
+            viewAllSection: `because:${tasteProfile.primaryAnchor.media_type}:${tasteProfile.primaryAnchor.id}`,
+          },
+        });
+      }
+
+      if (tasteProfile.hasSignals && topGenreId > 0 && topGenreName) {
+        const genrePicks = topGenrePicksQuery.data ?? [];
+        if (topGenrePicksQuery.isLoading || genrePicks.length > 0) {
+          nsfwEntries.push({
+            row: {
+              kind: 'core' as const,
+              key: `all-nsfw-genre-${topGenreId}`,
+              title: `Because You Like ${topGenreName}`,
+              data: genrePicks,
+              isLoading: topGenrePicksQuery.isLoading,
+              isError: topGenrePicksQuery.isError,
+              viewAllSection: `genre:${topGenreId}:${mediaFilter}`,
+            },
+          });
+        }
+      }
+
+      nsfwEntries.push(
+        {
+          row: {
             kind: 'core' as const,
             key: 'all-nsfw-worldwide',
             title: 'Worldwide 18+ & Uncensored Cinema',
@@ -556,7 +654,9 @@ export default function Index() {
             showBrandBadges: true,
             viewAllSection: 'nsfw:all:worldwide-r18',
           },
-          {
+        },
+        {
+          row: {
             kind: 'core' as const,
             key: 'all-nsfw-romance',
             title: 'Global Erotica & Softcore',
@@ -565,7 +665,9 @@ export default function Index() {
             isError: nsfwRomanceQuery.isError,
             viewAllSection: 'nsfw:all:erotic-romance',
           },
-          {
+        },
+        {
+          row: {
             kind: 'core' as const,
             key: 'all-nsfw-eurolatin',
             title: 'European & Latin 18+ Films',
@@ -574,7 +676,9 @@ export default function Index() {
             isError: nsfwEuroLatinQuery.isError,
             viewAllSection: 'nsfw:all:european-latin-18',
           },
-          {
+        },
+        {
+          row: {
             kind: 'core' as const,
             key: 'all-nsfw-indianasian',
             title: 'Indian & Asian 18+ Cinema',
@@ -583,7 +687,9 @@ export default function Index() {
             isError: nsfwIndianAsianQuery.isError,
             viewAllSection: 'nsfw:all:indian-asian-18',
           },
-          {
+        },
+        {
+          row: {
             kind: 'core' as const,
             key: 'all-nsfw-series',
             title: '18+ Adult Series & Ecchi',
@@ -592,7 +698,9 @@ export default function Index() {
             isError: nsfwSeriesQuery.isError,
             viewAllSection: 'nsfw:all:adult-series',
           },
-          {
+        },
+        {
+          row: {
             kind: 'core' as const,
             key: 'all-nsfw-anime',
             title: '18+ Anime & Hentai OVAs',
@@ -601,12 +709,34 @@ export default function Index() {
             isError: nsfwAnimeQuery.isError,
             viewAllSection: 'nsfw:all:anime-18',
           },
-        ],
-        coreSeenKeys: new Set<string>(),
-      };
+        }
+      );
+
+      const allocatedNsfw = allocateFeedSections(nsfwEntries, {
+        rotationSeed,
+        shownSnapshot: sessionShownSnapshot,
+        referenceNowMs: sessionReferenceNowMs,
+        excludeKeys: excludeSet,
+      });
+      const nsfwSeen = new Set<string>();
+      for (const row of allocatedNsfw) {
+        for (const item of row.data) {
+          nsfwSeen.add(contentKey(item));
+        }
+      }
+      const rotatedExtra: FeedRowDescriptor[] = selectDailyNsfwRows(
+        HOME_NSFW_ROTATING_ROWS,
+        8,
+        rotationSeed
+      ).map((spec) => ({
+        kind: 'nsfw-lazy' as const,
+        key: `all-nsfw-rot-${spec.id}`,
+        title: spec.title,
+        categoryId: spec.categoryId,
+      }));
+      return { feedRows: [...allocatedNsfw, ...rotatedExtra], coreSeenKeys: nsfwSeen };
     }
 
-    const excludeSet = new Set(tasteProfile.excludeKeys);
     const coreEntries: {
       row: Extract<FeedRowDescriptor, { kind: 'core' }>;
       showNumbers?: boolean;
@@ -902,6 +1032,10 @@ export default function Index() {
   }, [
     isDeveloper,
     nsfwOnly,
+    nsfwCategory,
+    nsfwCategoryQuery.data,
+    nsfwCategoryQuery.isLoading,
+    nsfwCategoryQuery.isError,
     nsfwWorldQuery.data,
     nsfwWorldQuery.isLoading,
     nsfwWorldQuery.isError,
@@ -1107,6 +1241,22 @@ export default function Index() {
           />
         );
       }
+      if (item.kind === 'nsfw-lazy') {
+        return (
+          <LazyNsfwRow
+            title={item.title}
+            categoryId={item.categoryId}
+            scope="all"
+            rotationSeed={rotationSeed}
+            shownSnapshot={sessionShownSnapshot}
+            referenceNowMs={sessionReferenceNowMs}
+            aboveKeys={coreSeenKeys}
+            onItemsDisplayed={recordFeedImpressions}
+            onViewAll={() => handleViewAll(`nsfw-cat:${item.categoryId}:all`, item.title)}
+            onContentPress={handleContentPress}
+          />
+        );
+      }
 
       return (
         <HorizontalSection
@@ -1187,63 +1337,74 @@ export default function Index() {
           </Pressable>
         </View>
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.pillRow}
-        >
-          {hasActiveFilter && (
-            <Pressable onPress={resetFilters} style={styles.clearPill}>
-              <X size={15} color="#FFFFFF" />
-            </Pressable>
-          )}
-
-          {mediaFilter !== 'movie' && (
-            <Pressable
-              onPress={() => setMediaFilter((prev) => (prev === 'tv' ? 'all' : 'tv'))}
-              style={[styles.pill, mediaFilter === 'tv' && styles.pillActive]}
-            >
-              <Text style={[styles.pillText, mediaFilter === 'tv' && styles.pillTextActive]}>
-                TV Shows
-              </Text>
-            </Pressable>
-          )}
-
-          {mediaFilter !== 'tv' && (
-            <Pressable
-              onPress={() => setMediaFilter((prev) => (prev === 'movie' ? 'all' : 'movie'))}
-              style={[styles.pill, mediaFilter === 'movie' && styles.pillActive]}
-            >
-              <Text style={[styles.pillText, mediaFilter === 'movie' && styles.pillTextActive]}>
-                Movies
-              </Text>
-            </Pressable>
-          )}
-
-          <Pressable
-            onPress={() => setCategoryModalVisible(true)}
-            style={[
-              styles.pill,
-              styles.categoryPill,
-              selectedCategory.id !== 'home' && styles.pillActive,
-            ]}
+        {isDeveloper && nsfwOnly ? (
+          <NsfwFilterBar
+            scope="all"
+            selectedCategory={nsfwCategory}
+            onSelectCategory={setNsfwCategory}
+            modalVisible={nsfwModalVisible}
+            onOpenModal={() => setNsfwModalVisible(true)}
+            onCloseModal={() => setNsfwModalVisible(false)}
+          />
+        ) : (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.pillRow}
           >
-            <Text
+            {hasActiveFilter && (
+              <Pressable onPress={resetFilters} style={styles.clearPill}>
+                <X size={15} color="#FFFFFF" />
+              </Pressable>
+            )}
+
+            {mediaFilter !== 'movie' && (
+              <Pressable
+                onPress={() => setMediaFilter((prev) => (prev === 'tv' ? 'all' : 'tv'))}
+                style={[styles.pill, mediaFilter === 'tv' && styles.pillActive]}
+              >
+                <Text style={[styles.pillText, mediaFilter === 'tv' && styles.pillTextActive]}>
+                  TV Shows
+                </Text>
+              </Pressable>
+            )}
+
+            {mediaFilter !== 'tv' && (
+              <Pressable
+                onPress={() => setMediaFilter((prev) => (prev === 'movie' ? 'all' : 'movie'))}
+                style={[styles.pill, mediaFilter === 'movie' && styles.pillActive]}
+              >
+                <Text style={[styles.pillText, mediaFilter === 'movie' && styles.pillTextActive]}>
+                  Movies
+                </Text>
+              </Pressable>
+            )}
+
+            <Pressable
+              onPress={() => setCategoryModalVisible(true)}
               style={[
-                styles.pillText,
-                selectedCategory.id !== 'home' && styles.pillTextActive,
+                styles.pill,
+                styles.categoryPill,
+                selectedCategory.id !== 'home' && styles.pillActive,
               ]}
             >
-              {selectedCategory.id === 'home' ? 'Categories' : selectedCategory.label}
-            </Text>
-            <ChevronDown
-              size={14}
-              color={selectedCategory.id !== 'home' ? '#000000' : '#E5E5E5'}
-            />
-          </Pressable>
+              <Text
+                style={[
+                  styles.pillText,
+                  selectedCategory.id !== 'home' && styles.pillTextActive,
+                ]}
+              >
+                {selectedCategory.id === 'home' ? 'Categories' : selectedCategory.label}
+              </Text>
+              <ChevronDown
+                size={14}
+                color={selectedCategory.id !== 'home' ? '#000000' : '#E5E5E5'}
+              />
+            </Pressable>
 
-          <NsfwFilterBadge />
-        </ScrollView>
+            <NsfwFilterBadge />
+          </ScrollView>
+        )}
       </View>
 
       <FlatList

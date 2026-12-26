@@ -1,4 +1,10 @@
 import {
+  fetchAniListAnimeFeed,
+  fetchAniListNsfwCategory,
+  isAniListCategorySupported,
+} from '@/api/anilist';
+import { NSFW_CATEGORY_BY_ID } from '@/constants/nsfwCatalog';
+import {
   filterSafeContent,
   getTmdbIncludeAdultParam,
   isAllowedFeedItem,
@@ -31,6 +37,7 @@ export const getImageUrl = (
   size: 'w200' | 'w300' | 'w342' | 'w500' | 'w780' | 'original' = 'w342'
 ): string | undefined => {
   if (!path) return undefined;
+  if (/^https?:\/\//i.test(path)) return path;
   return `${TMDB_IMAGE_BASE}/${size}${path}`;
 };
 
@@ -62,6 +69,9 @@ export interface ContentItem {
   original_language?: string;
   popularity?: number;
   adult?: boolean;
+  anilist_id?: number;
+  mal_id?: number;
+  native_title?: string;
 }
 
 export interface SeasonInfo {
@@ -523,121 +533,41 @@ export const getKDramaHiddenGems = async (page = 1): Promise<ContentItem[]> => {
 /** Fetch top K-Dramas */
 export const getTopKDramas = getPopularKDramas;
 
-/** Fetch trending Anime this week */
-export const getTrendingAnime = async (page = 1): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>(
-    `/trending/tv/week?${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
-  );
-  const trending: ContentItem[] = (data.results || [])
-    .filter((item: any) => isValidAnimeMetadata(item))
-    .map((item: any) => mapContentItem(item, 'tv'));
+/** Fetch trending Anime this week via AniList */
+export const getTrendingAnime = async (page = 1): Promise<ContentItem[]> =>
+  fetchAniListAnimeFeed('trending', page);
 
-  if (trending.length >= 10) return trending.slice(0, page === 1 ? 12 : 20);
+/** Fetch new Anime releases via AniList */
+export const getNewAnimeReleases = async (page = 1): Promise<ContentItem[]> =>
+  fetchAniListAnimeFeed('new', page);
 
-  const fallback = await tmdbFetch<any>(
-    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
-  );
-  const seen = new Set(trending.map((item: ContentItem) => item.id));
-  const extra: ContentItem[] = (fallback.results || [])
-    .filter((item: any) => !seen.has(item.id) && isValidAnimeMetadata(item))
-    .map((item: any) => mapContentItem(item, 'tv'));
-  return [...trending, ...extra].slice(0, 12);
-};
+/** Fetch popular Anime via AniList */
+export const getPopularAnime = async (page = 1): Promise<ContentItem[]> =>
+  fetchAniListAnimeFeed('popular', page);
 
-/** Fetch new Anime releases */
-export const getNewAnimeReleases = async (page = 1): Promise<ContentItem[]> => {
-  const ninetyDaysAgo = new Date();
-  ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
-  const dateStr = ninetyDaysAgo.toISOString().split('T')[0];
+/** Fetch top Anime in India via AniList */
+export const getTopAnimeInIndia = async (page = 1): Promise<ContentItem[]> =>
+  fetchAniListAnimeFeed('india', page);
 
-  const data = await tmdbFetch<any>(
-    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&first_air_date.gte=${dateStr}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
-  );
-  return (data.results || [])
-    .filter((item: any) => isValidAnimeMetadata(item))
-    .slice(0, 15)
-    .map((item: any) => mapContentItem(item, 'tv'));
-};
+/** Fetch highly rated Anime series via AniList */
+export const getTopRatedAnime = async (page = 1): Promise<ContentItem[]> =>
+  fetchAniListAnimeFeed('top-rated', page);
 
-/** Fetch popular Anime */
-export const getPopularAnime = async (page = 1): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>(
-    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
-  );
-  return (data.results || [])
-    .filter((item: any) => isValidAnimeMetadata(item))
-    .slice(0, 16)
-    .map((item: any) => mapContentItem(item, 'tv'));
-};
+/** Fetch lesser-known Anime hidden gems via AniList */
+export const getAnimeHiddenGems = async (page = 1): Promise<ContentItem[]> =>
+  fetchAniListAnimeFeed('hidden-gems', page);
 
-/** Fetch top Anime in India */
-export const getTopAnimeInIndia = async (page = 1): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>(
-    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&watch_region=IN&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
-  );
-  return (data.results || [])
-    .filter((item: any) => isValidAnimeMetadata(item))
-    .slice(0, 12)
-    .map((item: any) => mapContentItem(item, 'tv'));
-};
+/** Fetch classic-era Anime (pre-2016) for decade diversity via AniList */
+export const getAnimeClassicEra = async (page = 1): Promise<ContentItem[]> =>
+  fetchAniListAnimeFeed('classic-era', page);
 
-/** Fetch highly rated Anime series */
-export const getTopRatedAnime = async (page = 1): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>(
-    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&vote_average.gte=8.0&vote_count.gte=120&${getTmdbIncludeAdultParam()}&sort_by=vote_average.desc&language=en-US&page=${page}`
-  );
-  return (data.results || [])
-    .filter((item: any) => isValidAnimeMetadata(item))
-    .slice(0, 15)
-    .map((item: any) => mapContentItem(item, 'tv'));
-};
+/** Fetch Anime Feature Films via AniList */
+export const getAnimeMovies = async (page = 1): Promise<ContentItem[]> =>
+  fetchAniListAnimeFeed('movies', page);
 
-/** Fetch lesser-known Anime hidden gems */
-export const getAnimeHiddenGems = async (page = 1): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>(
-    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&vote_average.gte=7.6&vote_count.gte=35&vote_count.lte=500&${getTmdbIncludeAdultParam()}&sort_by=vote_average.desc&language=en-US&page=${page}`
-  );
-  return (data.results || [])
-    .filter((item: any) => isValidAnimeMetadata(item))
-    .slice(0, 15)
-    .map((item: any) => mapContentItem(item, 'tv'));
-};
-
-/** Fetch classic-era Anime (pre-2016) for decade diversity */
-export const getAnimeClassicEra = async (page = 1): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>(
-    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&first_air_date.lte=2015-12-31&vote_average.gte=7.5&vote_count.gte=150&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
-  );
-  return (data.results || [])
-    .filter((item: any) => isValidAnimeMetadata(item))
-    .slice(0, 15)
-    .map((item: any) => mapContentItem(item, 'tv'));
-};
-
-/** Fetch Anime Feature Films (respects centralized NSFW certification bounds) */
-export const getAnimeMovies = async (page = 1): Promise<ContentItem[]> => {
-  const certFilter = isNsfwFilterEnabled()
-    ? '&certification_country=US&certification.lte=R'
-    : '';
-  const data = await tmdbFetch<any>(
-    `/discover/movie?with_original_language=ja&with_genres=16${certFilter}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
-  );
-  return (data.results || [])
-    .filter((item: any) => isValidAnimeMetadata(item))
-    .slice(0, 15)
-    .map((item: any) => mapContentItem(item, 'movie'));
-};
-
-/** Fetch top Anime */
-export const getTopAnime = async (page = 1): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>(
-    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
-  );
-  return (data.results || [])
-    .filter((item: any) => isValidAnimeMetadata(item))
-    .slice(0, 20)
-    .map((item: any) => mapContentItem(item, 'tv'));
-};
+/** Fetch top Anime via AniList */
+export const getTopAnime = async (page = 1): Promise<ContentItem[]> =>
+  fetchAniListAnimeFeed('top', page);
 
 /** Fetch popular TV series */
 export const getPopularSeries = async (page = 1): Promise<ContentItem[]> => {
@@ -869,30 +799,9 @@ export const getKDramaContentByGenre = async (genreId: number, page = 1): Promis
   return deduplicateById(combined).slice(0, 16);
 };
 
-/** Fetch Anime content filtered by genre ID (movies + TV) */
-export const getAnimeContentByGenre = async (genreId: number, page = 1): Promise<ContentItem[]> => {
-  const certFilter = isNsfwFilterEnabled()
-    ? '&certification_country=US&certification.lte=R'
-    : '';
-  const [tvData, movieData] = await Promise.all([
-    tmdbFetch<any>(
-      `/discover/tv?with_original_language=ja&with_genres=16,${genreId}&without_genres=10763,10764,10767&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
-    ),
-    tmdbFetch<any>(
-      `/discover/movie?with_original_language=ja&with_genres=16,${genreId}${certFilter}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
-    ),
-  ]);
-
-  const combined = [
-    ...(tvData.results || [])
-      .filter((item: any) => isValidAnimeMetadata(item))
-      .map((item: any) => mapContentItem(item, 'tv')),
-    ...(movieData.results || [])
-      .filter((item: any) => isValidAnimeMetadata(item))
-      .map((item: any) => mapContentItem(item, 'movie')),
-  ];
-  return deduplicateById(combined).slice(0, 16);
-};
+/** Fetch Anime content filtered by genre ID via AniList */
+export const getAnimeContentByGenre = async (genreId: number, page = 1): Promise<ContentItem[]> =>
+  fetchAniListAnimeFeed('genre', page, genreId);
 
 /** Fetch videos/trailers for a movie or TV show from TMDB */
 export const getContentVideos = async (
@@ -1104,6 +1013,17 @@ export const getSectionPage = async (
 ): Promise<{ items: ContentItem[]; hasMore: boolean }> => {
   let items: ContentItem[] = [];
 
+  if (sectionType.startsWith('nsfw-cat:')) {
+    const [, catId, scopePart] = sectionType.split(':');
+    const validScope: 'all' | 'kdrama' | 'anime' =
+      scopePart === 'kdrama' || scopePart === 'anime' ? scopePart : 'all';
+    items = await getNsfwCategoryContent(catId, validScope, page);
+    return {
+      items,
+      hasMore: items.length >= 6 && page < 8,
+    };
+  }
+
   if (sectionType.startsWith('nsfw:')) {
     const [, scopePart, sectionPart] = sectionType.split(':');
     const validScope: 'all' | 'kdrama' | 'anime' =
@@ -1301,6 +1221,14 @@ export const getNsfwDiscoveryCatalog = async (
       : scope === 'anime'
         ? 'anime-ecchi-tv'
         : 'nc17-movies');
+
+  if (scope === 'anime' || targetSection === 'anime-18') {
+    const aniCategory = targetSection === 'anime-18' ? 'hentai' : targetSection;
+    if (isAniListCategorySupported(aniCategory)) {
+      const aniItems = await fetchAniListNsfwCategory(aniCategory, page, 20);
+      if (aniItems.length > 0) return aniItems;
+    }
+  }
 
   type TaggedReq = {
     promise: Promise<any>;
@@ -1547,6 +1475,197 @@ export const getNsfwDiscoveryCatalog = async (
   return collected;
 };
 
+/**
+ * Developer-only category query for NSFW quick pills and NsfwCategoryModal.
+ * Strictly returns [] unless a verified developer session is active.
+ */
+export const getNsfwCategoryContent = async (
+  categoryId: string,
+  scope: 'all' | 'kdrama' | 'anime' = 'all',
+  page = 1
+): Promise<ContentItem[]> => {
+  if (!isDeveloperNsfwUnlocked() || isNsfwFilterEnabled() || !categoryId || categoryId === 'all') {
+    return [];
+  }
+
+  if (isAniListCategorySupported(categoryId)) {
+    const aniItems = await fetchAniListNsfwCategory(categoryId, page, 20);
+    if (aniItems.length > 0) return aniItems;
+  }
+
+  type TaggedReq = {
+    promise: Promise<any>;
+    mediaType?: 'movie' | 'tv';
+    requireExplicit?: boolean;
+    strictScope?: 'all' | 'kdrama' | 'anime';
+  };
+  const requests: TaggedReq[] = [];
+
+  const def = NSFW_CATEGORY_BY_ID[categoryId];
+  if (def) {
+    if (def.discover) {
+      const d = def.discover;
+      const params = new URLSearchParams({
+        include_adult: 'true',
+        sort_by: d.sortBy ?? 'popularity.desc',
+        language: 'en-US',
+        page: String(page),
+      });
+      if (d.genres) params.set('with_genres', d.genres);
+      if (d.keywords) params.set('with_keywords', d.keywords);
+      if (d.language) params.set('with_original_language', d.language);
+      if (d.certCountry && d.cert) {
+        params.set('certification_country', d.certCountry);
+        params.set('certification', d.cert);
+      }
+      if (d.maxReleaseDate) params.set('primary_release_date.lte', d.maxReleaseDate);
+      if (d.minVotes) params.set('vote_count.gte', String(d.minVotes));
+      if (d.maxVotes) params.set('vote_count.lte', String(d.maxVotes));
+      if (d.minVoteAvg) params.set('vote_average.gte', String(d.minVoteAvg));
+
+      requests.push({
+        mediaType: d.media,
+        strictScope: def.strictScope,
+        promise: tmdbFetch<any>(`/discover/${d.media}?${params.toString()}`),
+      });
+    }
+    if (def.queries && def.queries.length > 0) {
+      const searchEndpoint =
+        def.discover?.media === 'tv' ? '/search/tv' : '/search/multi';
+      for (const q of def.queries) {
+        requests.push({
+          mediaType: def.discover?.media,
+          requireExplicit: def.requireExplicit,
+          strictScope: def.strictScope,
+          promise: tmdbFetch<any>(
+            `${searchEndpoint}?query=${encodeURIComponent(q)}&include_adult=true&language=en-US&page=${page}`
+          ),
+        });
+      }
+    }
+  } else {
+    switch (categoryId) {
+      case 'sex':
+        requests.push(
+          {
+            requireExplicit: true,
+            promise: tmdbFetch<any>(
+              `/search/multi?query=sex&include_adult=true&language=en-US&page=${page}`
+            ),
+          },
+          {
+            requireExplicit: true,
+            promise: tmdbFetch<any>(
+              `/search/multi?query=sexual&include_adult=true&language=en-US&page=${page}`
+            ),
+          }
+        );
+        break;
+      case 'erotic':
+        requests.push(
+          {
+            requireExplicit: true,
+            promise: tmdbFetch<any>(
+              `/search/multi?query=erotic&include_adult=true&language=en-US&page=${page}`
+            ),
+          },
+          {
+            requireExplicit: true,
+            promise: tmdbFetch<any>(
+              `/search/multi?query=erotica&include_adult=true&language=en-US&page=${page}`
+            ),
+          }
+        );
+        break;
+      case 'uncensored':
+        return getNsfwCategoryContent('uncensored-cinema', scope, page);
+      case '18plus':
+        if (scope === 'kdrama') return getNsfwDiscoveryCatalog('kdrama', page, 'ko-19-popular');
+        if (scope === 'anime') return getNsfwDiscoveryCatalog('anime', page, 'anime-r18-films');
+        return getNsfwDiscoveryCatalog('all', page, 'worldwide-r18');
+      default:
+        return [];
+    }
+  }
+
+  const settled = await Promise.allSettled(requests.map((r) => r.promise));
+  const seen = new Set<string>();
+  const collected: ContentItem[] = [];
+
+  settled.forEach((res, idx) => {
+    if (res.status !== 'fulfilled') return;
+    const reqMeta = requests[idx];
+    const rawList: any[] = res.value?.results || [];
+    for (const raw of rawList) {
+      const mediaType = inferMediaType(raw, reqMeta.mediaType);
+      if (!mediaType || !raw.poster_path) continue;
+      if (reqMeta.requireExplicit && !isExplicitAdultMetadata(raw)) continue;
+
+      if (reqMeta.strictScope === 'kdrama' && raw.original_language !== 'ko') continue;
+      if (reqMeta.strictScope === 'anime') {
+        const genres: number[] = raw.genre_ids || [];
+        if (raw.original_language !== 'ja' || !genres.includes(16)) continue;
+      }
+
+      const key = `${mediaType}:${raw.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      collected.push(mapContentItem(raw, mediaType));
+    }
+  });
+
+  if (collected.length < 4 && (scope === 'anime' || def?.strictScope === 'anime')) {
+    const r18Fallback = await getNsfwDiscoveryCatalog('anime', page, 'anime-r18-films').catch(
+      () => [] as ContentItem[]
+    );
+    for (const item of r18Fallback) {
+      const key = `${item.media_type}:${item.id}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        collected.push(item);
+      }
+    }
+  }
+
+  return collected;
+};
+
+/** Resolve an AniList item to its matching TMDB ID/media_type when available */
+export const resolveTmdbMatchForAnime = async (
+  title: string,
+  nativeTitle?: string,
+  preferredMediaType: 'movie' | 'tv' = 'tv'
+): Promise<{ id: number; media_type: 'movie' | 'tv' } | null> => {
+  const queries = [title, nativeTitle].filter(
+    (q): q is string => typeof q === 'string' && q.trim().length >= 2
+  );
+  for (const q of queries) {
+    try {
+      const data = await tmdbFetch<any>(
+        `/search/multi?query=${encodeURIComponent(q.trim())}&${getTmdbIncludeAdultParam()}&language=en-US&page=1`
+      );
+      const rawList: any[] = data?.results || [];
+      const jaAnim = rawList.find(
+        (r) =>
+          (r.media_type === 'movie' || r.media_type === 'tv') &&
+          r.original_language === 'ja' &&
+          Array.isArray(r.genre_ids) &&
+          r.genre_ids.includes(16)
+      );
+      if (jaAnim) {
+        return { id: jaAnim.id, media_type: jaAnim.media_type };
+      }
+      const sameType = rawList.find((r) => r.media_type === preferredMediaType);
+      if (sameType) {
+        return { id: sameType.id, media_type: sameType.media_type };
+      }
+    } catch {
+      // Try next query variant
+    }
+  }
+  return null;
+};
+
 /** Fetch person details (actor/director bio, birthday, photo) */
 export const getPersonDetails = async (personId: number): Promise<PersonDetails> => {
   const data = await tmdbFetch<any>(`/person/${personId}?language=en-US`);
@@ -1719,19 +1838,13 @@ export const getPersonalizedRecommendations = async ({
       promise: getKoreanMovies(discoveryPage),
     });
   } else if (scope === 'anime') {
-    const nonAnimGenres = favoriteGenres.filter((g) => g !== 16).slice(0, 3);
-    const animeGenreFilter =
-      nonAnimGenres.length > 0 ? `16,${nonAnimGenres.join('|')}` : '16';
+    const nonAnimGenres = favoriteGenres.filter((g) => g !== 16);
     taggedRequests.push({
       weight: 1.3,
-      promise: tmdbFetch<any>(
-        `/discover/tv?with_original_language=ja&with_genres=${encodeURIComponent(animeGenreFilter)}&without_genres=10763,10764,10767&vote_average.gte=${dynamicVoteFloor}&vote_count.gte=40${yearFilterTv}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${discoveryPage}`
-      ).then((d) =>
-        (d.results || [])
-          .filter((item: any) => isValidAnimeMetadata(item))
-          .slice(0, 14)
-          .map((item: any) => mapContentItem(item, 'tv'))
-      ),
+      promise:
+        nonAnimGenres.length > 0
+          ? fetchAniListAnimeFeed('genre', discoveryPage, nonAnimGenres[0])
+          : fetchAniListAnimeFeed('popular', discoveryPage),
     });
     taggedRequests.push({
       weight: 1.1,
@@ -1739,14 +1852,7 @@ export const getPersonalizedRecommendations = async ({
     });
     taggedRequests.push({
       weight: 1.0,
-      promise: tmdbFetch<any>(
-        `/discover/movie?with_original_language=ja&with_genres=${encodeURIComponent(animeGenreFilter)}${certFilter}&vote_average.gte=6.5&vote_count.gte=40${yearFilterMovie}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${discoveryPage}`
-      ).then((d) =>
-        (d.results || [])
-          .filter((item: any) => isValidAnimeMetadata(item))
-          .slice(0, 10)
-          .map((item: any) => mapContentItem(item, 'movie'))
-      ),
+      promise: fetchAniListAnimeFeed('movies', discoveryPage),
     });
   } else if (favoriteGenres.length > 0) {
     const genreParam = encodeURIComponent(favoriteGenres.slice(0, 3).join('|'));
@@ -1862,6 +1968,28 @@ export const getPersonalizedRecommendations = async ({
       { weight: 1.25, promise: getTrendingAnime(1) },
       { weight: 1.0, promise: getAnimeClassicEra(gemPage) }
     );
+  }
+
+  // Developer-only NSFW-Only mode enrichment: inject adult/18+ candidates so
+  // "Recommended for You" remains personalized while prioritizing NSFW content.
+  if (isNsfwOnlyMode()) {
+    if (scope === 'all') {
+      taggedRequests.push(
+        { weight: 1.55, promise: getNsfwDiscoveryCatalog('all', discoveryPage, 'worldwide-r18') },
+        { weight: 1.45, promise: getNsfwDiscoveryCatalog('all', discoveryPage, 'erotic-romance') },
+        { weight: 1.35, promise: getNsfwDiscoveryCatalog('all', discoveryPage, 'adult-series') }
+      );
+    } else if (scope === 'kdrama') {
+      taggedRequests.push(
+        { weight: 1.55, promise: getNsfwDiscoveryCatalog('kdrama', discoveryPage, 'ko-19-popular') },
+        { weight: 1.45, promise: getNsfwDiscoveryCatalog('kdrama', discoveryPage, 'ko-19-romance') }
+      );
+    } else if (scope === 'anime') {
+      taggedRequests.push(
+        { weight: 1.55, promise: getNsfwDiscoveryCatalog('anime', discoveryPage, 'anime-ecchi-tv') },
+        { weight: 1.45, promise: getNsfwDiscoveryCatalog('anime', discoveryPage, 'anime-r18-films') }
+      );
+    }
   }
 
   if (taggedRequests.length === 0) {

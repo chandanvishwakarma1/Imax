@@ -9,6 +9,7 @@ import {
 import DownloadModal from '@/components/DownloadModal';
 import { ImdbRatingBadge } from '@/components/ImdbRatingBadge';
 import { NetflixOriginalTag } from '@/components/NetflixBrand';
+import AnimeVideoPlayerModal from '@/components/AnimeVideoPlayerModal';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { GENRE_NAMES } from '@/constants/Genres';
 import { useLibrary } from '@/hooks/useLibrary';
@@ -16,6 +17,7 @@ import {
   useContentCredits,
   useContentVideos,
   useMovieDetails,
+  useResolveTmdbForAnime,
   useSeasonEpisodes,
   useSimilarContent,
   useTVSeriesDetails,
@@ -634,7 +636,8 @@ export default function ContentDetail() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams();
 
-  const { isInMyList, toggleMyList, isLiked, toggleLike, recordWatch } = useLibrary();
+  const { continueWatching, isInMyList, toggleMyList, isLiked, toggleLike, recordWatch } =
+    useLibrary();
 
   const content: ContentItem | null = useMemo(() => {
     if (!params.content) return null;
@@ -645,7 +648,10 @@ export default function ContentDetail() {
     }
   }, [params.content]);
 
-  const isSeries = content?.media_type === 'tv';
+  const isAniListItem = Boolean(content?.anilist_id);
+  const { data: resolvedTmdb } = useResolveTmdbForAnime(content);
+  const tmdbId = isAniListItem ? (resolvedTmdb?.id ?? 0) : (content?.id ?? 0);
+  const isSeries = (isAniListItem ? (resolvedTmdb?.media_type ?? content?.media_type) : content?.media_type) === 'tv';
   const [selectedSeason, setSelectedSeason] = useState(1);
   const [seasonPickerVisible, setSeasonPickerVisible] = useState(false);
   const [activeTab, setActiveTab] = useState<DetailTab>(isSeries ? 'episodes' : 'similar');
@@ -662,15 +668,15 @@ export default function ContentDetail() {
     stillPath?: string;
   } | null>(null);
 
-  const { data: seriesDetails } = useTVSeriesDetails(isSeries && content ? content.id : 0);
-  const { data: movieDetails } = useMovieDetails(!isSeries && content ? content.id : 0);
+  const { data: seriesDetails } = useTVSeriesDetails(isSeries && tmdbId ? tmdbId : 0);
+  const { data: movieDetails } = useMovieDetails(!isSeries && tmdbId ? tmdbId : 0);
   const { data: cast = [] } = useContentCredits(
-    content ? content.id : 0,
-    content?.media_type ?? 'movie'
+    tmdbId,
+    isSeries ? 'tv' : 'movie'
   );
   const { data: videos = [], isLoading: videosLoading } = useContentVideos(
-    content ? content.id : 0,
-    content?.media_type ?? 'movie'
+    tmdbId,
+    isSeries ? 'tv' : 'movie'
   );
 
   const effectiveSeason = useMemo(() => {
@@ -681,6 +687,26 @@ export default function ContentDetail() {
     }
     return selectedSeason;
   }, [isSeries, seriesDetails, selectedSeason]);
+
+  const cwEntry = useMemo(
+    () =>
+      content
+        ? continueWatching.find(
+            (e) => e.item.id === content.id && e.item.media_type === content.media_type
+          ) ?? null
+        : null,
+    [continueWatching, content]
+  );
+
+  const primaryResumeSeason = isSeries
+    ? (cwEntry?.season ?? effectiveSeason)
+    : effectiveSeason;
+  const primaryResumeEpisode = isSeries ? (cwEntry?.episode ?? 1) : 1;
+  const primaryPlayLabel = cwEntry && ((cwEntry.positionSec ?? 0) >= 5 || (isSeries && (cwEntry.episode ?? 1) > 1))
+    ? isSeries
+      ? `Resume S${primaryResumeSeason}:E${primaryResumeEpisode}`
+      : 'Resume'
+    : 'Play';
 
   const handlePlay = useCallback(
     (seasonNum = 1, episodeNum = 1) => {
@@ -888,11 +914,11 @@ export default function ContentDetail() {
 
           {/* Stacked Full-Width Play & Download Buttons */}
           <Pressable
-            onPress={() => handlePlay(effectiveSeason, 1)}
+            onPress={() => handlePlay(primaryResumeSeason, primaryResumeEpisode)}
             style={({ pressed }) => [styles.playBtn, pressed && { opacity: 0.85 }]}
           >
             <Play size={20} color="#000000" fill="#000000" />
-            <Text style={styles.playBtnText}>Play</Text>
+            <Text style={styles.playBtnText}>{primaryPlayLabel}</Text>
           </Pressable>
 
           <Pressable
@@ -1012,16 +1038,33 @@ export default function ContentDetail() {
         />
       )}
 
-      <VideoPlayerModal
-        visible={playerVisible}
-        onClose={() => setPlayerVisible(false)}
-        mediaType={content.media_type}
-        contentId={content.id}
-        season={activeEpisode.season}
-        episode={activeEpisode.episode}
-        title={title}
-        item={content}
-      />
+      {isAniListItem ||
+      Boolean(content.mal_id) ||
+      (content.original_language === 'ja' && content.genre_ids?.includes(16)) ? (
+        <AnimeVideoPlayerModal
+          visible={playerVisible}
+          onClose={() => setPlayerVisible(false)}
+          mediaType={content.media_type}
+          contentId={content.id}
+          season={activeEpisode.season}
+          episode={activeEpisode.episode}
+          title={title}
+          item={content}
+          tmdbId={resolvedTmdb?.id}
+          tmdbMediaType={resolvedTmdb?.media_type}
+        />
+      ) : (
+        <VideoPlayerModal
+          visible={playerVisible}
+          onClose={() => setPlayerVisible(false)}
+          mediaType={content.media_type}
+          contentId={content.id}
+          season={activeEpisode.season}
+          episode={activeEpisode.episode}
+          title={title}
+          item={content}
+        />
+      )}
 
       <DownloadModal
         visible={downloadModalVisible}

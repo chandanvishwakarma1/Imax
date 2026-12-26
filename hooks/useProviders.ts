@@ -33,6 +33,7 @@ import {
   getNewAnimeReleases,
   getNewKDramaReleases,
   getNewReleases,
+  getNsfwCategoryContent,
   getNsfwDiscoveryCatalog,
   getPersonCredits,
   getPersonDetails,
@@ -58,6 +59,7 @@ import {
   getTrendingAnime,
   getTrendingKDramas,
   providers as fetchProviders,
+  resolveTmdbMatchForAnime,
   searchContent,
 } from '@/api/getProviders';
 import { isNsfwFilterEnabled, isNsfwOnlyMode } from '@/utils/contentFilter';
@@ -357,6 +359,24 @@ export function useTVSeriesDetails(seriesId: number) {
     queryFn: () => getTVSeriesDetails(seriesId),
     staleTime: THIRTY_MIN,
     enabled: seriesId > 0,
+  });
+}
+
+export function useResolveTmdbForAnime(content: ContentItem | null) {
+  const title =
+    content?.media_type === 'movie'
+      ? content?.title
+      : content?.name || content?.title || '';
+  return useQuery<{ id: number; media_type: 'movie' | 'tv' } | null>({
+    queryKey: [...contentKeys.all, 'resolve-anilist-tmdb', content?.anilist_id ?? 0],
+    queryFn: () =>
+      resolveTmdbMatchForAnime(
+        title || '',
+        content?.native_title,
+        content?.media_type ?? 'tv'
+      ),
+    staleTime: 1000 * 60 * 60 * 12,
+    enabled: Boolean(content?.anilist_id && title),
   });
 }
 
@@ -708,5 +728,19 @@ export function useNsfwCatalog(
     queryFn: () => getNsfwDiscoveryCatalog(scope, page, section),
     staleTime: THIRTY_MIN,
     enabled: enabled && !isNsfwFilterEnabled(),
+  });
+}
+
+export function useNsfwCategoryContent(
+  categoryId: string,
+  scope: 'all' | 'kdrama' | 'anime',
+  page = 1,
+  enabled = true
+) {
+  return useQuery<ContentItem[]>({
+    queryKey: [...contentKeys.all, 'nsfw-category', scope, categoryId, page],
+    queryFn: () => getNsfwCategoryContent(categoryId, scope, page),
+    staleTime: THIRTY_MIN,
+    enabled: enabled && !isNsfwFilterEnabled() && categoryId !== 'all' && categoryId.length > 0,
   });
 }

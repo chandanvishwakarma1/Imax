@@ -3,6 +3,7 @@ import { DeveloperUnlockModal } from '@/components/DeveloperUnlockModal';
 import { HorizontalSection } from '@/components/HorizontalSection';
 import { NetflixRibbon } from '@/components/NetflixBrand';
 import { ContinueWatchingCard, POSTER_GAP } from '@/components/NetflixCard';
+import AnimeVideoPlayerModal from '@/components/AnimeVideoPlayerModal';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { useAppUpdates } from '@/hooks/useAppUpdates';
 import { useDownloadManager } from '@/hooks/useDownloadManager';
@@ -292,22 +293,38 @@ export default function ImaxProfileScreen() {
         )}
       </ScrollView>
 
-      {playerState.item && (
-        <VideoPlayerModal
-          visible={playerState.visible}
-          onClose={() => setPlayerState((prev) => ({ ...prev, visible: false }))}
-          mediaType={playerState.item.media_type}
-          contentId={playerState.item.id}
-          season={playerState.season}
-          episode={playerState.episode}
-          title={
-            playerState.item.media_type === 'movie'
-              ? playerState.item.title
-              : playerState.item.name || playerState.item.title
-          }
-          item={playerState.item}
-        />
-      )}
+      {playerState.item &&
+        (playerState.item.anilist_id || playerState.item.mal_id ? (
+          <AnimeVideoPlayerModal
+            visible={playerState.visible}
+            onClose={() => setPlayerState((prev) => ({ ...prev, visible: false }))}
+            mediaType={playerState.item.media_type}
+            contentId={playerState.item.id}
+            season={playerState.season}
+            episode={playerState.episode}
+            title={
+              playerState.item.media_type === 'movie'
+                ? playerState.item.title
+                : playerState.item.name || playerState.item.title
+            }
+            item={playerState.item}
+          />
+        ) : (
+          <VideoPlayerModal
+            visible={playerState.visible}
+            onClose={() => setPlayerState((prev) => ({ ...prev, visible: false }))}
+            mediaType={playerState.item.media_type}
+            contentId={playerState.item.id}
+            season={playerState.season}
+            episode={playerState.episode}
+            title={
+              playerState.item.media_type === 'movie'
+                ? playerState.item.title
+                : playerState.item.name || playerState.item.title
+            }
+            item={playerState.item}
+          />
+        ))}
 
       <DeveloperUnlockModal
         visible={devModalVisible}

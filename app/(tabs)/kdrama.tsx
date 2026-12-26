@@ -1,9 +1,16 @@
 import { ContentItem } from '@/api/getProviders';
 import HeroBanner from '@/components/HeroBanner';
 import { HorizontalSection } from '@/components/HorizontalSection';
+import { LazyNsfwRow } from '@/components/LazyNsfwRow';
 import { NetflixRibbon } from '@/components/NetflixBrand';
+import { NsfwCategoryOption, NSFW_QUICK_CATEGORIES } from '@/components/NsfwCategoryModal';
+import { NsfwFilterBar } from '@/components/NsfwFilterBar';
 import { NsfwFilterBadge } from '@/components/NsfwFilterBadge';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
+import {
+  KDRAMA_NSFW_ROTATING_ROWS,
+  selectDailyNsfwRows,
+} from '@/constants/nsfwCatalog';
 import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { useLibrary } from '@/hooks/useLibrary';
 import {
@@ -13,6 +20,7 @@ import {
   useKoreanMovies,
   useNewKDramaReleases,
   useNsfwCatalog,
+  useNsfwCategoryContent,
   usePersonalizedRecommendations,
   usePopularKDramas,
   useTopKDramasInIndia,
@@ -66,6 +74,12 @@ type KDramaRow =
       kind: 'films';
       key: string;
       title: string;
+    }
+  | {
+      kind: 'nsfw-lazy';
+      key: string;
+      title: string;
+      categoryId: string;
     };
 
 const LazyKDramaCuratedRow = React.memo(function LazyKDramaCuratedRow({
@@ -192,6 +206,14 @@ export default function KDramaScreen() {
 
   const [activeFilter, setActiveFilter] = useState<KDramaFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
+  const [nsfwCategory, setNsfwCategory] = useState<NsfwCategoryOption>(NSFW_QUICK_CATEGORIES[0]);
+  const [nsfwModalVisible, setNsfwModalVisible] = useState(false);
+  const nsfwCategoryQuery = useNsfwCategoryContent(
+    nsfwCategory.id,
+    'kdrama',
+    1,
+    nsfwEnabled && nsfwCategory.id !== 'all'
+  );
   const [playerState, setPlayerState] = useState<{
     visible: boolean;
     item: ContentItem | null;
@@ -296,10 +318,70 @@ export default function KDramaScreen() {
   ]);
 
   const { rows, coreSeenKeys } = useMemo(() => {
+    const excludeSet = new Set(tasteProfile.excludeKeys);
+    const dedupOptions = {
+      rotationSeed,
+      shownSnapshot: sessionShownSnapshot,
+      referenceNowMs: sessionReferenceNowMs,
+      excludeKeys: excludeSet,
+    };
+
     if (isDeveloper && nsfwOnly) {
-      return {
-        rows: [
-          {
+      const nsfwEntries: {
+        row: Extract<KDramaRow, { kind: 'core' }>;
+        rotationStrength?: number;
+      }[] = [];
+
+      if (nsfwCategory.id !== 'all') {
+        nsfwEntries.push({
+          row: {
+            kind: 'core' as const,
+            key: `kdrama-nsfw-cat-${nsfwCategory.id}`,
+            title: `Top in ${nsfwCategory.label}`,
+            data: nsfwCategoryQuery.data ?? [],
+            isLoading: nsfwCategoryQuery.isLoading,
+            isError: nsfwCategoryQuery.isError,
+            showBrandBadges: true,
+            viewAllSection: `nsfw-cat:${nsfwCategory.id}:kdrama`,
+          },
+        });
+      }
+
+      nsfwEntries.push({
+        row: {
+          kind: 'core' as const,
+          key: 'kdrama-nsfw-for-you',
+          title: 'Recommended K-Dramas for You',
+          data: kdramaRecsQuery.data ?? [],
+          isLoading: kdramaRecsQuery.isLoading,
+          isError: kdramaRecsQuery.isError,
+          showBrandBadges: true,
+          viewAllSection: 'nsfw:kdrama:ko-19-popular',
+        },
+        rotationStrength: 3.0,
+      });
+
+      if (
+        tasteProfile.hasSignals &&
+        tasteProfile.kdramaPrimaryAnchor &&
+        (kdramaAnchorQuery.isLoading || (kdramaAnchorQuery.data?.length ?? 0) > 0)
+      ) {
+        nsfwEntries.push({
+          row: {
+            kind: 'core' as const,
+            key: `kdrama-nsfw-anchor-${tasteProfile.kdramaPrimaryAnchor.id}`,
+            title: tasteProfile.kdramaAnchorReason,
+            data: kdramaAnchorQuery.data ?? [],
+            isLoading: kdramaAnchorQuery.isLoading,
+            isError: kdramaAnchorQuery.isError,
+            viewAllSection: `because:${tasteProfile.kdramaPrimaryAnchor.media_type}:${tasteProfile.kdramaPrimaryAnchor.id}`,
+          },
+        });
+      }
+
+      nsfwEntries.push(
+        {
+          row: {
             kind: 'core' as const,
             key: 'kdrama-nsfw-popular',
             title: 'Popular Korean 19+ Cinema',
@@ -309,7 +391,9 @@ export default function KDramaScreen() {
             showBrandBadges: true,
             viewAllSection: 'nsfw:kdrama:ko-19-popular',
           },
-          {
+        },
+        {
+          row: {
             kind: 'core' as const,
             key: 'kdrama-nsfw-romance',
             title: 'Korean 19+ Romance & Drama',
@@ -318,7 +402,9 @@ export default function KDramaScreen() {
             isError: nsfwKoRomance.isError,
             viewAllSection: 'nsfw:kdrama:ko-19-romance',
           },
-          {
+        },
+        {
+          row: {
             kind: 'core' as const,
             key: 'kdrama-nsfw-thriller',
             title: 'Korean 19+ Crime & Thrillers',
@@ -327,7 +413,9 @@ export default function KDramaScreen() {
             isError: nsfwKoThriller.isError,
             viewAllSection: 'nsfw:kdrama:ko-19-thriller',
           },
-          {
+        },
+        {
+          row: {
             kind: 'core' as const,
             key: 'kdrama-nsfw-top',
             title: 'Top Rated Korean 19+ Films',
@@ -336,18 +424,31 @@ export default function KDramaScreen() {
             isError: nsfwKoTop.isError,
             viewAllSection: 'nsfw:kdrama:ko-19-top',
           },
-        ],
-        coreSeenKeys: new Set<string>(),
+        }
+      );
+
+      const allocatedNsfw = allocateFeedSections(nsfwEntries, dedupOptions);
+      const nsfwSeen = new Set<string>();
+      for (const r of allocatedNsfw) {
+        for (const item of r.data) {
+          nsfwSeen.add(contentKey(item));
+        }
+      }
+      const rotatedExtra: KDramaRow[] = selectDailyNsfwRows(
+        KDRAMA_NSFW_ROTATING_ROWS,
+        8,
+        rotationSeed
+      ).map((spec) => ({
+        kind: 'nsfw-lazy' as const,
+        key: `kdrama-nsfw-rot-${spec.id}`,
+        title: spec.title,
+        categoryId: spec.categoryId,
+      }));
+      return {
+        rows: [...(allocatedNsfw as KDramaRow[]), ...rotatedExtra],
+        coreSeenKeys: nsfwSeen,
       };
     }
-
-    const excludeSet = new Set(tasteProfile.excludeKeys);
-    const dedupOptions = {
-      rotationSeed,
-      shownSnapshot: sessionShownSnapshot,
-      referenceNowMs: sessionReferenceNowMs,
-      excludeKeys: excludeSet,
-    };
 
     if (activeFilter === 'films') {
       const filmRows = allocateFeedSections(
@@ -604,6 +705,10 @@ export default function KDramaScreen() {
   }, [
     isDeveloper,
     nsfwOnly,
+    nsfwCategory,
+    nsfwCategoryQuery.data,
+    nsfwCategoryQuery.isLoading,
+    nsfwCategoryQuery.isError,
     nsfwKoPopular.data,
     nsfwKoPopular.isLoading,
     nsfwKoPopular.isError,
@@ -671,6 +776,9 @@ export default function KDramaScreen() {
 
   const heroItem = useMemo(() => {
     if (isDeveloper && nsfwOnly) {
+      if (nsfwCategory.id !== 'all' && nsfwCategoryQuery.data?.[0]) {
+        return nsfwCategoryQuery.data[0];
+      }
       return nsfwKoPopular.data?.[0] ?? nsfwKoRomance.data?.[0] ?? null;
     }
     if (activeFilter === 'films' && koreanMoviesQuery.data?.[0]) {
@@ -683,6 +791,8 @@ export default function KDramaScreen() {
   }, [
     isDeveloper,
     nsfwOnly,
+    nsfwCategory.id,
+    nsfwCategoryQuery.data,
     nsfwKoPopular.data,
     nsfwKoRomance.data,
     activeFilter,
@@ -731,6 +841,22 @@ export default function KDramaScreen() {
             aboveKeys={coreSeenKeys}
             onItemsDisplayed={recordFeedImpressions}
             onViewAll={() => handleViewAll('kdrama-films', item.title)}
+            onContentPress={handleContentPress}
+          />
+        );
+      }
+      if (item.kind === 'nsfw-lazy') {
+        return (
+          <LazyNsfwRow
+            title={item.title}
+            categoryId={item.categoryId}
+            scope="kdrama"
+            rotationSeed={rotationSeed}
+            shownSnapshot={sessionShownSnapshot}
+            referenceNowMs={sessionReferenceNowMs}
+            aboveKeys={coreSeenKeys}
+            onItemsDisplayed={recordFeedImpressions}
+            onViewAll={() => handleViewAll(`nsfw-cat:${item.categoryId}:kdrama`, item.title)}
             onContentPress={handleContentPress}
           />
         );
@@ -785,30 +911,41 @@ export default function KDramaScreen() {
           </Pressable>
         </View>
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.pillRow}
-        >
-          {KDRAMA_FILTERS.map((f) => {
-            const active = f.key === activeFilter;
-            return (
-              <Pressable
-                key={f.key}
-                onPress={() => {
-                  setActiveFilter(f.key);
-                  if (f.genreId) recordCategorySignal(f.genreId);
-                }}
-                style={[styles.pill, active && styles.pillActive]}
-              >
-                <Text style={[styles.pillText, active && styles.pillTextActive]}>
-                  {f.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-          <NsfwFilterBadge />
-        </ScrollView>
+        {isDeveloper && nsfwOnly ? (
+          <NsfwFilterBar
+            scope="kdrama"
+            selectedCategory={nsfwCategory}
+            onSelectCategory={setNsfwCategory}
+            modalVisible={nsfwModalVisible}
+            onOpenModal={() => setNsfwModalVisible(true)}
+            onCloseModal={() => setNsfwModalVisible(false)}
+          />
+        ) : (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.pillRow}
+          >
+            {KDRAMA_FILTERS.map((f) => {
+              const active = f.key === activeFilter;
+              return (
+                <Pressable
+                  key={f.key}
+                  onPress={() => {
+                    setActiveFilter(f.key);
+                    if (f.genreId) recordCategorySignal(f.genreId);
+                  }}
+                  style={[styles.pill, active && styles.pillActive]}
+                >
+                  <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                    {f.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            <NsfwFilterBadge />
+          </ScrollView>
+        )}
       </View>
 
       <FlatList
