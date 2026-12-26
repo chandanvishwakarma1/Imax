@@ -2,20 +2,27 @@ import {
   ContentItem,
   CastMember,
   EpisodeInfo,
+  ImdbRatingResult,
   MovieDetails,
   PersonCreditItem,
   PersonDetails,
   TVSeriesDetails,
   VideoInfo,
   getAllProviderContent,
+  getAnimeClassicEra,
   getAnimeContentByGenre,
+  getAnimeHiddenGems,
   getAnimeMovies,
   getContentByGenre,
   getContentCredits,
   getContentVideos,
   getCriticallyAcclaimed,
   getCuratedCollection,
+  getDiscoverSomethingNew,
+  getHiddenGems,
+  getImdbRating,
   getKDramaContentByGenre,
+  getKDramaHiddenGems,
   getKoreanMovies,
   getMoreProviderContent,
   getMoreSearchResults,
@@ -34,6 +41,7 @@ import {
   getPopularSeries,
   getRecommendationsForItem,
   getSeasonEpisodes,
+  getSectionPage,
   getSimilarContent,
   getSportsContent,
   getTVSeriesDetails,
@@ -42,18 +50,23 @@ import {
   getTopInIndia,
   getTopKDramas,
   getTopKDramasInIndia,
+  getTopRatedAnime,
+  getTopRatedKDramas,
   getTrending,
   getTrendingAnime,
   getTrendingKDramas,
   providers as fetchProviders,
   searchContent,
 } from '@/api/getProviders';
+import { isNsfwFilterEnabled } from '@/utils/contentFilter';
+import { ImpressionEntry } from '@/utils/feedRotation';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 
 const THIRTY_MIN = 1000 * 60 * 30;
+const NSFW_CACHE_SCOPE = isNsfwFilterEnabled() ? 'sfw' : 'all';
 
 export const providerKeys = {
-  all: ['providers'] as const,
+  all: ['providers', NSFW_CACHE_SCOPE] as const,
   lists: () => [...providerKeys.all, 'list'] as const,
   list: (filters: string) => [...providerKeys.lists(), { filters }] as const,
   details: () => [...providerKeys.all, 'detail'] as const,
@@ -61,7 +74,7 @@ export const providerKeys = {
 };
 
 export const contentKeys = {
-  all: ['content'] as const,
+  all: ['content', NSFW_CACHE_SCOPE] as const,
   provider: (providerId: number) => [...contentKeys.all, 'provider', providerId] as const,
   search: (query: string) => [...contentKeys.all, 'search', query] as const,
   trending: () => [...contentKeys.all, 'trending'] as const,
@@ -71,6 +84,8 @@ export const contentKeys = {
     [...contentKeys.tvSeries(seriesId), 'season', seasonNumber] as const,
   credits: (contentId: number, mediaType: string) =>
     [...contentKeys.all, 'credits', contentId, mediaType] as const,
+  imdbRating: (contentId: number, mediaType: string) =>
+    [...contentKeys.all, 'imdbRating', contentId, mediaType] as const,
   similar: (contentId: number, mediaType: string) =>
     [...contentKeys.all, 'similar', contentId, mediaType] as const,
   personDetails: (personId: number) => [...contentKeys.all, 'person', personId] as const,
@@ -141,10 +156,10 @@ export function useSearchContent(query: string) {
   });
 }
 
-export function useTrending(timeWindow: 'day' | 'week' = 'week') {
+export function useTrending(timeWindow: 'day' | 'week' = 'week', page = 1) {
   return useQuery({
-    queryKey: [...contentKeys.trending(), timeWindow],
-    queryFn: () => getTrending(timeWindow),
+    queryKey: [...contentKeys.trending(), timeWindow, page],
+    queryFn: () => getTrending(timeWindow, page),
     staleTime: THIRTY_MIN,
   });
 }
@@ -152,7 +167,7 @@ export function useTrending(timeWindow: 'day' | 'week' = 'week') {
 export function useNetflixTop10() {
   return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'netflix', 'top10'],
-    queryFn: getNetflixTop10,
+    queryFn: () => getNetflixTop10(1),
     staleTime: THIRTY_MIN,
   });
 }
@@ -160,119 +175,159 @@ export function useNetflixTop10() {
 export function useNetflixTop10Series() {
   return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'netflix', 'top10Series'],
-    queryFn: getNetflixTop10Series,
+    queryFn: () => getNetflixTop10Series(1),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function useNewReleases() {
+export function useNewReleases(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'newReleases'],
-    queryFn: getNewReleases,
+    queryKey: [...contentKeys.all, 'newReleases', page],
+    queryFn: () => getNewReleases(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function useTopKDramas() {
+export function useTopKDramas(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'kdrama', 'top10'],
-    queryFn: getTopKDramas,
+    queryKey: [...contentKeys.all, 'kdrama', 'top10', page],
+    queryFn: () => getTopKDramas(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function usePopularSeries() {
+export function usePopularSeries(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'series', 'popular'],
-    queryFn: getPopularSeries,
+    queryKey: [...contentKeys.all, 'series', 'popular', page],
+    queryFn: () => getPopularSeries(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function usePopularMovies() {
+export function usePopularMovies(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'movies', 'popular'],
-    queryFn: getPopularMovies,
+    queryKey: [...contentKeys.all, 'movies', 'popular', page],
+    queryFn: () => getPopularMovies(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function useTopInIndia() {
+export function useTopInIndia(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'india', 'top10'],
-    queryFn: getTopInIndia,
+    queryKey: [...contentKeys.all, 'india', 'top10', page],
+    queryFn: () => getTopInIndia(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function useTopAnime() {
+export function useTopAnime(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'anime', 'top'],
-    queryFn: getTopAnime,
+    queryKey: [...contentKeys.all, 'anime', 'top', page],
+    queryFn: () => getTopAnime(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function useTrendingKDramas() {
+export function useTrendingKDramas(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'kdrama', 'trending'],
-    queryFn: getTrendingKDramas,
+    queryKey: [...contentKeys.all, 'kdrama', 'trending', page],
+    queryFn: () => getTrendingKDramas(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function useNewKDramaReleases() {
+export function useNewKDramaReleases(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'kdrama', 'new'],
-    queryFn: getNewKDramaReleases,
+    queryKey: [...contentKeys.all, 'kdrama', 'new', page],
+    queryFn: () => getNewKDramaReleases(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function usePopularKDramas() {
+export function usePopularKDramas(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'kdrama', 'popular'],
-    queryFn: getPopularKDramas,
+    queryKey: [...contentKeys.all, 'kdrama', 'popular', page],
+    queryFn: () => getPopularKDramas(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function useTopKDramasInIndia() {
+export function useTopKDramasInIndia(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'kdrama', 'india'],
-    queryFn: getTopKDramasInIndia,
+    queryKey: [...contentKeys.all, 'kdrama', 'india', page],
+    queryFn: () => getTopKDramasInIndia(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function useTrendingAnime() {
+export function useTopRatedKDramas(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'anime', 'trending'],
-    queryFn: getTrendingAnime,
+    queryKey: [...contentKeys.all, 'kdrama', 'topRated', page],
+    queryFn: () => getTopRatedKDramas(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function useNewAnimeReleases() {
+export function useKDramaHiddenGems(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'anime', 'new'],
-    queryFn: getNewAnimeReleases,
+    queryKey: [...contentKeys.all, 'kdrama', 'hiddenGems', page],
+    queryFn: () => getKDramaHiddenGems(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function usePopularAnime() {
+export function useTrendingAnime(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'anime', 'popular'],
-    queryFn: getPopularAnime,
+    queryKey: [...contentKeys.all, 'anime', 'trending', page],
+    queryFn: () => getTrendingAnime(page),
     staleTime: THIRTY_MIN,
   });
 }
 
-export function useTopAnimeInIndia() {
+export function useNewAnimeReleases(page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'anime', 'india'],
-    queryFn: getTopAnimeInIndia,
+    queryKey: [...contentKeys.all, 'anime', 'new', page],
+    queryFn: () => getNewAnimeReleases(page),
+    staleTime: THIRTY_MIN,
+  });
+}
+
+export function usePopularAnime(page = 1) {
+  return useQuery<ContentItem[]>({
+    queryKey: [...contentKeys.all, 'anime', 'popular', page],
+    queryFn: () => getPopularAnime(page),
+    staleTime: THIRTY_MIN,
+  });
+}
+
+export function useTopAnimeInIndia(page = 1) {
+  return useQuery<ContentItem[]>({
+    queryKey: [...contentKeys.all, 'anime', 'india', page],
+    queryFn: () => getTopAnimeInIndia(page),
+    staleTime: THIRTY_MIN,
+  });
+}
+
+export function useTopRatedAnime(page = 1) {
+  return useQuery<ContentItem[]>({
+    queryKey: [...contentKeys.all, 'anime', 'topRated', page],
+    queryFn: () => getTopRatedAnime(page),
+    staleTime: THIRTY_MIN,
+  });
+}
+
+export function useAnimeHiddenGems(page = 1) {
+  return useQuery<ContentItem[]>({
+    queryKey: [...contentKeys.all, 'anime', 'hiddenGems', page],
+    queryFn: () => getAnimeHiddenGems(page),
+    staleTime: THIRTY_MIN,
+  });
+}
+
+export function useAnimeClassicEra(page = 1) {
+  return useQuery<ContentItem[]>({
+    queryKey: [...contentKeys.all, 'anime', 'classicEra', page],
+    queryFn: () => getAnimeClassicEra(page),
     staleTime: THIRTY_MIN,
   });
 }
@@ -292,6 +347,19 @@ export function useTVSeriesDetails(seriesId: number) {
     queryFn: () => getTVSeriesDetails(seriesId),
     staleTime: THIRTY_MIN,
     enabled: seriesId > 0,
+  });
+}
+
+export function useImdbRating(
+  contentId: number,
+  mediaType: 'movie' | 'tv',
+  knownImdbId?: string | null
+) {
+  return useQuery<ImdbRatingResult | null>({
+    queryKey: contentKeys.imdbRating(contentId, mediaType),
+    queryFn: () => getImdbRating(contentId, mediaType, knownImdbId),
+    staleTime: 1000 * 60 * 60 * 6,
+    enabled: contentId > 0,
   });
 }
 
@@ -325,18 +393,19 @@ export function useSimilarContent(contentId: number, mediaType: 'movie' | 'tv') 
 export function useContentByGenre(
   genreId: number,
   mediaFilter: 'all' | 'movie' | 'tv' = 'all',
-  enabled = true
+  enabled = true,
+  page = 1
 ) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'genre', genreId, mediaFilter],
+    queryKey: [...contentKeys.all, 'genre', genreId, mediaFilter, page],
     queryFn: async () => {
       if (mediaFilter === 'movie' || mediaFilter === 'tv') {
-        return getContentByGenre(genreId, mediaFilter);
+        return getContentByGenre(genreId, mediaFilter, page);
       }
 
       const [movieResult, tvResult] = await Promise.allSettled([
-        getContentByGenre(genreId, 'movie'),
-        getContentByGenre(genreId, 'tv'),
+        getContentByGenre(genreId, 'movie', page),
+        getContentByGenre(genreId, 'tv', page),
       ]);
 
       if (movieResult.status === 'rejected' && tvResult.status === 'rejected') {
@@ -349,44 +418,44 @@ export function useContentByGenre(
 
       return Array.from(
         new Map(items.map((item) => [`${item.media_type}-${item.id}`, item])).values()
-      ).slice(0, 12);
+      ).slice(0, 15);
     },
     staleTime: THIRTY_MIN,
     enabled: enabled && genreId > 0,
   });
 }
 
-export function useSportsContent(enabled = true) {
+export function useSportsContent(enabled = true, page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'sports'],
-    queryFn: getSportsContent,
+    queryKey: [...contentKeys.all, 'sports', page],
+    queryFn: () => getSportsContent(page),
     staleTime: THIRTY_MIN,
     enabled,
   });
 }
 
-export function useKDramaContentByGenre(genreId: number, enabled = true) {
+export function useKDramaContentByGenre(genreId: number, enabled = true, page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'kdrama', 'genre', genreId],
-    queryFn: () => getKDramaContentByGenre(genreId),
+    queryKey: [...contentKeys.all, 'kdrama', 'genre', genreId, page],
+    queryFn: () => getKDramaContentByGenre(genreId, page),
     staleTime: THIRTY_MIN,
     enabled: enabled && genreId > 0,
   });
 }
 
-export function useAnimeContentByGenre(genreId: number, enabled = true) {
+export function useAnimeContentByGenre(genreId: number, enabled = true, page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'anime', 'genre', genreId],
-    queryFn: () => getAnimeContentByGenre(genreId),
+    queryKey: [...contentKeys.all, 'anime', 'genre', genreId, page],
+    queryFn: () => getAnimeContentByGenre(genreId, page),
     staleTime: THIRTY_MIN,
     enabled: enabled && genreId > 0,
   });
 }
 
-export function useAnimeMovies(enabled = true) {
+export function useAnimeMovies(enabled = true, page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'anime', 'movies'],
-    queryFn: getAnimeMovies,
+    queryKey: [...contentKeys.all, 'anime', 'movies', page],
+    queryFn: () => getAnimeMovies(page),
     staleTime: THIRTY_MIN,
     enabled,
   });
@@ -403,11 +472,39 @@ export function useContentVideos(contentId: number, mediaType: 'movie' | 'tv') {
 
 export function useCriticallyAcclaimed(
   mediaFilter: 'all' | 'movie' | 'tv' = 'all',
-  enabled = true
+  enabled = true,
+  page = 1
 ) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'criticallyAcclaimed', mediaFilter],
-    queryFn: () => getCriticallyAcclaimed(mediaFilter),
+    queryKey: [...contentKeys.all, 'criticallyAcclaimed', mediaFilter, page],
+    queryFn: () => getCriticallyAcclaimed(mediaFilter, page),
+    staleTime: THIRTY_MIN,
+    enabled,
+  });
+}
+
+export function useHiddenGems(
+  mediaFilter: 'all' | 'movie' | 'tv' = 'all',
+  enabled = true,
+  page = 1
+) {
+  return useQuery<ContentItem[]>({
+    queryKey: [...contentKeys.all, 'hiddenGems', mediaFilter, page],
+    queryFn: () => getHiddenGems(mediaFilter, page),
+    staleTime: THIRTY_MIN,
+    enabled,
+  });
+}
+
+export function useDiscoverSomethingNew(
+  excludedGenres: number[] = [],
+  mediaFilter: 'all' | 'movie' | 'tv' = 'all',
+  enabled = true,
+  page = 1
+) {
+  return useQuery<ContentItem[]>({
+    queryKey: [...contentKeys.all, 'discoverNew', excludedGenres.slice(0, 2).join(','), mediaFilter, page],
+    queryFn: () => getDiscoverSomethingNew({ excludedGenres, mediaFilter, page }),
     staleTime: THIRTY_MIN,
     enabled,
   });
@@ -418,22 +515,42 @@ export function useCuratedCollection(
   movieGenres: string,
   tvGenres: string,
   mediaFilter: 'all' | 'movie' | 'tv' = 'all',
-  enabled = true
+  enabled = true,
+  page = 1
 ) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'curated', keyName, mediaFilter],
-    queryFn: () => getCuratedCollection(movieGenres, tvGenres, mediaFilter),
+    queryKey: [...contentKeys.all, 'curated', keyName, mediaFilter, page],
+    queryFn: () => getCuratedCollection(movieGenres, tvGenres, mediaFilter, page),
     staleTime: THIRTY_MIN,
     enabled,
   });
 }
 
-export function useKoreanMovies(enabled = true) {
+export function useKoreanMovies(enabled = true, page = 1) {
   return useQuery<ContentItem[]>({
-    queryKey: [...contentKeys.all, 'kdrama', 'movies'],
-    queryFn: getKoreanMovies,
+    queryKey: [...contentKeys.all, 'kdrama', 'movies', page],
+    queryFn: () => getKoreanMovies(page),
     staleTime: THIRTY_MIN,
     enabled,
+  });
+}
+
+export function useInfiniteSectionContent(sectionType: string) {
+  return useInfiniteQuery({
+    queryKey: [...contentKeys.all, 'viewAll', sectionType],
+    queryFn: async ({ pageParam = 1 }) => {
+      const result = await getSectionPage(sectionType, pageParam);
+      return {
+        items: result.items,
+        currentPage: pageParam,
+        hasMore: result.hasMore,
+      };
+    },
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore ? lastPage.currentPage + 1 : undefined,
+    initialPageParam: 1,
+    enabled: sectionType.trim().length > 0,
+    staleTime: THIRTY_MIN,
   });
 }
 
@@ -476,33 +593,54 @@ export function useAnchorRecommendations(
 export function usePersonalizedRecommendations({
   anchorItems,
   favoriteGenres,
+  genreWeights = {},
+  topGenrePairs = [],
+  dislikedGenreWeights = {},
   preferredLanguages = [],
   tvRatio = 0.5,
   preferredMinYear,
+  preferredEraYear,
+  avgPreferredVote,
+  avgPreferredPopularity,
   recentSearchQueries = [],
   excludeKeys,
   viewedKeys = [],
+  shownHistory = {},
+  rotationSeed = 1,
+  referenceNowMs = 0,
   mediaFilter = 'all',
   scope = 'all',
   enabled = true,
 }: {
   anchorItems: ContentItem[];
   favoriteGenres: number[];
+  genreWeights?: Record<number, number>;
+  topGenrePairs?: [number, number][];
+  dislikedGenreWeights?: Record<number, number>;
   preferredLanguages?: string[];
   tvRatio?: number;
   preferredMinYear?: number;
+  preferredEraYear?: number;
+  avgPreferredVote?: number;
+  avgPreferredPopularity?: number;
   recentSearchQueries?: string[];
   excludeKeys: string[];
   viewedKeys?: string[];
+  shownHistory?: Record<string, ImpressionEntry>;
+  rotationSeed?: number;
+  referenceNowMs?: number;
   mediaFilter?: 'all' | 'movie' | 'tv';
   scope?: 'all' | 'kdrama' | 'anime';
   enabled?: boolean;
 }) {
   const anchorKey = anchorItems.map((a) => `${a.media_type}:${a.id}`).join(',');
   const genreKey = favoriteGenres.join(',');
+  const pairKey = topGenrePairs.map((p) => `${p[0]}-${p[1]}`).join(',');
+  const negKey = Object.keys(dislikedGenreWeights).sort().join(',');
   const langKey = preferredLanguages.join(',');
   const searchKey = recentSearchQueries.join('|');
   const ratioBucket = Math.round(tvRatio * 10);
+  const voteBucket = avgPreferredVote ? Math.round(avgPreferredVote * 2) : 'any';
 
   return useQuery<ContentItem[]>({
     queryKey: [
@@ -511,22 +649,36 @@ export function usePersonalizedRecommendations({
       scope,
       anchorKey,
       genreKey,
+      pairKey,
+      negKey,
       langKey,
       ratioBucket,
       preferredMinYear ?? 'any',
+      preferredEraYear ?? 'any',
+      voteBucket,
       searchKey,
+      rotationSeed,
       mediaFilter,
     ],
     queryFn: () =>
       getPersonalizedRecommendations({
         anchorItems,
         favoriteGenres,
+        genreWeights,
+        topGenrePairs,
+        dislikedGenreWeights,
         preferredLanguages,
         tvRatio,
         preferredMinYear,
+        preferredEraYear,
+        avgPreferredVote,
+        avgPreferredPopularity,
         recentSearchQueries,
         excludeKeys,
         viewedKeys,
+        shownHistory,
+        rotationSeed,
+        referenceNowMs,
         mediaFilter,
         scope,
       }),

@@ -1,17 +1,11 @@
 import { ContentItem, getImageUrl } from '@/api/getProviders';
 import { useLibrary } from '@/hooks/useLibrary';
-import {
-  useNetflixTop10,
-  useNewReleases,
-  usePopularMovies,
-  usePopularSeries,
-  useTopInIndia,
-  useTopKDramas,
-} from '@/hooks/useProviders';
+import { useInfiniteSectionContent } from '@/hooks/useProviders';
+import { deduplicateItems } from '@/utils/feedRotation';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Check, Plus } from 'lucide-react-native';
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
@@ -80,88 +74,53 @@ const ContentCard = React.memo(function ContentCard({
   );
 });
 
+const SECTION_TITLES: Record<string, string> = {
+  'netflix-top10': 'Top 10 Movies Today',
+  'netflix-top10-series': 'Top 10 TV Shows Today',
+  'trending-today': 'Trending Today',
+  'trending-week': 'Popular This Week',
+  'new-releases': 'Recently Released',
+  'hidden-gems': 'Hidden Gems',
+  'discover-new': 'Discover Something New',
+  kdrama: 'Popular K-Dramas',
+  'kdrama-trending': 'Trending K-Dramas',
+  'kdrama-hidden-gems': 'Hidden Gems from Korea',
+  'anime-popular': 'Popular Anime Series',
+  'anime-trending': 'Trending Anime',
+  'anime-hidden-gems': 'Hidden Anime Gems',
+  'popular-series': 'Popular TV Shows',
+  'popular-movies': 'Popular Movies',
+  'top-india': 'Top 10 in India',
+};
+
 export default function ViewAll() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { isInMyList, toggleMyList } = useLibrary();
+  const { isInMyList, toggleMyList, recordView } = useLibrary();
   const { section } = useLocalSearchParams();
-  const sectionType = section as string;
+  const sectionType = (section as string) || 'trending-week';
+  const title = SECTION_TITLES[sectionType] || 'Discover Titles';
 
-  const { data: netflixData, isLoading: netflixLoading, isError: netflixError } = useNetflixTop10();
-  const { data: releasesData, isLoading: releasesLoading, isError: releasesError } = useNewReleases();
-  const { data: kdramaData, isLoading: kdramaLoading, isError: kdramaError } = useTopKDramas();
-  const { data: seriesData, isLoading: seriesLoading, isError: seriesError } = usePopularSeries();
-  const { data: moviesData, isLoading: moviesLoading, isError: moviesError } = usePopularMovies();
-  const { data: indiaData, isLoading: indiaLoading, isError: indiaError } = useTopInIndia();
+  const {
+    data: pagesData,
+    isLoading,
+    isError,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+    refetch,
+  } = useInfiniteSectionContent(sectionType);
 
-  const { title, data, isLoading, isError } = useMemo(() => {
-    switch (sectionType) {
-      case 'netflix-top10':
-        return {
-          title: 'Top 10 Movies Today',
-          data: netflixData || [],
-          isLoading: netflixLoading,
-          isError: netflixError,
-        };
-      case 'new-releases':
-        return {
-          title: 'New on IMAX',
-          data: releasesData || [],
-          isLoading: releasesLoading,
-          isError: releasesError,
-        };
-      case 'kdrama':
-        return {
-          title: 'Top K-Dramas',
-          data: kdramaData || [],
-          isLoading: kdramaLoading,
-          isError: kdramaError,
-        };
-      case 'popular-series':
-        return {
-          title: 'Binge-Worthy TV Series',
-          data: seriesData || [],
-          isLoading: seriesLoading,
-          isError: seriesError,
-        };
-      case 'popular-movies':
-        return {
-          title: 'Blockbuster Movies',
-          data: moviesData || [],
-          isLoading: moviesLoading,
-          isError: moviesError,
-        };
-      case 'top-india':
-        return {
-          title: 'Top 10 in India',
-          data: indiaData || [],
-          isLoading: indiaLoading,
-          isError: indiaError,
-        };
-      default:
-        return { title: 'Titles', data: [] as ContentItem[], isLoading: false, isError: true };
+  const data = useMemo(() => {
+    const flattened = pagesData?.pages.flatMap((page) => page.items) ?? [];
+    return deduplicateItems(flattened);
+  }, [pagesData]);
+
+  const handleLoadMore = useCallback(() => {
+    if (hasNextPage && !isFetchingNextPage) {
+      void fetchNextPage();
     }
-  }, [
-    sectionType,
-    netflixData,
-    releasesData,
-    kdramaData,
-    seriesData,
-    moviesData,
-    indiaData,
-    netflixLoading,
-    releasesLoading,
-    kdramaLoading,
-    seriesLoading,
-    moviesLoading,
-    indiaLoading,
-    netflixError,
-    releasesError,
-    kdramaError,
-    seriesError,
-    moviesError,
-    indiaError,
-  ]);
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   if (isLoading) {
     return (
@@ -171,13 +130,18 @@ export default function ViewAll() {
     );
   }
 
-  if (isError) {
+  if (isError && data.length === 0) {
     return (
       <View style={styles.centerContainer}>
         <Text style={styles.errorText}>Failed to load content</Text>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
-          <Text style={styles.backButtonText}>Go Back</Text>
-        </Pressable>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Pressable onPress={() => void refetch()} style={styles.backButton}>
+            <Text style={styles.backButtonText}>Retry</Text>
+          </Pressable>
+          <Pressable onPress={() => router.back()} style={[styles.backButton, { backgroundColor: '#262626' }]}>
+            <Text style={styles.backButtonText}>Go Back</Text>
+          </Pressable>
+        </View>
       </View>
     );
   }
@@ -201,12 +165,13 @@ export default function ViewAll() {
             item={item}
             inMyList={isInMyList(item.id, item.media_type)}
             onToggleMyList={toggleMyList}
-            onPress={() =>
+            onPress={() => {
+              recordView(item);
               router.push({
                 pathname: '/ContentDetail',
                 params: { content: JSON.stringify(item) },
-              })
-            }
+              });
+            }}
           />
         )}
         keyExtractor={(item) => `viewall-${item.media_type}-${item.id}`}
@@ -214,7 +179,16 @@ export default function ViewAll() {
         contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 28 }]}
         columnWrapperStyle={styles.columnWrapper}
         showsVerticalScrollIndicator={false}
+        onEndReached={handleLoadMore}
+        onEndReachedThreshold={0.5}
         removeClippedSubviews
+        ListFooterComponent={
+          isFetchingNextPage ? (
+            <View style={{ paddingVertical: 18 }}>
+              <ActivityIndicator size="small" color="#E50914" />
+            </View>
+          ) : undefined
+        }
         ListEmptyComponent={
           <View style={styles.centerContainer}>
             <Text style={styles.emptyText}>No content found</Text>

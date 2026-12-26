@@ -2,22 +2,33 @@ import { ContentItem } from '@/api/getProviders';
 import HeroBanner from '@/components/HeroBanner';
 import { HorizontalSection } from '@/components/HorizontalSection';
 import { NetflixRibbon } from '@/components/NetflixBrand';
+import { NsfwFilterBadge } from '@/components/NsfwFilterBadge';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { useLibrary } from '@/hooks/useLibrary';
 import {
   useAnchorRecommendations,
+  useAnimeClassicEra,
   useAnimeContentByGenre,
+  useAnimeHiddenGems,
   useAnimeMovies,
   useNewAnimeReleases,
   usePersonalizedRecommendations,
   usePopularAnime,
   useTopAnimeInIndia,
+  useTopRatedAnime,
   useTrendingAnime,
 } from '@/hooks/useProviders';
+import {
+  allocateFeedSections,
+  contentKey,
+  getRotatedPage,
+  ImpressionEntry,
+  prioritizeAndRotateItems,
+} from '@/utils/feedRotation';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Search } from 'lucide-react-native';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -50,6 +61,7 @@ type AnimeRow =
       isError: boolean;
       showNumbers?: boolean;
       showBrandBadges?: boolean;
+      viewAllSection?: string;
     }
   | {
       kind: 'genre';
@@ -66,17 +78,44 @@ type AnimeRow =
 const LazyAnimeCuratedRow = React.memo(function LazyAnimeCuratedRow({
   title,
   genreId,
+  rotationSeed,
+  shownSnapshot,
+  referenceNowMs,
+  aboveKeys,
+  onItemsDisplayed,
   onContentPress,
 }: {
   title: string;
   genreId: number;
+  rotationSeed: number;
+  shownSnapshot: Record<string, ImpressionEntry>;
+  referenceNowMs: number;
+  aboveKeys: Set<string>;
+  onItemsDisplayed: (items: ContentItem[]) => void;
   onContentPress: (item: ContentItem) => void;
 }) {
-  const { data = [], isLoading, isError } = useAnimeContentByGenre(genreId, true);
+  const page = getRotatedPage(`anime-genre-${genreId}`, rotationSeed, 3);
+  const { data = [], isLoading, isError } = useAnimeContentByGenre(genreId, true, page);
+
+  const displayData = useMemo(() => {
+    const rotated = prioritizeAndRotateItems(data, {
+      rowKey: `anime-curated-${genreId}`,
+      rotationSeed,
+      shownSnapshot,
+      referenceNowMs,
+    });
+    const unseen = rotated.filter((item) => !aboveKeys.has(contentKey(item)));
+    return (unseen.length >= 6 ? unseen : rotated).slice(0, 14);
+  }, [data, genreId, rotationSeed, shownSnapshot, referenceNowMs, aboveKeys]);
+
+  useEffect(() => {
+    if (displayData.length > 0) onItemsDisplayed(displayData);
+  }, [displayData, onItemsDisplayed]);
+
   return (
     <HorizontalSection
       title={title}
-      data={data}
+      data={displayData}
       isLoading={isLoading}
       isError={isError}
       onContentPress={onContentPress}
@@ -86,16 +125,43 @@ const LazyAnimeCuratedRow = React.memo(function LazyAnimeCuratedRow({
 
 const LazyAnimeFilmsRow = React.memo(function LazyAnimeFilmsRow({
   title,
+  rotationSeed,
+  shownSnapshot,
+  referenceNowMs,
+  aboveKeys,
+  onItemsDisplayed,
   onContentPress,
 }: {
   title: string;
+  rotationSeed: number;
+  shownSnapshot: Record<string, ImpressionEntry>;
+  referenceNowMs: number;
+  aboveKeys: Set<string>;
+  onItemsDisplayed: (items: ContentItem[]) => void;
   onContentPress: (item: ContentItem) => void;
 }) {
-  const { data = [], isLoading, isError } = useAnimeMovies(true);
+  const page = getRotatedPage('anime-films', rotationSeed, 3);
+  const { data = [], isLoading, isError } = useAnimeMovies(true, page);
+
+  const displayData = useMemo(() => {
+    const rotated = prioritizeAndRotateItems(data, {
+      rowKey: 'anime-feature-films',
+      rotationSeed,
+      shownSnapshot,
+      referenceNowMs,
+    });
+    const unseen = rotated.filter((item) => !aboveKeys.has(contentKey(item)));
+    return (unseen.length >= 6 ? unseen : rotated).slice(0, 14);
+  }, [data, rotationSeed, shownSnapshot, referenceNowMs, aboveKeys]);
+
+  useEffect(() => {
+    if (displayData.length > 0) onItemsDisplayed(displayData);
+  }, [displayData, onItemsDisplayed]);
+
   return (
     <HorizontalSection
       title={title}
-      data={data}
+      data={displayData}
       isLoading={isLoading}
       isError={isError}
       showBrandBadges
@@ -107,7 +173,17 @@ const LazyAnimeFilmsRow = React.memo(function LazyAnimeFilmsRow({
 export default function AnimeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { tasteProfile, recordWatch, recordView } = useLibrary();
+  const {
+    tasteProfile,
+    rotationSeed,
+    sessionShownSnapshot,
+    sessionReferenceNowMs,
+    bumpRotationSession,
+    recordFeedImpressions,
+    recordWatch,
+    recordView,
+    recordCategorySignal,
+  } = useLibrary();
 
   const [activeFilter, setActiveFilter] = useState<AnimeFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
@@ -116,22 +192,41 @@ export default function AnimeScreen() {
     item: ContentItem | null;
   }>({ visible: false, item: null });
 
-  const trendingQuery = useTrendingAnime();
-  const newReleasesQuery = useNewAnimeReleases();
-  const popularQuery = usePopularAnime();
-  const topIndiaQuery = useTopAnimeInIndia();
-  const animeMoviesQuery = useAnimeMovies(activeFilter === 'films');
+  const newPage = getRotatedPage('anime-new', rotationSeed, 2);
+  const popularPage = getRotatedPage('anime-popular', rotationSeed, 4);
+  const indiaPage = getRotatedPage('anime-india', rotationSeed, 2);
+  const ratedPage = getRotatedPage('anime-rated', rotationSeed, 3);
+  const gemsPage = getRotatedPage('anime-gems', rotationSeed, 3);
+  const classicPage = getRotatedPage('anime-classics', rotationSeed, 3);
+
+  const trendingQuery = useTrendingAnime(1);
+  const newReleasesQuery = useNewAnimeReleases(newPage);
+  const popularQuery = usePopularAnime(popularPage);
+  const topIndiaQuery = useTopAnimeInIndia(indiaPage);
+  const topRatedQuery = useTopRatedAnime(ratedPage);
+  const hiddenGemsQuery = useAnimeHiddenGems(gemsPage);
+  const classicEraQuery = useAnimeClassicEra(classicPage);
+  const animeMoviesQuery = useAnimeMovies(activeFilter === 'films', 1);
   const animeRecsQuery = usePersonalizedRecommendations({
     anchorItems: tasteProfile.animeAnchorItems,
-    favoriteGenres: tasteProfile.favoriteGenres,
-    preferredLanguages: tasteProfile.preferredLanguages,
-    tvRatio: tasteProfile.tvRatio,
-    preferredMinYear: tasteProfile.preferredMinYear,
+    favoriteGenres: tasteProfile.animeSignals.favoriteGenres,
+    genreWeights: tasteProfile.animeSignals.genreWeights,
+    topGenrePairs: tasteProfile.animeSignals.topGenrePairs,
+    dislikedGenreWeights: tasteProfile.animeSignals.dislikedGenreWeights,
+    preferredLanguages: tasteProfile.animeSignals.preferredLanguages,
+    tvRatio: tasteProfile.animeSignals.tvRatio,
+    preferredMinYear: tasteProfile.animeSignals.preferredMinYear,
+    preferredEraYear: tasteProfile.animeSignals.preferredEraYear,
+    avgPreferredVote: tasteProfile.animeSignals.avgPreferredVote,
+    avgPreferredPopularity: tasteProfile.animeSignals.avgPreferredPopularity,
     recentSearchQueries: tasteProfile.recentSearchQueries,
     excludeKeys: tasteProfile.excludeKeys,
     viewedKeys: tasteProfile.viewedKeys,
+    shownHistory: sessionShownSnapshot,
+    rotationSeed,
+    referenceNowMs: sessionReferenceNowMs,
     scope: 'anime',
-    enabled: tasteProfile.hasSignals,
+    enabled: true,
   });
   const animeAnchorQuery = useAnchorRecommendations(
     tasteProfile.animePrimaryAnchor,
@@ -167,168 +262,307 @@ export default function AnimeScreen() {
     [recordWatch]
   );
 
+  const handleViewAll = useCallback(
+    (section: string) => {
+      router.push({
+        pathname: '/ViewAll',
+        params: { section },
+      });
+    },
+    [router]
+  );
+
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
+    bumpRotationSession();
     await Promise.allSettled([
+      animeRecsQuery.refetch(),
       trendingQuery.refetch(),
       newReleasesQuery.refetch(),
+      hiddenGemsQuery.refetch(),
+      topRatedQuery.refetch(),
+      classicEraQuery.refetch(),
       popularQuery.refetch(),
       topIndiaQuery.refetch(),
     ]);
     setRefreshing(false);
-  }, [trendingQuery, newReleasesQuery, popularQuery, topIndiaQuery]);
+  }, [
+    bumpRotationSession,
+    animeRecsQuery,
+    trendingQuery,
+    newReleasesQuery,
+    hiddenGemsQuery,
+    topRatedQuery,
+    classicEraQuery,
+    popularQuery,
+    topIndiaQuery,
+  ]);
 
-  const rows = useMemo<AnimeRow[]>(() => {
+  const { rows, coreSeenKeys } = useMemo(() => {
+    const excludeSet = new Set(tasteProfile.excludeKeys);
+    const dedupOptions = {
+      rotationSeed,
+      shownSnapshot: sessionShownSnapshot,
+      referenceNowMs: sessionReferenceNowMs,
+      excludeKeys: excludeSet,
+    };
+
     if (activeFilter === 'films') {
-      return [
-        {
-          kind: 'core',
-          key: 'anime-films-focus',
-          title: 'Popular Anime Feature Films',
-          data: animeMoviesQuery.data ?? [],
-          isLoading: animeMoviesQuery.isLoading,
-          isError: animeMoviesQuery.isError,
-          showBrandBadges: true,
-        },
-        {
-          kind: 'core',
-          key: 'anime-top10',
-          title: 'Top 10 Anime This Week',
-          data: trendingQuery.data ?? [],
-          isLoading: trendingQuery.isLoading,
-          isError: trendingQuery.isError,
-          showNumbers: true,
-        },
-      ];
+      const filmRows = allocateFeedSections(
+        [
+          {
+            row: {
+              kind: 'core' as const,
+              key: 'anime-films-focus',
+              title: 'Popular Anime Feature Films',
+              data: animeMoviesQuery.data ?? [],
+              isLoading: animeMoviesQuery.isLoading,
+              isError: animeMoviesQuery.isError,
+              showBrandBadges: true,
+            },
+          },
+          {
+            row: {
+              kind: 'core' as const,
+              key: 'anime-top10',
+              title: 'Top 10 Anime This Week',
+              data: trendingQuery.data ?? [],
+              isLoading: trendingQuery.isLoading,
+              isError: trendingQuery.isError,
+              showNumbers: true,
+              viewAllSection: 'anime-trending',
+            },
+            showNumbers: true,
+            preserveRankOrder: true,
+            minItems: 10,
+            maxItems: 10,
+          },
+        ],
+        dedupOptions
+      );
+      return { rows: filmRows as AnimeRow[], coreSeenKeys: new Set<string>() };
     }
 
     if (selectedFilterMeta?.genreId) {
-      return [
-        {
-          kind: 'core',
-          key: `anime-filter-${activeFilter}`,
-          title: `${selectedFilterMeta.label} Anime`,
-          data: selectedGenreQuery.data ?? [],
-          isLoading: selectedGenreQuery.isLoading,
-          isError: selectedGenreQuery.isError,
-          showBrandBadges: true,
-        },
-        {
-          kind: 'core',
-          key: 'anime-top10',
-          title: 'Top 10 Anime This Week',
-          data: trendingQuery.data ?? [],
-          isLoading: trendingQuery.isLoading,
-          isError: trendingQuery.isError,
-          showNumbers: true,
-        },
-        {
-          kind: 'core',
-          key: 'anime-popular',
-          title: 'Fan Favorites',
-          data: popularQuery.data ?? [],
-          isLoading: popularQuery.isLoading,
-          isError: popularQuery.isError,
-        },
-      ];
+      const filterRows = allocateFeedSections(
+        [
+          {
+            row: {
+              kind: 'core' as const,
+              key: `anime-filter-${activeFilter}`,
+              title: `${selectedFilterMeta.label} Anime`,
+              data: selectedGenreQuery.data ?? [],
+              isLoading: selectedGenreQuery.isLoading,
+              isError: selectedGenreQuery.isError,
+              showBrandBadges: true,
+            },
+          },
+          {
+            row: {
+              kind: 'core' as const,
+              key: 'anime-top10',
+              title: 'Top 10 Anime This Week',
+              data: trendingQuery.data ?? [],
+              isLoading: trendingQuery.isLoading,
+              isError: trendingQuery.isError,
+              showNumbers: true,
+              viewAllSection: 'anime-trending',
+            },
+            showNumbers: true,
+            preserveRankOrder: true,
+            minItems: 10,
+            maxItems: 10,
+          },
+          {
+            row: {
+              kind: 'core' as const,
+              key: 'anime-popular',
+              title: 'Fan Favorites',
+              data: popularQuery.data ?? [],
+              isLoading: popularQuery.isLoading,
+              isError: popularQuery.isError,
+              viewAllSection: 'anime-popular',
+            },
+          },
+        ],
+        dedupOptions
+      );
+      return { rows: filterRows as AnimeRow[], coreSeenKeys: new Set<string>() };
     }
 
-    const baseRows: AnimeRow[] = [];
+    const coreEntries: {
+      row: Extract<AnimeRow, { kind: 'core' }>;
+      showNumbers?: boolean;
+      preserveRankOrder?: boolean;
+      rotationStrength?: number;
+      minItems?: number;
+      maxItems?: number;
+    }[] = [
+      {
+        row: {
+          kind: 'core',
+          key: 'anime-for-you',
+          title: 'Recommended Anime for You',
+          data: animeRecsQuery.data ?? [],
+          isLoading: animeRecsQuery.isLoading,
+          isError: animeRecsQuery.isError,
+          showBrandBadges: true,
+        },
+        rotationStrength: 3.0,
+      },
+    ];
 
-    if (tasteProfile.hasSignals) {
-      baseRows.push({
-        kind: 'core',
-        key: 'anime-for-you',
-        title: 'Top Anime Picks for You',
-        data: animeRecsQuery.data ?? [],
-        isLoading: animeRecsQuery.isLoading,
-        isError: animeRecsQuery.isError,
-        showBrandBadges: true,
-      });
-
-      if (
-        tasteProfile.animePrimaryAnchor &&
-        (animeAnchorQuery.isLoading || (animeAnchorQuery.data?.length ?? 0) > 0)
-      ) {
-        baseRows.push({
+    if (
+      tasteProfile.hasSignals &&
+      tasteProfile.animePrimaryAnchor &&
+      (animeAnchorQuery.isLoading || (animeAnchorQuery.data?.length ?? 0) > 0)
+    ) {
+      coreEntries.push({
+        row: {
           kind: 'core',
           key: `anime-anchor-${tasteProfile.animePrimaryAnchor.id}`,
           title: tasteProfile.animeAnchorReason,
           data: animeAnchorQuery.data ?? [],
           isLoading: animeAnchorQuery.isLoading,
           isError: animeAnchorQuery.isError,
-        });
+        },
+      });
+    }
+
+    coreEntries.push(
+      {
+        row: {
+          kind: 'core',
+          key: 'anime-top10',
+          title: 'Top 10 Anime This Week',
+          data: trendingQuery.data ?? [],
+          isLoading: trendingQuery.isLoading,
+          isError: trendingQuery.isError,
+          showNumbers: true,
+          viewAllSection: 'anime-trending',
+        },
+        showNumbers: true,
+        preserveRankOrder: true,
+        minItems: 10,
+        maxItems: 10,
+      },
+      {
+        row: {
+          kind: 'core',
+          key: 'anime-new',
+          title: 'New Anime Episodes',
+          data: newReleasesQuery.data ?? [],
+          isLoading: newReleasesQuery.isLoading,
+          isError: newReleasesQuery.isError,
+          showBrandBadges: true,
+        },
+      },
+      {
+        row: {
+          kind: 'core',
+          key: 'anime-hidden-gems',
+          title: 'Hidden Anime Gems',
+          data: hiddenGemsQuery.data ?? [],
+          isLoading: hiddenGemsQuery.isLoading,
+          isError: hiddenGemsQuery.isError,
+          showBrandBadges: true,
+          viewAllSection: 'anime-hidden-gems',
+        },
+        rotationStrength: 7.5,
+      },
+      {
+        row: {
+          kind: 'core',
+          key: 'anime-top-rated',
+          title: 'Top Rated Anime',
+          data: topRatedQuery.data ?? [],
+          isLoading: topRatedQuery.isLoading,
+          isError: topRatedQuery.isError,
+        },
+      },
+      {
+        row: {
+          kind: 'core',
+          key: 'anime-classic-era',
+          title: 'Classic Anime Essentials',
+          data: classicEraQuery.data ?? [],
+          isLoading: classicEraQuery.isLoading,
+          isError: classicEraQuery.isError,
+        },
+        rotationStrength: 6.5,
+      },
+      {
+        row: {
+          kind: 'core',
+          key: 'anime-india',
+          title: 'Top 10 in India',
+          data: topIndiaQuery.data ?? [],
+          isLoading: topIndiaQuery.isLoading,
+          isError: topIndiaQuery.isError,
+          showNumbers: true,
+        },
+        showNumbers: true,
+        preserveRankOrder: true,
+        minItems: 10,
+        maxItems: 10,
+      },
+      {
+        row: {
+          kind: 'core',
+          key: 'anime-popular',
+          title: 'Popular Anime Series',
+          data: popularQuery.data ?? [],
+          isLoading: popularQuery.isLoading,
+          isError: popularQuery.isError,
+          showBrandBadges: true,
+          viewAllSection: 'anime-popular',
+        },
+      }
+    );
+
+    const allocated = allocateFeedSections(coreEntries, dedupOptions);
+    const seen = new Set<string>();
+    for (const r of allocated) {
+      for (const item of r.data) {
+        seen.add(contentKey(item));
       }
     }
 
-    return [
-      ...baseRows,
-      {
-        kind: 'core',
-        key: 'anime-top10',
-        title: 'Top 10 Anime This Week',
-        data: trendingQuery.data ?? [],
-        isLoading: trendingQuery.isLoading,
-        isError: trendingQuery.isError,
-        showNumbers: true,
-      },
-      {
-        kind: 'core',
-        key: 'anime-new',
-        title: 'New Anime Episodes',
-        data: newReleasesQuery.data ?? [],
-        isLoading: newReleasesQuery.isLoading,
-        isError: newReleasesQuery.isError,
-        showBrandBadges: true,
-      },
-      {
-        kind: 'core',
-        key: 'anime-india',
-        title: 'Top 10 in India',
-        data: topIndiaQuery.data ?? [],
-        isLoading: topIndiaQuery.isLoading,
-        isError: topIndiaQuery.isError,
-        showNumbers: true,
-      },
-      {
-        kind: 'core',
-        key: 'anime-popular',
-        title: 'Popular Anime Series',
-        data: popularQuery.data ?? [],
-        isLoading: popularQuery.isLoading,
-        isError: popularQuery.isError,
-        showBrandBadges: true,
-      },
-      {
-        kind: 'films',
-        key: 'anime-feature-films',
-        title: 'Anime Feature Films',
-      },
-      {
-        kind: 'genre',
-        key: 'anime-action',
-        title: 'Action & Shounen Hits',
-        genreId: 10759,
-      },
-      {
-        kind: 'genre',
-        key: 'anime-fantasy',
-        title: 'Sci-Fi & Isekai Worlds',
-        genreId: 10765,
-      },
-      {
-        kind: 'genre',
-        key: 'anime-comedy',
-        title: 'Comedy & Slice of Life',
-        genreId: 35,
-      },
-      {
-        kind: 'genre',
-        key: 'anime-drama',
-        title: 'Drama & Supernatural',
-        genreId: 18,
-      },
-    ];
+    return {
+      rows: [
+        ...allocated,
+        {
+          kind: 'films',
+          key: 'anime-feature-films',
+          title: 'Anime Feature Films',
+        },
+        {
+          kind: 'genre',
+          key: 'anime-action',
+          title: 'Action & Shounen Hits',
+          genreId: 10759,
+        },
+        {
+          kind: 'genre',
+          key: 'anime-fantasy',
+          title: 'Sci-Fi & Isekai Worlds',
+          genreId: 10765,
+        },
+        {
+          kind: 'genre',
+          key: 'anime-comedy',
+          title: 'Comedy & Slice of Life',
+          genreId: 35,
+        },
+        {
+          kind: 'genre',
+          key: 'anime-drama',
+          title: 'Drama & Supernatural',
+          genreId: 18,
+        },
+      ] as AnimeRow[],
+      coreSeenKeys: seen,
+    };
   }, [
     activeFilter,
     selectedFilterMeta,
@@ -344,6 +578,15 @@ export default function AnimeScreen() {
     newReleasesQuery.data,
     newReleasesQuery.isLoading,
     newReleasesQuery.isError,
+    hiddenGemsQuery.data,
+    hiddenGemsQuery.isLoading,
+    hiddenGemsQuery.isError,
+    topRatedQuery.data,
+    topRatedQuery.isLoading,
+    topRatedQuery.isError,
+    classicEraQuery.data,
+    classicEraQuery.isLoading,
+    classicEraQuery.isError,
     popularQuery.data,
     popularQuery.isLoading,
     popularQuery.isError,
@@ -357,7 +600,22 @@ export default function AnimeScreen() {
     animeAnchorQuery.data,
     animeAnchorQuery.isLoading,
     animeAnchorQuery.isError,
+    rotationSeed,
+    sessionShownSnapshot,
+    sessionReferenceNowMs,
   ]);
+
+  useEffect(() => {
+    const displayed: ContentItem[] = [];
+    for (const r of rows) {
+      if (r.kind === 'core' && r.data.length > 0) {
+        displayed.push(...r.data);
+      }
+    }
+    if (displayed.length > 0) {
+      recordFeedImpressions(displayed);
+    }
+  }, [rows, recordFeedImpressions]);
 
   const headerTop = insets.top + 8;
   const heroTopPadding = headerTop + 92;
@@ -389,12 +647,27 @@ export default function AnimeScreen() {
           <LazyAnimeCuratedRow
             title={item.title}
             genreId={item.genreId}
+            rotationSeed={rotationSeed}
+            shownSnapshot={sessionShownSnapshot}
+            referenceNowMs={sessionReferenceNowMs}
+            aboveKeys={coreSeenKeys}
+            onItemsDisplayed={recordFeedImpressions}
             onContentPress={handleContentPress}
           />
         );
       }
       if (item.kind === 'films') {
-        return <LazyAnimeFilmsRow title={item.title} onContentPress={handleContentPress} />;
+        return (
+          <LazyAnimeFilmsRow
+            title={item.title}
+            rotationSeed={rotationSeed}
+            shownSnapshot={sessionShownSnapshot}
+            referenceNowMs={sessionReferenceNowMs}
+            aboveKeys={coreSeenKeys}
+            onItemsDisplayed={recordFeedImpressions}
+            onContentPress={handleContentPress}
+          />
+        );
       }
       return (
         <HorizontalSection
@@ -404,11 +677,20 @@ export default function AnimeScreen() {
           isError={item.isError}
           showNumbers={item.showNumbers}
           showBrandBadges={item.showBrandBadges}
+          onViewAll={item.viewAllSection ? () => handleViewAll(item.viewAllSection!) : undefined}
           onContentPress={handleContentPress}
         />
       );
     },
-    [handleContentPress]
+    [
+      handleContentPress,
+      handleViewAll,
+      rotationSeed,
+      sessionShownSnapshot,
+      sessionReferenceNowMs,
+      coreSeenKeys,
+      recordFeedImpressions,
+    ]
   );
 
   return (
@@ -443,7 +725,10 @@ export default function AnimeScreen() {
             return (
               <Pressable
                 key={f.key}
-                onPress={() => setActiveFilter(f.key)}
+                onPress={() => {
+                  setActiveFilter(f.key);
+                  if (f.genreId) recordCategorySignal(f.genreId);
+                }}
                 style={[styles.pill, active && styles.pillActive]}
               >
                 <Text style={[styles.pillText, active && styles.pillTextActive]}>
@@ -452,6 +737,7 @@ export default function AnimeScreen() {
               </Pressable>
             );
           })}
+          <NsfwFilterBadge />
         </ScrollView>
       </View>
 

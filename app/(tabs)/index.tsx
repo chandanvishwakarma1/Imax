@@ -4,6 +4,7 @@ import HeroBanner from '@/components/HeroBanner';
 import { HorizontalSection } from '@/components/HorizontalSection';
 import { NetflixRibbon } from '@/components/NetflixBrand';
 import { ContinueWatchingCard, POSTER_GAP } from '@/components/NetflixCard';
+import { NsfwFilterBadge } from '@/components/NsfwFilterBadge';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { GENRE_NAMES } from '@/constants/Genres';
 import { ContinueWatchingEntry, useLibrary } from '@/hooks/useLibrary';
@@ -12,6 +13,8 @@ import {
   useContentByGenre,
   useCriticallyAcclaimed,
   useCuratedCollection,
+  useDiscoverSomethingNew,
+  useHiddenGems,
   useNetflixTop10,
   useNetflixTop10Series,
   useNewReleases,
@@ -24,16 +27,24 @@ import {
   useTopKDramas,
   useTrending,
 } from '@/hooks/useProviders';
+import {
+  allocateFeedSections,
+  contentKey,
+  getRotatedPage,
+  ImpressionEntry,
+  prioritizeAndRotateItems,
+} from '@/utils/feedRotation';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { ChevronDown, Search, X } from 'lucide-react-native';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -113,17 +124,44 @@ type FeedRowDescriptor =
 const LazyAcclaimedRow = React.memo(function LazyAcclaimedRow({
   title,
   mediaFilter,
+  rotationSeed,
+  shownSnapshot,
+  referenceNowMs,
+  aboveKeys,
+  onItemsDisplayed,
   onContentPress,
 }: {
   title: string;
   mediaFilter: MediaFilter;
+  rotationSeed: number;
+  shownSnapshot: Record<string, ImpressionEntry>;
+  referenceNowMs: number;
+  aboveKeys: Set<string>;
+  onItemsDisplayed: (items: ContentItem[]) => void;
   onContentPress: (item: ContentItem) => void;
 }) {
-  const { data = [], isLoading, isError } = useCriticallyAcclaimed(mediaFilter, true);
+  const page = getRotatedPage('home-acclaimed', rotationSeed, 3);
+  const { data = [], isLoading, isError } = useCriticallyAcclaimed(mediaFilter, true, page);
+
+  const displayData = useMemo(() => {
+    const rotated = prioritizeAndRotateItems(data, {
+      rowKey: 'critically-acclaimed',
+      rotationSeed,
+      shownSnapshot,
+      referenceNowMs,
+    });
+    const unseen = rotated.filter((item) => !aboveKeys.has(contentKey(item)));
+    return (unseen.length >= 6 ? unseen : rotated).slice(0, 14);
+  }, [data, rotationSeed, shownSnapshot, referenceNowMs, aboveKeys]);
+
+  useEffect(() => {
+    if (displayData.length > 0) onItemsDisplayed(displayData);
+  }, [displayData, onItemsDisplayed]);
+
   return (
     <HorizontalSection
       title={title}
-      data={data}
+      data={displayData}
       isLoading={isLoading}
       isError={isError}
       showBrandBadges
@@ -135,23 +173,51 @@ const LazyAcclaimedRow = React.memo(function LazyAcclaimedRow({
 const LazyCuratedRow = React.memo(function LazyCuratedRow({
   config,
   mediaFilter,
+  rotationSeed,
+  shownSnapshot,
+  referenceNowMs,
+  aboveKeys,
+  onItemsDisplayed,
   onContentPress,
 }: {
   config: CuratedCollectionConfig;
   mediaFilter: MediaFilter;
+  rotationSeed: number;
+  shownSnapshot: Record<string, ImpressionEntry>;
+  referenceNowMs: number;
+  aboveKeys: Set<string>;
+  onItemsDisplayed: (items: ContentItem[]) => void;
   onContentPress: (item: ContentItem) => void;
 }) {
+  const page = getRotatedPage(`home-curated-${config.key}`, rotationSeed, 4);
   const { data = [], isLoading, isError } = useCuratedCollection(
     config.key,
     config.movieGenres,
     config.tvGenres,
     mediaFilter,
-    true
+    true,
+    page
   );
+
+  const displayData = useMemo(() => {
+    const rotated = prioritizeAndRotateItems(data, {
+      rowKey: `curated-${config.key}`,
+      rotationSeed,
+      shownSnapshot,
+      referenceNowMs,
+    });
+    const unseen = rotated.filter((item) => !aboveKeys.has(contentKey(item)));
+    return (unseen.length >= 6 ? unseen : rotated).slice(0, 14);
+  }, [data, config.key, rotationSeed, shownSnapshot, referenceNowMs, aboveKeys]);
+
+  useEffect(() => {
+    if (displayData.length > 0) onItemsDisplayed(displayData);
+  }, [displayData, onItemsDisplayed]);
+
   return (
     <HorizontalSection
       title={config.title}
-      data={data}
+      data={displayData}
       isLoading={isLoading}
       isError={isError}
       onContentPress={onContentPress}
@@ -161,16 +227,43 @@ const LazyCuratedRow = React.memo(function LazyCuratedRow({
 
 const LazyAnimeRow = React.memo(function LazyAnimeRow({
   title,
+  rotationSeed,
+  shownSnapshot,
+  referenceNowMs,
+  aboveKeys,
+  onItemsDisplayed,
   onContentPress,
 }: {
   title: string;
+  rotationSeed: number;
+  shownSnapshot: Record<string, ImpressionEntry>;
+  referenceNowMs: number;
+  aboveKeys: Set<string>;
+  onItemsDisplayed: (items: ContentItem[]) => void;
   onContentPress: (item: ContentItem) => void;
 }) {
-  const { data = [], isLoading, isError } = usePopularAnime();
+  const page = getRotatedPage('home-anime', rotationSeed, 3);
+  const { data = [], isLoading, isError } = usePopularAnime(page);
+
+  const displayData = useMemo(() => {
+    const rotated = prioritizeAndRotateItems(data, {
+      rowKey: 'anime-row',
+      rotationSeed,
+      shownSnapshot,
+      referenceNowMs,
+    });
+    const unseen = rotated.filter((item) => !aboveKeys.has(contentKey(item)));
+    return (unseen.length >= 6 ? unseen : rotated).slice(0, 14);
+  }, [data, rotationSeed, shownSnapshot, referenceNowMs, aboveKeys]);
+
+  useEffect(() => {
+    if (displayData.length > 0) onItemsDisplayed(displayData);
+  }, [displayData, onItemsDisplayed]);
+
   return (
     <HorizontalSection
       title={title}
-      data={data}
+      data={displayData}
       isLoading={isLoading}
       isError={isError}
       showBrandBadges
@@ -182,8 +275,19 @@ const LazyAnimeRow = React.memo(function LazyAnimeRow({
 export default function Index() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { continueWatching, tasteProfile, recordWatch, recordView, removeContinueWatching } =
-    useLibrary();
+  const {
+    continueWatching,
+    tasteProfile,
+    rotationSeed,
+    sessionShownSnapshot,
+    sessionReferenceNowMs,
+    bumpRotationSession,
+    recordFeedImpressions,
+    recordWatch,
+    recordView,
+    recordCategorySignal,
+    removeContinueWatching,
+  } = useLibrary();
 
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [selectedCategory, setSelectedCategory] = useState<CategoryOption>(HOME_CATEGORIES[0]);
@@ -198,34 +302,61 @@ export default function Index() {
     episode: number;
   }>({ visible: false, item: null, season: 1, episode: 1 });
 
-  // Core curated queries
-  const trendingQuery = useTrending('week');
+  const newReleasesPage = getRotatedPage('home-new-releases', rotationSeed, 2);
+  const popularMoviesPage = getRotatedPage('home-popular-movies', rotationSeed, 4);
+  const popularSeriesPage = getRotatedPage('home-popular-series', rotationSeed, 4);
+  const indiaPage = getRotatedPage('home-top-india', rotationSeed, 2);
+  const kdramaPage = getRotatedPage('home-kdrama', rotationSeed, 3);
+  const hiddenGemsPage = getRotatedPage('home-hidden-gems', rotationSeed, 3);
+  const discoverNewPage = getRotatedPage('home-discover-new', rotationSeed, 4);
+  const genrePage = getRotatedPage('home-top-genre', rotationSeed, 3);
+
+  // Core curated queries (with rotated pages across sessions)
+  const trendingDayQuery = useTrending('day', 1);
+  const trendingQuery = useTrending('week', 1);
   const netflixTop10Query = useNetflixTop10();
   const netflixSeriesQuery = useNetflixTop10Series();
-  const newReleasesQuery = useNewReleases();
-  const kdramaQuery = useTopKDramas();
-  const popularSeriesQuery = usePopularSeries();
-  const popularMoviesQuery = usePopularMovies();
-  const topInIndiaQuery = useTopInIndia();
+  const newReleasesQuery = useNewReleases(newReleasesPage);
+  const kdramaQuery = useTopKDramas(kdramaPage);
+  const popularSeriesQuery = usePopularSeries(popularSeriesPage);
+  const popularMoviesQuery = usePopularMovies(popularMoviesPage);
+  const topInIndiaQuery = useTopInIndia(indiaPage);
+  const hiddenGemsQuery = useHiddenGems(mediaFilter, true, hiddenGemsPage);
+  const discoverNewQuery = useDiscoverSomethingNew(
+    tasteProfile.favoriteGenres,
+    mediaFilter,
+    true,
+    discoverNewPage
+  );
   const topGenreId = tasteProfile.favoriteGenres[0] ?? 0;
   const topGenreName = GENRE_NAMES[topGenreId];
   const personalizedQuery = usePersonalizedRecommendations({
     anchorItems: tasteProfile.anchorItems,
     favoriteGenres: tasteProfile.favoriteGenres,
+    genreWeights: tasteProfile.genreWeights,
+    topGenrePairs: tasteProfile.topGenrePairs,
+    dislikedGenreWeights: tasteProfile.dislikedGenreWeights,
     preferredLanguages: tasteProfile.preferredLanguages,
     tvRatio: tasteProfile.tvRatio,
     preferredMinYear: tasteProfile.preferredMinYear,
+    preferredEraYear: tasteProfile.preferredEraYear,
+    avgPreferredVote: tasteProfile.avgPreferredVote,
+    avgPreferredPopularity: tasteProfile.avgPreferredPopularity,
     recentSearchQueries: tasteProfile.recentSearchQueries,
     excludeKeys: tasteProfile.excludeKeys,
     viewedKeys: tasteProfile.viewedKeys,
+    shownHistory: sessionShownSnapshot,
+    rotationSeed,
+    referenceNowMs: sessionReferenceNowMs,
     mediaFilter,
-    enabled: tasteProfile.hasSignals,
+    enabled: true,
   });
   const anchorRecsQuery = useAnchorRecommendations(tasteProfile.primaryAnchor);
   const topGenrePicksQuery = useContentByGenre(
     topGenreId,
     mediaFilter,
-    selectedCategory.id === 'home' && tasteProfile.hasSignals && topGenreId > 0
+    selectedCategory.id === 'home' && tasteProfile.hasSignals && topGenreId > 0,
+    genrePage
   );
 
   // Active category query when user picks a specific category from Categories modal
@@ -302,21 +433,31 @@ export default function Index() {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
+    bumpRotationSession();
     await Promise.allSettled([
+      personalizedQuery.refetch(),
+      trendingDayQuery.refetch(),
       trendingQuery.refetch(),
       netflixTop10Query.refetch(),
       netflixSeriesQuery.refetch(),
       newReleasesQuery.refetch(),
+      hiddenGemsQuery.refetch(),
+      discoverNewQuery.refetch(),
       popularMoviesQuery.refetch(),
       popularSeriesQuery.refetch(),
       topInIndiaQuery.refetch(),
     ]);
     setRefreshing(false);
   }, [
+    bumpRotationSession,
+    personalizedQuery,
+    trendingDayQuery,
     trendingQuery,
     netflixTop10Query,
     netflixSeriesQuery,
     newReleasesQuery,
+    hiddenGemsQuery,
+    discoverNewQuery,
     popularMoviesQuery,
     popularSeriesQuery,
     topInIndiaQuery,
@@ -373,8 +514,16 @@ export default function Index() {
     netflixTop10Query.isError &&
     newReleasesQuery.isError;
 
-  const feedRows = useMemo<FeedRowDescriptor[]>(() => {
-    const rows: FeedRowDescriptor[] = [];
+  const { feedRows, coreSeenKeys } = useMemo(() => {
+    const excludeSet = new Set(tasteProfile.excludeKeys);
+    const coreEntries: {
+      row: Extract<FeedRowDescriptor, { kind: 'core' }>;
+      showNumbers?: boolean;
+      preserveRankOrder?: boolean;
+      rotationStrength?: number;
+      minItems?: number;
+      maxItems?: number;
+    }[] = [];
 
     if (
       selectedCategory.genreId ||
@@ -382,171 +531,272 @@ export default function Index() {
       selectedCategory.isAnime ||
       selectedCategory.isKDrama
     ) {
-      rows.push({
-        kind: 'core',
-        key: `selected-cat-${selectedCategory.id}`,
-        title: `Top in ${selectedCategory.label}`,
-        data: filterByMedia(activeCatData ?? []),
-        isLoading: activeCatLoading,
-        isError: activeCatError,
-        showBrandBadges: true,
+      coreEntries.push({
+        row: {
+          kind: 'core',
+          key: `selected-cat-${selectedCategory.id}`,
+          title: `Top in ${selectedCategory.label}`,
+          data: filterByMedia(activeCatData ?? []),
+          isLoading: activeCatLoading,
+          isError: activeCatError,
+          showBrandBadges: true,
+        },
       });
     }
 
-    if (selectedCategory.id === 'home' && tasteProfile.hasSignals) {
-      rows.push({
-        kind: 'core',
-        key: 'personalized-top-picks',
-        title: 'Top Picks for You',
-        data: personalizedQuery.data ?? [],
-        isLoading: personalizedQuery.isLoading,
-        isError: personalizedQuery.isError,
-        showBrandBadges: true,
+    if (selectedCategory.id === 'home') {
+      coreEntries.push({
+        row: {
+          kind: 'core',
+          key: 'personalized-top-picks',
+          title: 'Recommended for You',
+          data: personalizedQuery.data ?? [],
+          isLoading: personalizedQuery.isLoading,
+          isError: personalizedQuery.isError,
+          showBrandBadges: true,
+        },
+        rotationStrength: 3.0,
       });
 
       const anchorItems = filterByMedia(anchorRecsQuery.data ?? []);
-      if (tasteProfile.primaryAnchor && (anchorRecsQuery.isLoading || anchorItems.length > 0)) {
-        rows.push({
-          kind: 'core',
-          key: `anchor-recs-${tasteProfile.primaryAnchor.media_type}-${tasteProfile.primaryAnchor.id}`,
-          title: tasteProfile.anchorReason,
-          data: anchorItems,
-          isLoading: anchorRecsQuery.isLoading,
-          isError: anchorRecsQuery.isError,
+      if (
+        tasteProfile.hasSignals &&
+        tasteProfile.primaryAnchor &&
+        (anchorRecsQuery.isLoading || anchorItems.length > 0)
+      ) {
+        coreEntries.push({
+          row: {
+            kind: 'core',
+            key: `anchor-recs-${tasteProfile.primaryAnchor.media_type}-${tasteProfile.primaryAnchor.id}`,
+            title: tasteProfile.anchorReason,
+            data: anchorItems,
+            isLoading: anchorRecsQuery.isLoading,
+            isError: anchorRecsQuery.isError,
+          },
         });
       }
 
-      if (topGenreId > 0 && topGenreName) {
-        const genrePicks = (topGenrePicksQuery.data ?? []).filter(
-          (item) => !tasteProfile.excludeKeys.includes(`${item.media_type}:${item.id}`)
-        );
+      if (tasteProfile.hasSignals && topGenreId > 0 && topGenreName) {
+        const genrePicks = topGenrePicksQuery.data ?? [];
         if (topGenrePicksQuery.isLoading || genrePicks.length > 0) {
-          rows.push({
-            kind: 'core',
-            key: `favorite-genre-${topGenreId}`,
-            title: `More ${topGenreName} Picks`,
-            data: genrePicks,
-            isLoading: topGenrePicksQuery.isLoading,
-            isError: topGenrePicksQuery.isError,
+          coreEntries.push({
+            row: {
+              kind: 'core',
+              key: `favorite-genre-${topGenreId}`,
+              title: `Because You Like ${topGenreName}`,
+              data: genrePicks,
+              isLoading: topGenrePicksQuery.isLoading,
+              isError: topGenrePicksQuery.isError,
+            },
           });
         }
       }
     }
 
     if (mediaFilter !== 'tv') {
-      rows.push({
-        kind: 'core',
-        key: 'top10-movies',
-        title: 'Top 10 Movies Today',
-        data: netflixTop10Query.data ?? [],
-        isLoading: netflixTop10Query.isLoading,
-        isError: netflixTop10Query.isError,
+      coreEntries.push({
+        row: {
+          kind: 'core',
+          key: 'top10-movies',
+          title: 'Top 10 Movies Today',
+          data: netflixTop10Query.data ?? [],
+          isLoading: netflixTop10Query.isLoading,
+          isError: netflixTop10Query.isError,
+          showNumbers: true,
+          viewAllSection: 'netflix-top10',
+        },
         showNumbers: true,
-        viewAllSection: 'netflix-top10',
+        preserveRankOrder: true,
+        minItems: 10,
+        maxItems: 10,
       });
     }
+
+    coreEntries.push({
+      row: {
+        kind: 'core',
+        key: 'trending-today',
+        title: 'Trending Today',
+        data: filterByMedia(trendingDayQuery.data ?? []),
+        isLoading: trendingDayQuery.isLoading,
+        isError: trendingDayQuery.isError,
+        showBrandBadges: true,
+        viewAllSection: 'trending-today',
+      },
+      rotationStrength: 4.5,
+    });
+
+    coreEntries.push({
+      row: {
+        kind: 'core',
+        key: 'trending-week',
+        title: 'Popular This Week',
+        data: filterByMedia(trendingQuery.data ?? []),
+        isLoading: trendingQuery.isLoading,
+        isError: trendingQuery.isError,
+        showBrandBadges: true,
+        viewAllSection: 'trending-week',
+      },
+      rotationStrength: 5.5,
+    });
 
     if (mediaFilter !== 'movie') {
-      rows.push({
-        kind: 'core',
-        key: 'top10-series',
-        title: 'Top 10 TV Shows Today',
-        data: netflixSeriesQuery.data ?? [],
-        isLoading: netflixSeriesQuery.isLoading,
-        isError: netflixSeriesQuery.isError,
+      coreEntries.push({
+        row: {
+          kind: 'core',
+          key: 'top10-series',
+          title: 'Top 10 TV Shows Today',
+          data: netflixSeriesQuery.data ?? [],
+          isLoading: netflixSeriesQuery.isLoading,
+          isError: netflixSeriesQuery.isError,
+          showNumbers: true,
+          viewAllSection: 'netflix-top10-series',
+        },
         showNumbers: true,
-        viewAllSection: 'popular-series',
+        preserveRankOrder: true,
+        minItems: 10,
+        maxItems: 10,
       });
     }
 
-    rows.push({
-      kind: 'core',
-      key: 'trending-now',
-      title: 'Trending Now',
-      data: filterByMedia(trendingQuery.data ?? []),
-      isLoading: trendingQuery.isLoading,
-      isError: trendingQuery.isError,
-      showBrandBadges: true,
+    if (mediaFilter !== 'tv') {
+      coreEntries.push({
+        row: {
+          kind: 'core',
+          key: 'new-releases',
+          title: 'Recently Released',
+          data: newReleasesQuery.data ?? [],
+          isLoading: newReleasesQuery.isLoading,
+          isError: newReleasesQuery.isError,
+          showBrandBadges: true,
+          viewAllSection: 'new-releases',
+        },
+      });
+    }
+
+    coreEntries.push({
+      row: {
+        kind: 'core',
+        key: 'hidden-gems',
+        title: 'Hidden Gems',
+        data: hiddenGemsQuery.data ?? [],
+        isLoading: hiddenGemsQuery.isLoading,
+        isError: hiddenGemsQuery.isError,
+        showBrandBadges: true,
+        viewAllSection: 'hidden-gems',
+      },
+      rotationStrength: 7.5,
+    });
+
+    coreEntries.push({
+      row: {
+        kind: 'core',
+        key: 'discover-new',
+        title: 'Discover Something New',
+        data: discoverNewQuery.data ?? [],
+        isLoading: discoverNewQuery.isLoading,
+        isError: discoverNewQuery.isError,
+        viewAllSection: 'discover-new',
+      },
+      rotationStrength: 8.0,
     });
 
     if (mediaFilter !== 'tv') {
-      rows.push({
-        kind: 'core',
-        key: 'new-releases',
-        title: 'New on IMAX',
-        data: newReleasesQuery.data ?? [],
-        isLoading: newReleasesQuery.isLoading,
-        isError: newReleasesQuery.isError,
-        showBrandBadges: true,
-        viewAllSection: 'new-releases',
-      });
-
-      rows.push({
-        kind: 'core',
-        key: 'top-india',
-        title: 'Top 10 in India',
-        data: topInIndiaQuery.data ?? [],
-        isLoading: topInIndiaQuery.isLoading,
-        isError: topInIndiaQuery.isError,
+      coreEntries.push({
+        row: {
+          kind: 'core',
+          key: 'top-india',
+          title: 'Top 10 in India',
+          data: topInIndiaQuery.data ?? [],
+          isLoading: topInIndiaQuery.isLoading,
+          isError: topInIndiaQuery.isError,
+          showNumbers: true,
+          viewAllSection: 'top-india',
+        },
         showNumbers: true,
-        viewAllSection: 'top-india',
+        preserveRankOrder: true,
+        minItems: 10,
+        maxItems: 10,
       });
 
-      rows.push({
-        kind: 'core',
-        key: 'popular-movies',
-        title: 'Blockbuster Movies',
-        data: popularMoviesQuery.data ?? [],
-        isLoading: popularMoviesQuery.isLoading,
-        isError: popularMoviesQuery.isError,
-        viewAllSection: 'popular-movies',
+      coreEntries.push({
+        row: {
+          kind: 'core',
+          key: 'popular-movies',
+          title: 'Popular Movies',
+          data: popularMoviesQuery.data ?? [],
+          isLoading: popularMoviesQuery.isLoading,
+          isError: popularMoviesQuery.isError,
+          viewAllSection: 'popular-movies',
+        },
       });
     }
 
     if (mediaFilter !== 'movie') {
-      rows.push({
-        kind: 'core',
-        key: 'popular-series',
-        title: 'Binge-Worthy TV Series',
-        data: popularSeriesQuery.data ?? [],
-        isLoading: popularSeriesQuery.isLoading,
-        isError: popularSeriesQuery.isError,
-        showBrandBadges: true,
-        viewAllSection: 'popular-series',
+      coreEntries.push({
+        row: {
+          kind: 'core',
+          key: 'popular-series',
+          title: 'Popular TV Shows',
+          data: popularSeriesQuery.data ?? [],
+          isLoading: popularSeriesQuery.isLoading,
+          isError: popularSeriesQuery.isError,
+          showBrandBadges: true,
+          viewAllSection: 'popular-series',
+        },
       });
 
-      rows.push({
-        kind: 'core',
-        key: 'kdrama-row',
-        title: 'K-Dramas',
-        data: kdramaQuery.data ?? [],
-        isLoading: kdramaQuery.isLoading,
-        isError: kdramaQuery.isError,
-        viewAllSection: 'kdrama',
+      coreEntries.push({
+        row: {
+          kind: 'core',
+          key: 'kdrama-row',
+          title: 'K-Dramas',
+          data: kdramaQuery.data ?? [],
+          isLoading: kdramaQuery.isLoading,
+          isError: kdramaQuery.isError,
+          viewAllSection: 'kdrama',
+        },
       });
+    }
 
-      rows.push({
+    const allocatedCore = allocateFeedSections(coreEntries, {
+      rotationSeed,
+      shownSnapshot: sessionShownSnapshot,
+      referenceNowMs: sessionReferenceNowMs,
+      excludeKeys: excludeSet,
+    });
+
+    const seenKeys = new Set<string>();
+    for (const row of allocatedCore) {
+      for (const item of row.data) {
+        seenKeys.add(contentKey(item));
+      }
+    }
+
+    const allRows: FeedRowDescriptor[] = [...allocatedCore];
+    if (mediaFilter !== 'movie') {
+      allRows.push({
         kind: 'anime',
         key: 'anime-row',
         title: 'Bingeworthy Anime',
       });
     }
 
-    rows.push({
+    allRows.push({
       kind: 'acclaimed',
       key: 'critically-acclaimed',
       title: 'Critically Acclaimed',
     });
 
     for (const cfg of HOME_COLLECTIONS) {
-      rows.push({
+      allRows.push({
         kind: 'curated',
         key: `curated-${cfg.key}`,
         config: cfg,
       });
     }
 
-    return rows;
+    return { feedRows: allRows, coreSeenKeys: seenKeys };
   }, [
     selectedCategory,
     mediaFilter,
@@ -557,6 +807,9 @@ export default function Index() {
     netflixTop10Query.data,
     netflixTop10Query.isLoading,
     netflixTop10Query.isError,
+    trendingDayQuery.data,
+    trendingDayQuery.isLoading,
+    trendingDayQuery.isError,
     netflixSeriesQuery.data,
     netflixSeriesQuery.isLoading,
     netflixSeriesQuery.isError,
@@ -566,6 +819,12 @@ export default function Index() {
     newReleasesQuery.data,
     newReleasesQuery.isLoading,
     newReleasesQuery.isError,
+    hiddenGemsQuery.data,
+    hiddenGemsQuery.isLoading,
+    hiddenGemsQuery.isError,
+    discoverNewQuery.data,
+    discoverNewQuery.isLoading,
+    discoverNewQuery.isError,
     topInIndiaQuery.data,
     topInIndiaQuery.isLoading,
     topInIndiaQuery.isError,
@@ -590,7 +849,22 @@ export default function Index() {
     topGenrePicksQuery.data,
     topGenrePicksQuery.isLoading,
     topGenrePicksQuery.isError,
+    rotationSeed,
+    sessionShownSnapshot,
+    sessionReferenceNowMs,
   ]);
+
+  useEffect(() => {
+    const displayed: ContentItem[] = [];
+    for (const row of feedRows) {
+      if (row.kind === 'core' && row.data.length > 0) {
+        displayed.push(...row.data);
+      }
+    }
+    if (displayed.length > 0) {
+      recordFeedImpressions(displayed);
+    }
+  }, [feedRows, recordFeedImpressions]);
 
   const filteredContinueWatching = useMemo(() => {
     if (mediaFilter === 'all') return continueWatching;
@@ -670,6 +944,11 @@ export default function Index() {
           <LazyAcclaimedRow
             title={item.title}
             mediaFilter={mediaFilter}
+            rotationSeed={rotationSeed}
+            shownSnapshot={sessionShownSnapshot}
+            referenceNowMs={sessionReferenceNowMs}
+            aboveKeys={coreSeenKeys}
+            onItemsDisplayed={recordFeedImpressions}
             onContentPress={handleContentPress}
           />
         );
@@ -679,12 +958,27 @@ export default function Index() {
           <LazyCuratedRow
             config={item.config}
             mediaFilter={mediaFilter}
+            rotationSeed={rotationSeed}
+            shownSnapshot={sessionShownSnapshot}
+            referenceNowMs={sessionReferenceNowMs}
+            aboveKeys={coreSeenKeys}
+            onItemsDisplayed={recordFeedImpressions}
             onContentPress={handleContentPress}
           />
         );
       }
       if (item.kind === 'anime') {
-        return <LazyAnimeRow title={item.title} onContentPress={handleContentPress} />;
+        return (
+          <LazyAnimeRow
+            title={item.title}
+            rotationSeed={rotationSeed}
+            shownSnapshot={sessionShownSnapshot}
+            referenceNowMs={sessionReferenceNowMs}
+            aboveKeys={coreSeenKeys}
+            onItemsDisplayed={recordFeedImpressions}
+            onContentPress={handleContentPress}
+          />
+        );
       }
 
       return (
@@ -700,7 +994,16 @@ export default function Index() {
         />
       );
     },
-    [mediaFilter, handleContentPress, handleViewAll]
+    [
+      mediaFilter,
+      rotationSeed,
+      sessionShownSnapshot,
+      sessionReferenceNowMs,
+      coreSeenKeys,
+      recordFeedImpressions,
+      handleContentPress,
+      handleViewAll,
+    ]
   );
 
   const hasActiveFilter = mediaFilter !== 'all' || selectedCategory.id !== 'home';
@@ -753,7 +1056,11 @@ export default function Index() {
           </Pressable>
         </View>
 
-        <View style={styles.pillRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.pillRow}
+        >
           {hasActiveFilter && (
             <Pressable onPress={resetFilters} style={styles.clearPill}>
               <X size={15} color="#FFFFFF" />
@@ -803,7 +1110,9 @@ export default function Index() {
               color={selectedCategory.id !== 'home' ? '#000000' : '#E5E5E5'}
             />
           </Pressable>
-        </View>
+
+          <NsfwFilterBadge />
+        </ScrollView>
       </View>
 
       <FlatList
@@ -833,7 +1142,10 @@ export default function Index() {
       <CategoryModal
         visible={categoryModalVisible}
         selectedId={selectedCategory.id}
-        onSelect={setSelectedCategory}
+        onSelect={(cat) => {
+          setSelectedCategory(cat);
+          if (cat.genreId) recordCategorySignal(cat.genreId);
+        }}
         onClose={() => setCategoryModalVisible(false)}
       />
 

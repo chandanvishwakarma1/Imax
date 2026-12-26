@@ -2,22 +2,32 @@ import { ContentItem } from '@/api/getProviders';
 import HeroBanner from '@/components/HeroBanner';
 import { HorizontalSection } from '@/components/HorizontalSection';
 import { NetflixRibbon } from '@/components/NetflixBrand';
+import { NsfwFilterBadge } from '@/components/NsfwFilterBadge';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { useLibrary } from '@/hooks/useLibrary';
 import {
   useAnchorRecommendations,
   useKDramaContentByGenre,
+  useKDramaHiddenGems,
   useKoreanMovies,
   useNewKDramaReleases,
   usePersonalizedRecommendations,
   usePopularKDramas,
   useTopKDramasInIndia,
+  useTopRatedKDramas,
   useTrendingKDramas,
 } from '@/hooks/useProviders';
+import {
+  allocateFeedSections,
+  contentKey,
+  getRotatedPage,
+  ImpressionEntry,
+  prioritizeAndRotateItems,
+} from '@/utils/feedRotation';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Search } from 'lucide-react-native';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -42,6 +52,7 @@ type KDramaRow =
       isError: boolean;
       showNumbers?: boolean;
       showBrandBadges?: boolean;
+      viewAllSection?: string;
     }
   | {
       kind: 'genre';
@@ -58,17 +69,44 @@ type KDramaRow =
 const LazyKDramaCuratedRow = React.memo(function LazyKDramaCuratedRow({
   title,
   genreId,
+  rotationSeed,
+  shownSnapshot,
+  referenceNowMs,
+  aboveKeys,
+  onItemsDisplayed,
   onContentPress,
 }: {
   title: string;
   genreId: number;
+  rotationSeed: number;
+  shownSnapshot: Record<string, ImpressionEntry>;
+  referenceNowMs: number;
+  aboveKeys: Set<string>;
+  onItemsDisplayed: (items: ContentItem[]) => void;
   onContentPress: (item: ContentItem) => void;
 }) {
-  const { data = [], isLoading, isError } = useKDramaContentByGenre(genreId, true);
+  const page = getRotatedPage(`kdrama-genre-${genreId}`, rotationSeed, 3);
+  const { data = [], isLoading, isError } = useKDramaContentByGenre(genreId, true, page);
+
+  const displayData = useMemo(() => {
+    const rotated = prioritizeAndRotateItems(data, {
+      rowKey: `kdrama-curated-${genreId}`,
+      rotationSeed,
+      shownSnapshot,
+      referenceNowMs,
+    });
+    const unseen = rotated.filter((item) => !aboveKeys.has(contentKey(item)));
+    return (unseen.length >= 6 ? unseen : rotated).slice(0, 14);
+  }, [data, genreId, rotationSeed, shownSnapshot, referenceNowMs, aboveKeys]);
+
+  useEffect(() => {
+    if (displayData.length > 0) onItemsDisplayed(displayData);
+  }, [displayData, onItemsDisplayed]);
+
   return (
     <HorizontalSection
       title={title}
-      data={data}
+      data={displayData}
       isLoading={isLoading}
       isError={isError}
       onContentPress={onContentPress}
@@ -78,16 +116,43 @@ const LazyKDramaCuratedRow = React.memo(function LazyKDramaCuratedRow({
 
 const LazyKoreanFilmsRow = React.memo(function LazyKoreanFilmsRow({
   title,
+  rotationSeed,
+  shownSnapshot,
+  referenceNowMs,
+  aboveKeys,
+  onItemsDisplayed,
   onContentPress,
 }: {
   title: string;
+  rotationSeed: number;
+  shownSnapshot: Record<string, ImpressionEntry>;
+  referenceNowMs: number;
+  aboveKeys: Set<string>;
+  onItemsDisplayed: (items: ContentItem[]) => void;
   onContentPress: (item: ContentItem) => void;
 }) {
-  const { data = [], isLoading, isError } = useKoreanMovies(true);
+  const page = getRotatedPage('kdrama-films', rotationSeed, 3);
+  const { data = [], isLoading, isError } = useKoreanMovies(true, page);
+
+  const displayData = useMemo(() => {
+    const rotated = prioritizeAndRotateItems(data, {
+      rowKey: 'kdrama-korean-films',
+      rotationSeed,
+      shownSnapshot,
+      referenceNowMs,
+    });
+    const unseen = rotated.filter((item) => !aboveKeys.has(contentKey(item)));
+    return (unseen.length >= 6 ? unseen : rotated).slice(0, 14);
+  }, [data, rotationSeed, shownSnapshot, referenceNowMs, aboveKeys]);
+
+  useEffect(() => {
+    if (displayData.length > 0) onItemsDisplayed(displayData);
+  }, [displayData, onItemsDisplayed]);
+
   return (
     <HorizontalSection
       title={title}
-      data={data}
+      data={displayData}
       isLoading={isLoading}
       isError={isError}
       showBrandBadges
@@ -99,7 +164,17 @@ const LazyKoreanFilmsRow = React.memo(function LazyKoreanFilmsRow({
 export default function KDramaScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { tasteProfile, recordWatch, recordView } = useLibrary();
+  const {
+    tasteProfile,
+    rotationSeed,
+    sessionShownSnapshot,
+    sessionReferenceNowMs,
+    bumpRotationSession,
+    recordFeedImpressions,
+    recordWatch,
+    recordView,
+    recordCategorySignal,
+  } = useLibrary();
 
   const [activeFilter, setActiveFilter] = useState<KDramaFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
@@ -108,22 +183,39 @@ export default function KDramaScreen() {
     item: ContentItem | null;
   }>({ visible: false, item: null });
 
-  const trendingQuery = useTrendingKDramas();
-  const newReleasesQuery = useNewKDramaReleases();
-  const popularQuery = usePopularKDramas();
-  const topIndiaQuery = useTopKDramasInIndia();
-  const koreanMoviesQuery = useKoreanMovies(activeFilter === 'films');
+  const newPage = getRotatedPage('kdrama-new', rotationSeed, 2);
+  const popularPage = getRotatedPage('kdrama-popular', rotationSeed, 4);
+  const indiaPage = getRotatedPage('kdrama-india', rotationSeed, 2);
+  const ratedPage = getRotatedPage('kdrama-rated', rotationSeed, 3);
+  const gemsPage = getRotatedPage('kdrama-gems', rotationSeed, 3);
+
+  const trendingQuery = useTrendingKDramas(1);
+  const newReleasesQuery = useNewKDramaReleases(newPage);
+  const popularQuery = usePopularKDramas(popularPage);
+  const topIndiaQuery = useTopKDramasInIndia(indiaPage);
+  const topRatedQuery = useTopRatedKDramas(ratedPage);
+  const hiddenGemsQuery = useKDramaHiddenGems(gemsPage);
+  const koreanMoviesQuery = useKoreanMovies(activeFilter === 'films', 1);
   const kdramaRecsQuery = usePersonalizedRecommendations({
     anchorItems: tasteProfile.kdramaAnchorItems,
-    favoriteGenres: tasteProfile.favoriteGenres,
-    preferredLanguages: tasteProfile.preferredLanguages,
-    tvRatio: tasteProfile.tvRatio,
-    preferredMinYear: tasteProfile.preferredMinYear,
+    favoriteGenres: tasteProfile.kdramaSignals.favoriteGenres,
+    genreWeights: tasteProfile.kdramaSignals.genreWeights,
+    topGenrePairs: tasteProfile.kdramaSignals.topGenrePairs,
+    dislikedGenreWeights: tasteProfile.kdramaSignals.dislikedGenreWeights,
+    preferredLanguages: tasteProfile.kdramaSignals.preferredLanguages,
+    tvRatio: tasteProfile.kdramaSignals.tvRatio,
+    preferredMinYear: tasteProfile.kdramaSignals.preferredMinYear,
+    preferredEraYear: tasteProfile.kdramaSignals.preferredEraYear,
+    avgPreferredVote: tasteProfile.kdramaSignals.avgPreferredVote,
+    avgPreferredPopularity: tasteProfile.kdramaSignals.avgPreferredPopularity,
     recentSearchQueries: tasteProfile.recentSearchQueries,
     excludeKeys: tasteProfile.excludeKeys,
     viewedKeys: tasteProfile.viewedKeys,
+    shownHistory: sessionShownSnapshot,
+    rotationSeed,
+    referenceNowMs: sessionReferenceNowMs,
     scope: 'kdrama',
-    enabled: tasteProfile.hasSignals,
+    enabled: true,
   });
   const kdramaAnchorQuery = useAnchorRecommendations(
     tasteProfile.kdramaPrimaryAnchor,
@@ -155,168 +247,294 @@ export default function KDramaScreen() {
     [recordWatch]
   );
 
+  const handleViewAll = useCallback(
+    (section: string) => {
+      router.push({
+        pathname: '/ViewAll',
+        params: { section },
+      });
+    },
+    [router]
+  );
+
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
+    bumpRotationSession();
     await Promise.allSettled([
+      kdramaRecsQuery.refetch(),
       trendingQuery.refetch(),
       newReleasesQuery.refetch(),
+      hiddenGemsQuery.refetch(),
+      topRatedQuery.refetch(),
       popularQuery.refetch(),
       topIndiaQuery.refetch(),
     ]);
     setRefreshing(false);
-  }, [trendingQuery, newReleasesQuery, popularQuery, topIndiaQuery]);
+  }, [
+    bumpRotationSession,
+    kdramaRecsQuery,
+    trendingQuery,
+    newReleasesQuery,
+    hiddenGemsQuery,
+    topRatedQuery,
+    popularQuery,
+    topIndiaQuery,
+  ]);
 
-  const rows = useMemo<KDramaRow[]>(() => {
+  const { rows, coreSeenKeys } = useMemo(() => {
+    const excludeSet = new Set(tasteProfile.excludeKeys);
+    const dedupOptions = {
+      rotationSeed,
+      shownSnapshot: sessionShownSnapshot,
+      referenceNowMs: sessionReferenceNowMs,
+      excludeKeys: excludeSet,
+    };
+
     if (activeFilter === 'films') {
-      return [
-        {
-          kind: 'core',
-          key: 'kdrama-films-focus',
-          title: 'Popular Korean Films',
-          data: koreanMoviesQuery.data ?? [],
-          isLoading: koreanMoviesQuery.isLoading,
-          isError: koreanMoviesQuery.isError,
-          showBrandBadges: true,
-        },
-        {
-          kind: 'core',
-          key: 'kdrama-top10',
-          title: 'Top 10 K-Dramas This Week',
-          data: trendingQuery.data ?? [],
-          isLoading: trendingQuery.isLoading,
-          isError: trendingQuery.isError,
-          showNumbers: true,
-        },
-      ];
+      const filmRows = allocateFeedSections(
+        [
+          {
+            row: {
+              kind: 'core' as const,
+              key: 'kdrama-films-focus',
+              title: 'Popular Korean Films',
+              data: koreanMoviesQuery.data ?? [],
+              isLoading: koreanMoviesQuery.isLoading,
+              isError: koreanMoviesQuery.isError,
+              showBrandBadges: true,
+            },
+          },
+          {
+            row: {
+              kind: 'core' as const,
+              key: 'kdrama-top10',
+              title: 'Top 10 K-Dramas This Week',
+              data: trendingQuery.data ?? [],
+              isLoading: trendingQuery.isLoading,
+              isError: trendingQuery.isError,
+              showNumbers: true,
+              viewAllSection: 'kdrama-trending',
+            },
+            showNumbers: true,
+            preserveRankOrder: true,
+            minItems: 10,
+            maxItems: 10,
+          },
+        ],
+        dedupOptions
+      );
+      return { rows: filmRows as KDramaRow[], coreSeenKeys: new Set<string>() };
     }
 
     if (selectedFilterMeta?.genreId) {
-      return [
-        {
-          kind: 'core',
-          key: `kdrama-filter-${activeFilter}`,
-          title: `${selectedFilterMeta.label} K-Dramas`,
-          data: selectedGenreQuery.data ?? [],
-          isLoading: selectedGenreQuery.isLoading,
-          isError: selectedGenreQuery.isError,
-          showBrandBadges: true,
-        },
-        {
-          kind: 'core',
-          key: 'kdrama-top10',
-          title: 'Top 10 K-Dramas This Week',
-          data: trendingQuery.data ?? [],
-          isLoading: trendingQuery.isLoading,
-          isError: trendingQuery.isError,
-          showNumbers: true,
-        },
-        {
-          kind: 'core',
-          key: 'kdrama-popular',
-          title: 'Fan Favorites',
-          data: popularQuery.data ?? [],
-          isLoading: popularQuery.isLoading,
-          isError: popularQuery.isError,
-        },
-      ];
+      const filterRows = allocateFeedSections(
+        [
+          {
+            row: {
+              kind: 'core' as const,
+              key: `kdrama-filter-${activeFilter}`,
+              title: `${selectedFilterMeta.label} K-Dramas`,
+              data: selectedGenreQuery.data ?? [],
+              isLoading: selectedGenreQuery.isLoading,
+              isError: selectedGenreQuery.isError,
+              showBrandBadges: true,
+            },
+          },
+          {
+            row: {
+              kind: 'core' as const,
+              key: 'kdrama-top10',
+              title: 'Top 10 K-Dramas This Week',
+              data: trendingQuery.data ?? [],
+              isLoading: trendingQuery.isLoading,
+              isError: trendingQuery.isError,
+              showNumbers: true,
+              viewAllSection: 'kdrama-trending',
+            },
+            showNumbers: true,
+            preserveRankOrder: true,
+            minItems: 10,
+            maxItems: 10,
+          },
+          {
+            row: {
+              kind: 'core' as const,
+              key: 'kdrama-popular',
+              title: 'Fan Favorites',
+              data: popularQuery.data ?? [],
+              isLoading: popularQuery.isLoading,
+              isError: popularQuery.isError,
+              viewAllSection: 'kdrama',
+            },
+          },
+        ],
+        dedupOptions
+      );
+      return { rows: filterRows as KDramaRow[], coreSeenKeys: new Set<string>() };
     }
 
-    const baseRows: KDramaRow[] = [];
+    const coreEntries: {
+      row: Extract<KDramaRow, { kind: 'core' }>;
+      showNumbers?: boolean;
+      preserveRankOrder?: boolean;
+      rotationStrength?: number;
+      minItems?: number;
+      maxItems?: number;
+    }[] = [
+      {
+        row: {
+          kind: 'core',
+          key: 'kdrama-for-you',
+          title: 'Recommended K-Dramas for You',
+          data: kdramaRecsQuery.data ?? [],
+          isLoading: kdramaRecsQuery.isLoading,
+          isError: kdramaRecsQuery.isError,
+          showBrandBadges: true,
+        },
+        rotationStrength: 3.0,
+      },
+    ];
 
-    if (tasteProfile.hasSignals) {
-      baseRows.push({
-        kind: 'core',
-        key: 'kdrama-for-you',
-        title: 'Top K-Drama Picks for You',
-        data: kdramaRecsQuery.data ?? [],
-        isLoading: kdramaRecsQuery.isLoading,
-        isError: kdramaRecsQuery.isError,
-        showBrandBadges: true,
-      });
-
-      if (
-        tasteProfile.kdramaPrimaryAnchor &&
-        (kdramaAnchorQuery.isLoading || (kdramaAnchorQuery.data?.length ?? 0) > 0)
-      ) {
-        baseRows.push({
+    if (
+      tasteProfile.hasSignals &&
+      tasteProfile.kdramaPrimaryAnchor &&
+      (kdramaAnchorQuery.isLoading || (kdramaAnchorQuery.data?.length ?? 0) > 0)
+    ) {
+      coreEntries.push({
+        row: {
           kind: 'core',
           key: `kdrama-anchor-${tasteProfile.kdramaPrimaryAnchor.id}`,
           title: tasteProfile.kdramaAnchorReason,
           data: kdramaAnchorQuery.data ?? [],
           isLoading: kdramaAnchorQuery.isLoading,
           isError: kdramaAnchorQuery.isError,
-        });
+        },
+      });
+    }
+
+    coreEntries.push(
+      {
+        row: {
+          kind: 'core',
+          key: 'kdrama-top10',
+          title: 'Top 10 K-Dramas This Week',
+          data: trendingQuery.data ?? [],
+          isLoading: trendingQuery.isLoading,
+          isError: trendingQuery.isError,
+          showNumbers: true,
+          viewAllSection: 'kdrama-trending',
+        },
+        showNumbers: true,
+        preserveRankOrder: true,
+        minItems: 10,
+        maxItems: 10,
+      },
+      {
+        row: {
+          kind: 'core',
+          key: 'kdrama-new',
+          title: 'New K-Drama Releases',
+          data: newReleasesQuery.data ?? [],
+          isLoading: newReleasesQuery.isLoading,
+          isError: newReleasesQuery.isError,
+          showBrandBadges: true,
+        },
+      },
+      {
+        row: {
+          kind: 'core',
+          key: 'kdrama-hidden-gems',
+          title: 'Hidden Gems from Korea',
+          data: hiddenGemsQuery.data ?? [],
+          isLoading: hiddenGemsQuery.isLoading,
+          isError: hiddenGemsQuery.isError,
+          showBrandBadges: true,
+          viewAllSection: 'kdrama-hidden-gems',
+        },
+        rotationStrength: 7.5,
+      },
+      {
+        row: {
+          kind: 'core',
+          key: 'kdrama-top-rated',
+          title: 'Highly Rated K-Dramas',
+          data: topRatedQuery.data ?? [],
+          isLoading: topRatedQuery.isLoading,
+          isError: topRatedQuery.isError,
+        },
+      },
+      {
+        row: {
+          kind: 'core',
+          key: 'kdrama-india',
+          title: 'Top 10 in India',
+          data: topIndiaQuery.data ?? [],
+          isLoading: topIndiaQuery.isLoading,
+          isError: topIndiaQuery.isError,
+          showNumbers: true,
+        },
+        showNumbers: true,
+        preserveRankOrder: true,
+        minItems: 10,
+        maxItems: 10,
+      },
+      {
+        row: {
+          kind: 'core',
+          key: 'kdrama-popular',
+          title: 'Popular K-Dramas',
+          data: popularQuery.data ?? [],
+          isLoading: popularQuery.isLoading,
+          isError: popularQuery.isError,
+          showBrandBadges: true,
+          viewAllSection: 'kdrama',
+        },
+      }
+    );
+
+    const allocated = allocateFeedSections(coreEntries, dedupOptions);
+    const seen = new Set<string>();
+    for (const r of allocated) {
+      for (const item of r.data) {
+        seen.add(contentKey(item));
       }
     }
 
-    return [
-      ...baseRows,
-      {
-        kind: 'core',
-        key: 'kdrama-top10',
-        title: 'Top 10 K-Dramas This Week',
-        data: trendingQuery.data ?? [],
-        isLoading: trendingQuery.isLoading,
-        isError: trendingQuery.isError,
-        showNumbers: true,
-      },
-      {
-        kind: 'core',
-        key: 'kdrama-new',
-        title: 'New K-Drama Releases',
-        data: newReleasesQuery.data ?? [],
-        isLoading: newReleasesQuery.isLoading,
-        isError: newReleasesQuery.isError,
-        showBrandBadges: true,
-      },
-      {
-        kind: 'core',
-        key: 'kdrama-india',
-        title: 'Top 10 in India',
-        data: topIndiaQuery.data ?? [],
-        isLoading: topIndiaQuery.isLoading,
-        isError: topIndiaQuery.isError,
-        showNumbers: true,
-      },
-      {
-        kind: 'core',
-        key: 'kdrama-popular',
-        title: 'Popular K-Dramas',
-        data: popularQuery.data ?? [],
-        isLoading: popularQuery.isLoading,
-        isError: popularQuery.isError,
-        showBrandBadges: true,
-      },
-      {
-        kind: 'films',
-        key: 'kdrama-korean-films',
-        title: 'Korean Blockbuster Films',
-      },
-      {
-        kind: 'genre',
-        key: 'kdrama-romance',
-        title: 'Heart-Fluttering Romance',
-        genreId: 10749,
-      },
-      {
-        kind: 'genre',
-        key: 'kdrama-thriller',
-        title: 'Crime, Mystery & Suspense',
-        genreId: 80,
-      },
-      {
-        kind: 'genre',
-        key: 'kdrama-action',
-        title: 'Action & Fantasy',
-        genreId: 10759,
-      },
-      {
-        kind: 'genre',
-        key: 'kdrama-comedy',
-        title: 'Comedy & Feel-Good',
-        genreId: 35,
-      },
-    ];
+    return {
+      rows: [
+        ...allocated,
+        {
+          kind: 'films',
+          key: 'kdrama-korean-films',
+          title: 'Korean Blockbuster Films',
+        },
+        {
+          kind: 'genre',
+          key: 'kdrama-romance',
+          title: 'Heart-Fluttering Romance',
+          genreId: 10749,
+        },
+        {
+          kind: 'genre',
+          key: 'kdrama-thriller',
+          title: 'Crime, Mystery & Suspense',
+          genreId: 80,
+        },
+        {
+          kind: 'genre',
+          key: 'kdrama-action',
+          title: 'Action & Fantasy',
+          genreId: 10759,
+        },
+        {
+          kind: 'genre',
+          key: 'kdrama-comedy',
+          title: 'Comedy & Feel-Good',
+          genreId: 35,
+        },
+      ] as KDramaRow[],
+      coreSeenKeys: seen,
+    };
   }, [
     activeFilter,
     selectedFilterMeta,
@@ -332,6 +550,12 @@ export default function KDramaScreen() {
     newReleasesQuery.data,
     newReleasesQuery.isLoading,
     newReleasesQuery.isError,
+    hiddenGemsQuery.data,
+    hiddenGemsQuery.isLoading,
+    hiddenGemsQuery.isError,
+    topRatedQuery.data,
+    topRatedQuery.isLoading,
+    topRatedQuery.isError,
     popularQuery.data,
     popularQuery.isLoading,
     popularQuery.isError,
@@ -345,7 +569,22 @@ export default function KDramaScreen() {
     kdramaAnchorQuery.data,
     kdramaAnchorQuery.isLoading,
     kdramaAnchorQuery.isError,
+    rotationSeed,
+    sessionShownSnapshot,
+    sessionReferenceNowMs,
   ]);
+
+  useEffect(() => {
+    const displayed: ContentItem[] = [];
+    for (const r of rows) {
+      if (r.kind === 'core' && r.data.length > 0) {
+        displayed.push(...r.data);
+      }
+    }
+    if (displayed.length > 0) {
+      recordFeedImpressions(displayed);
+    }
+  }, [rows, recordFeedImpressions]);
 
   const headerTop = insets.top + 8;
   const heroTopPadding = headerTop + 92;
@@ -377,12 +616,27 @@ export default function KDramaScreen() {
           <LazyKDramaCuratedRow
             title={item.title}
             genreId={item.genreId}
+            rotationSeed={rotationSeed}
+            shownSnapshot={sessionShownSnapshot}
+            referenceNowMs={sessionReferenceNowMs}
+            aboveKeys={coreSeenKeys}
+            onItemsDisplayed={recordFeedImpressions}
             onContentPress={handleContentPress}
           />
         );
       }
       if (item.kind === 'films') {
-        return <LazyKoreanFilmsRow title={item.title} onContentPress={handleContentPress} />;
+        return (
+          <LazyKoreanFilmsRow
+            title={item.title}
+            rotationSeed={rotationSeed}
+            shownSnapshot={sessionShownSnapshot}
+            referenceNowMs={sessionReferenceNowMs}
+            aboveKeys={coreSeenKeys}
+            onItemsDisplayed={recordFeedImpressions}
+            onContentPress={handleContentPress}
+          />
+        );
       }
       return (
         <HorizontalSection
@@ -392,11 +646,20 @@ export default function KDramaScreen() {
           isError={item.isError}
           showNumbers={item.showNumbers}
           showBrandBadges={item.showBrandBadges}
+          onViewAll={item.viewAllSection ? () => handleViewAll(item.viewAllSection!) : undefined}
           onContentPress={handleContentPress}
         />
       );
     },
-    [handleContentPress]
+    [
+      handleContentPress,
+      handleViewAll,
+      rotationSeed,
+      sessionShownSnapshot,
+      sessionReferenceNowMs,
+      coreSeenKeys,
+      recordFeedImpressions,
+    ]
   );
 
   return (
@@ -431,7 +694,10 @@ export default function KDramaScreen() {
             return (
               <Pressable
                 key={f.key}
-                onPress={() => setActiveFilter(f.key)}
+                onPress={() => {
+                  setActiveFilter(f.key);
+                  if (f.genreId) recordCategorySignal(f.genreId);
+                }}
                 style={[styles.pill, active && styles.pillActive]}
               >
                 <Text style={[styles.pillText, active && styles.pillTextActive]}>
@@ -440,6 +706,7 @@ export default function KDramaScreen() {
               </Pressable>
             );
           })}
+          <NsfwFilterBadge />
         </ScrollView>
       </View>
 

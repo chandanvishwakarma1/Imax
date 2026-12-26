@@ -9,6 +9,7 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint",
+    "test:recommendations": "node ./scripts/verify-recommendations.mjs",
     "ota:preview": "eas update --channel preview --environment preview",
     "ota:production": "eas update --channel production --environment production",
     "release:android": "node ./scripts/release-android.mjs"

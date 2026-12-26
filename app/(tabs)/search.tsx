@@ -1,5 +1,6 @@
 import { ContentItem, getImageUrl } from '@/api/getProviders';
 import { NetflixRibbon } from '@/components/NetflixBrand';
+import { NsfwFilterBadge } from '@/components/NsfwFilterBadge';
 import { useLibrary } from '@/hooks/useLibrary';
 import {
   usePopularAnime,
@@ -396,6 +397,7 @@ export default function SearchScreen() {
                     </Pressable>
                   );
                 })}
+                <NsfwFilterBadge />
               </ScrollView>
 
               <Text style={styles.resultsHeader}>{browseData.title}</Text>

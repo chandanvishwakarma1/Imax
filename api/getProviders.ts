@@ -1,3 +1,18 @@
+import {
+  filterSafeContent,
+  getTmdbIncludeAdultParam,
+  isAllowedFeedItem,
+  isKoreanContentMetadata,
+  isNsfwFilterEnabled,
+  isValidAnimeMetadata,
+} from '@/utils/contentFilter';
+import {
+  getImpressionPenalty,
+  getRotatedPage,
+  hashString,
+  ImpressionEntry,
+} from '@/utils/feedRotation';
+
 // TMDB API token
 const TMDB_API_TOKEN =
   'eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiIyYzNhNGNhMTAwZGFiMjVjYjQ4YmFjNDgxMGRlYjhlZCIsIm5iZiI6MTc3NjkyMTA1Ny43Nywic3ViIjoiNjllOWE5ZTFiNTA1YjFkZTMwNmIxZWQ0Iiwic2NvcGVzIjpbImFwaV9yZWFkIl0sInZlcnNpb24iOjF9.J6m4KIpfPKa9QfjEB-pEZd-Gpv2RZ7ItFcop5LSNurg';
@@ -42,6 +57,8 @@ export interface ContentItem {
   first_air_date?: string;
   name?: string;
   original_language?: string;
+  popularity?: number;
+  adult?: boolean;
 }
 
 export interface SeasonInfo {
@@ -81,6 +98,7 @@ export interface TVSeriesDetails {
   episode_run_time: number[];
   status: string;
   type: string;
+  imdb_id?: string | null;
 }
 
 export interface MovieDetails {
@@ -95,6 +113,7 @@ export interface MovieDetails {
   genres: { id: number; name: string }[];
   tagline?: string;
   status?: string;
+  imdb_id?: string | null;
 }
 
 export interface CastMember {
@@ -218,6 +237,8 @@ function mapContentItem(item: any, explicitType?: 'movie' | 'tv'): ContentItem {
     first_air_date: item.first_air_date,
     name: item.name,
     original_language: item.original_language,
+    popularity: typeof item.popularity === 'number' ? item.popularity : undefined,
+    adult: typeof item.adult === 'boolean' ? item.adult : undefined,
   };
 }
 
@@ -249,11 +270,13 @@ export const getProviderContent = async (
   page = 1
 ): Promise<{ items: ContentItem[]; totalPages: number; totalResults: number }> => {
   const data = await tmdbFetch<any>(
-    `/discover/${mediaType}?watch_region=US&with_watch_providers=${providerId}&language=en-US&page=${page}`
+    `/discover/${mediaType}?watch_region=US&with_watch_providers=${providerId}&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
   );
 
   return {
-    items: (data.results || []).map((item: any) => mapContentItem(item, mediaType)),
+    items: (data.results || [])
+      .filter((item: any) => isAllowedFeedItem(item))
+      .map((item: any) => mapContentItem(item, mediaType)),
     totalPages: data.total_pages || 1,
     totalResults: data.total_results || 0,
   };
@@ -326,17 +349,14 @@ export const searchContent = async (
   }
 
   const data = await tmdbFetch<any>(
-    `/search/multi?query=${encodeURIComponent(query)}&include_adult=false&language=en-US&page=${page}`
+    `/search/multi?query=${encodeURIComponent(query)}&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
   );
 
   const items: ContentItem[] = (data.results || [])
     .filter(
       (item: any) =>
         (item.media_type === 'movie' || item.media_type === 'tv') &&
-        item.adult !== true &&
-        !NSFW_ANIME_REGEX.test(
-          `${item.title || ''} ${item.name || ''} ${item.original_title || ''} ${item.overview || ''}`
-        )
+        isAllowedFeedItem(item)
     )
     .map((item: any) => mapContentItem(item, item.media_type));
 
@@ -360,223 +380,295 @@ export const getMoreSearchResults = async (
 };
 
 /** Fetch trending movies and TV shows */
-export const getTrending = async (timeWindow: 'day' | 'week' = 'week'): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>(`/trending/all/${timeWindow}?language=en-US`);
+export const getTrending = async (
+  timeWindow: 'day' | 'week' = 'week',
+  page = 1
+): Promise<ContentItem[]> => {
+  const data = await tmdbFetch<any>(
+    `/trending/all/${timeWindow}?${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+  );
   return (data.results || [])
-    .filter((item: any) => item.media_type === 'movie' || item.media_type === 'tv')
+    .filter(
+      (item: any) =>
+        (item.media_type === 'movie' || item.media_type === 'tv') && isAllowedFeedItem(item)
+    )
     .map((item: any) => mapContentItem(item, item.media_type));
 };
 
-/** Fetch top 10 content on Netflix (Movies + Series blend or Movies) */
-export const getNetflixTop10 = async (): Promise<ContentItem[]> => {
+/** Fetch top 10 content on Netflix */
+export const getNetflixTop10 = async (page = 1): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    '/discover/movie?with_watch_providers=8&watch_region=US&sort_by=popularity.desc&language=en-US&page=1'
+    `/discover/movie?with_watch_providers=8&watch_region=US&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
   );
   return (data.results || [])
-    .slice(0, 10)
+    .filter((item: any) => isAllowedFeedItem(item))
+    .slice(0, page === 1 ? 10 : 20)
     .map((item: any) => mapContentItem(item, 'movie'));
 };
 
 /** Fetch top 10 TV series on Netflix */
-export const getNetflixTop10Series = async (): Promise<ContentItem[]> => {
+export const getNetflixTop10Series = async (page = 1): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    '/discover/tv?with_watch_providers=8&watch_region=US&sort_by=popularity.desc&language=en-US&page=1'
+    `/discover/tv?with_watch_providers=8&watch_region=US&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
   );
   return (data.results || [])
-    .slice(0, 10)
+    .filter((item: any) => isAllowedFeedItem(item))
+    .slice(0, page === 1 ? 10 : 20)
     .map((item: any) => mapContentItem(item, 'tv'));
 };
 
-/** Fetch new releases (movies from last 30 days) */
-export const getNewReleases = async (): Promise<ContentItem[]> => {
-  const thirtyDaysAgo = new Date();
-  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-  const dateStr = thirtyDaysAgo.toISOString().split('T')[0];
-
-  const data = await tmdbFetch<any>(
-    `/discover/movie?primary_release_date.gte=${dateStr}&sort_by=popularity.desc&language=en-US&page=1`
-  );
-  return (data.results || [])
-    .slice(0, 15)
-    .map((item: any) => mapContentItem(item, 'movie'));
-};
-
-/** Fetch trending K-Dramas this week */
-export const getTrendingKDramas = async (): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>('/trending/tv/week?language=en-US');
-  let filtered = (data.results || []).filter((item: any) => item.original_language === 'ko');
-
-  if (filtered.length < 10) {
-    const popularData = await tmdbFetch<any>(
-      '/discover/tv?with_original_language=ko&sort_by=popularity.desc&language=en-US&page=1'
-    );
-    const seen = new Set(filtered.map((f: any) => f.id));
-    const supplement = (popularData.results || []).filter((item: any) => !seen.has(item.id));
-    filtered = [...filtered, ...supplement];
-  }
-
-  return filtered.slice(0, 10).map((item: any) => mapContentItem(item, 'tv'));
-};
-
-/** Fetch new K-Drama releases */
-export const getNewKDramaReleases = async (): Promise<ContentItem[]> => {
+/** Fetch new releases (movies from last 60 days) */
+export const getNewReleases = async (page = 1): Promise<ContentItem[]> => {
   const sixtyDaysAgo = new Date();
   sixtyDaysAgo.setDate(sixtyDaysAgo.getDate() - 60);
   const dateStr = sixtyDaysAgo.toISOString().split('T')[0];
 
   const data = await tmdbFetch<any>(
-    `/discover/tv?with_original_language=ko&first_air_date.gte=${dateStr}&sort_by=popularity.desc&language=en-US&page=1`
+    `/discover/movie?primary_release_date.gte=${dateStr}&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
   );
   return (data.results || [])
-    .slice(0, 12)
+    .filter((item: any) => isAllowedFeedItem(item))
+    .slice(0, 18)
+    .map((item: any) => mapContentItem(item, 'movie'));
+};
+
+/** Fetch trending K-Dramas this week */
+export const getTrendingKDramas = async (page = 1): Promise<ContentItem[]> => {
+  const data = await tmdbFetch<any>(
+    `/trending/tv/week?${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+  );
+  let filtered = (data.results || []).filter((item: any) => isKoreanContentMetadata(item));
+
+  if (filtered.length < 10) {
+    const popularData = await tmdbFetch<any>(
+      `/discover/tv?with_original_language=ko&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+    );
+    const seen = new Set(filtered.map((f: any) => f.id));
+    const supplement = (popularData.results || []).filter(
+      (item: any) => !seen.has(item.id) && isKoreanContentMetadata(item)
+    );
+    filtered = [...filtered, ...supplement];
+  }
+
+  return filtered.slice(0, page === 1 ? 12 : 20).map((item: any) => mapContentItem(item, 'tv'));
+};
+
+/** Fetch new K-Drama releases */
+export const getNewKDramaReleases = async (page = 1): Promise<ContentItem[]> => {
+  const ninetyDaysAgo = new Date();
+  ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
+  const dateStr = ninetyDaysAgo.toISOString().split('T')[0];
+
+  const data = await tmdbFetch<any>(
+    `/discover/tv?with_original_language=ko&first_air_date.gte=${dateStr}&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+  );
+  return (data.results || [])
+    .filter((item: any) => isKoreanContentMetadata(item))
+    .slice(0, 15)
     .map((item: any) => mapContentItem(item, 'tv'));
 };
 
 /** Fetch popular K-Dramas */
-export const getPopularKDramas = async (): Promise<ContentItem[]> => {
+export const getPopularKDramas = async (page = 1): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    '/discover/tv?with_original_language=ko&sort_by=popularity.desc&language=en-US&page=1'
+    `/discover/tv?with_original_language=ko&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
   );
   return (data.results || [])
-    .slice(0, 12)
+    .filter((item: any) => isKoreanContentMetadata(item))
+    .slice(0, 16)
     .map((item: any) => mapContentItem(item, 'tv'));
 };
 
 /** Fetch top K-Dramas in India */
-export const getTopKDramasInIndia = async (): Promise<ContentItem[]> => {
+export const getTopKDramasInIndia = async (page = 1): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    '/discover/tv?with_original_language=ko&region=IN&sort_by=popularity.desc&language=en-US&page=1'
+    `/discover/tv?with_original_language=ko&watch_region=IN&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
   );
   return (data.results || [])
-    .slice(0, 10)
+    .filter((item: any) => isKoreanContentMetadata(item))
+    .slice(0, 12)
+    .map((item: any) => mapContentItem(item, 'tv'));
+};
+
+/** Fetch highly rated K-Dramas */
+export const getTopRatedKDramas = async (page = 1): Promise<ContentItem[]> => {
+  const data = await tmdbFetch<any>(
+    `/discover/tv?with_original_language=ko&vote_average.gte=8.0&vote_count.gte=80&sort_by=vote_average.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+  );
+  return (data.results || [])
+    .filter((item: any) => isKoreanContentMetadata(item))
+    .slice(0, 15)
+    .map((item: any) => mapContentItem(item, 'tv'));
+};
+
+/** Fetch lesser-known but highly acclaimed K-Drama hidden gems */
+export const getKDramaHiddenGems = async (page = 1): Promise<ContentItem[]> => {
+  const data = await tmdbFetch<any>(
+    `/discover/tv?with_original_language=ko&vote_average.gte=7.7&vote_count.gte=25&vote_count.lte=450&sort_by=vote_average.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+  );
+  return (data.results || [])
+    .filter((item: any) => isKoreanContentMetadata(item))
+    .slice(0, 15)
     .map((item: any) => mapContentItem(item, 'tv'));
 };
 
 /** Fetch top K-Dramas */
 export const getTopKDramas = getPopularKDramas;
 
-const NSFW_ANIME_REGEX =
-  /\b(hentai|ecchi|erotica|erotic|porn|porno|pornography|xxx|nsfw|softcore|hardcore|uncensored|adult\s*video|nc-17|18\+|stripper|brothel|sexually\s+explicit|fetish|bdsm|nudity)\b/i;
-
-function isSafeAnimeRaw(raw: any): boolean {
-  if (!raw || raw.adult === true) return false;
-  if (!raw.poster_path) return false;
-  const text = `${raw.title || ''} ${raw.name || ''} ${raw.original_title || ''} ${raw.original_name || ''} ${raw.overview || ''}`;
-  if (NSFW_ANIME_REGEX.test(text)) return false;
-  if ((raw.vote_count ?? 0) < 10 && (!raw.overview || raw.overview.trim().length < 15)) {
-    return false;
-  }
-  return true;
-}
-
-/** Fetch trending Anime this week (SFW filtered) */
-export const getTrendingAnime = async (): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>('/trending/tv/week?language=en-US&include_adult=false');
+/** Fetch trending Anime this week */
+export const getTrendingAnime = async (page = 1): Promise<ContentItem[]> => {
+  const data = await tmdbFetch<any>(
+    `/trending/tv/week?${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+  );
   const trending: ContentItem[] = (data.results || [])
-    .filter(
-      (item: any) =>
-        item.original_language === 'ja' && item.genre_ids?.includes(16) && isSafeAnimeRaw(item)
-    )
+    .filter((item: any) => isValidAnimeMetadata(item))
     .map((item: any) => mapContentItem(item, 'tv'));
 
-  if (trending.length >= 10) return trending.slice(0, 10);
+  if (trending.length >= 10) return trending.slice(0, page === 1 ? 12 : 20);
 
   const fallback = await tmdbFetch<any>(
-    '/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&include_adult=false&sort_by=popularity.desc&language=en-US&page=1'
+    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
   );
   const seen = new Set(trending.map((item: ContentItem) => item.id));
   const extra: ContentItem[] = (fallback.results || [])
-    .filter((item: any) => !seen.has(item.id) && isSafeAnimeRaw(item))
+    .filter((item: any) => !seen.has(item.id) && isValidAnimeMetadata(item))
     .map((item: any) => mapContentItem(item, 'tv'));
-  return [...trending, ...extra].slice(0, 10);
+  return [...trending, ...extra].slice(0, 12);
 };
 
-/** Fetch new Anime releases (SFW filtered) */
-export const getNewAnimeReleases = async (): Promise<ContentItem[]> => {
+/** Fetch new Anime releases */
+export const getNewAnimeReleases = async (page = 1): Promise<ContentItem[]> => {
   const ninetyDaysAgo = new Date();
   ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
   const dateStr = ninetyDaysAgo.toISOString().split('T')[0];
 
   const data = await tmdbFetch<any>(
-    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&first_air_date.gte=${dateStr}&include_adult=false&sort_by=popularity.desc&language=en-US&page=1`
+    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&first_air_date.gte=${dateStr}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
   );
   return (data.results || [])
-    .filter(isSafeAnimeRaw)
+    .filter((item: any) => isValidAnimeMetadata(item))
+    .slice(0, 15)
+    .map((item: any) => mapContentItem(item, 'tv'));
+};
+
+/** Fetch popular Anime */
+export const getPopularAnime = async (page = 1): Promise<ContentItem[]> => {
+  const data = await tmdbFetch<any>(
+    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
+  );
+  return (data.results || [])
+    .filter((item: any) => isValidAnimeMetadata(item))
+    .slice(0, 16)
+    .map((item: any) => mapContentItem(item, 'tv'));
+};
+
+/** Fetch top Anime in India */
+export const getTopAnimeInIndia = async (page = 1): Promise<ContentItem[]> => {
+  const data = await tmdbFetch<any>(
+    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&watch_region=IN&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
+  );
+  return (data.results || [])
+    .filter((item: any) => isValidAnimeMetadata(item))
     .slice(0, 12)
     .map((item: any) => mapContentItem(item, 'tv'));
 };
 
-/** Fetch popular Anime (SFW filtered) */
-export const getPopularAnime = async (): Promise<ContentItem[]> => {
+/** Fetch highly rated Anime series */
+export const getTopRatedAnime = async (page = 1): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    '/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&include_adult=false&sort_by=popularity.desc&language=en-US&page=1'
+    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&vote_average.gte=8.0&vote_count.gte=120&${getTmdbIncludeAdultParam()}&sort_by=vote_average.desc&language=en-US&page=${page}`
   );
   return (data.results || [])
-    .filter(isSafeAnimeRaw)
-    .slice(0, 12)
+    .filter((item: any) => isValidAnimeMetadata(item))
+    .slice(0, 15)
     .map((item: any) => mapContentItem(item, 'tv'));
 };
 
-/** Fetch top Anime in India (SFW filtered) */
-export const getTopAnimeInIndia = async (): Promise<ContentItem[]> => {
+/** Fetch lesser-known Anime hidden gems */
+export const getAnimeHiddenGems = async (page = 1): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    '/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&region=IN&include_adult=false&sort_by=popularity.desc&language=en-US&page=1'
+    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&vote_average.gte=7.6&vote_count.gte=35&vote_count.lte=500&${getTmdbIncludeAdultParam()}&sort_by=vote_average.desc&language=en-US&page=${page}`
   );
   return (data.results || [])
-    .filter(isSafeAnimeRaw)
-    .slice(0, 10)
+    .filter((item: any) => isValidAnimeMetadata(item))
+    .slice(0, 15)
     .map((item: any) => mapContentItem(item, 'tv'));
 };
 
-/** Fetch SFW Anime Feature Films (capped at MPAA R to block 18+/NC-17 explicit films) */
-export const getAnimeMovies = async (): Promise<ContentItem[]> => {
+/** Fetch classic-era Anime (pre-2016) for decade diversity */
+export const getAnimeClassicEra = async (page = 1): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    '/discover/movie?with_original_language=ja&with_genres=16&certification_country=US&certification.lte=R&include_adult=false&sort_by=popularity.desc&language=en-US&page=1'
+    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&first_air_date.lte=2015-12-31&vote_average.gte=7.5&vote_count.gte=150&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
   );
   return (data.results || [])
-    .filter(isSafeAnimeRaw)
-    .slice(0, 12)
+    .filter((item: any) => isValidAnimeMetadata(item))
+    .slice(0, 15)
+    .map((item: any) => mapContentItem(item, 'tv'));
+};
+
+/** Fetch Anime Feature Films (respects centralized NSFW certification bounds) */
+export const getAnimeMovies = async (page = 1): Promise<ContentItem[]> => {
+  const certFilter = isNsfwFilterEnabled()
+    ? '&certification_country=US&certification.lte=R'
+    : '';
+  const data = await tmdbFetch<any>(
+    `/discover/movie?with_original_language=ja&with_genres=16${certFilter}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
+  );
+  return (data.results || [])
+    .filter((item: any) => isValidAnimeMetadata(item))
+    .slice(0, 15)
     .map((item: any) => mapContentItem(item, 'movie'));
 };
 
-/** Fetch top Anime (SFW filtered) */
-export const getTopAnime = async (): Promise<ContentItem[]> => {
+/** Fetch top Anime */
+export const getTopAnime = async (page = 1): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    '/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&include_adult=false&sort_by=popularity.desc&language=en-US&page=1'
+    `/discover/tv?with_original_language=ja&with_genres=16&without_genres=10763,10764,10767&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
   );
   return (data.results || [])
-    .filter(isSafeAnimeRaw)
+    .filter((item: any) => isValidAnimeMetadata(item))
     .slice(0, 20)
     .map((item: any) => mapContentItem(item, 'tv'));
 };
 
 /** Fetch popular TV series */
-export const getPopularSeries = async (): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>('/tv/popular?language=en-US&page=1');
+export const getPopularSeries = async (page = 1): Promise<ContentItem[]> => {
+  const data = await tmdbFetch<any>(
+    `/tv/popular?${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+  );
   return (data.results || [])
-    .slice(0, 15)
+    .filter((item: any) => isAllowedFeedItem(item))
+    .slice(0, 18)
     .map((item: any) => mapContentItem(item, 'tv'));
 };
 
 /** Fetch popular movies */
-export const getPopularMovies = async (): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>('/movie/popular?language=en-US&page=1');
+export const getPopularMovies = async (page = 1): Promise<ContentItem[]> => {
+  const data = await tmdbFetch<any>(
+    `/movie/popular?${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+  );
   return (data.results || [])
-    .slice(0, 15)
+    .filter((item: any) => isAllowedFeedItem(item))
+    .slice(0, 18)
     .map((item: any) => mapContentItem(item, 'movie'));
 };
 
 /** Fetch top 10 content in India */
-export const getTopInIndia = async (): Promise<ContentItem[]> => {
-  const data = await tmdbFetch<any>('/movie/popular?region=IN&language=en-US&page=1');
+export const getTopInIndia = async (page = 1): Promise<ContentItem[]> => {
+  const data = await tmdbFetch<any>(
+    `/movie/popular?region=IN&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+  );
   return (data.results || [])
-    .slice(0, 10)
+    .filter((item: any) => isAllowedFeedItem(item))
+    .slice(0, page === 1 ? 10 : 18)
     .map((item: any) => mapContentItem(item, 'movie'));
 };
 
-/** Fetch movie details (runtime, genres, backdrop) */
+/** Fetch movie details (runtime, genres, backdrop, external IDs) */
 export const getMovieDetails = async (movieId: number): Promise<MovieDetails> => {
-  const data = await tmdbFetch<any>(`/movie/${movieId}?language=en-US`);
+  const data = await tmdbFetch<any>(
+    `/movie/${movieId}?append_to_response=external_ids&language=en-US`
+  );
   return {
     id: data.id,
     title: data.title,
@@ -589,12 +681,15 @@ export const getMovieDetails = async (movieId: number): Promise<MovieDetails> =>
     genres: data.genres || [],
     tagline: data.tagline,
     status: data.status,
+    imdb_id: data.external_ids?.imdb_id ?? data.imdb_id ?? null,
   };
 };
 
-/** Fetch TV series details including seasons */
+/** Fetch TV series details including seasons and external IDs */
 export const getTVSeriesDetails = async (seriesId: number): Promise<TVSeriesDetails> => {
-  const data = await tmdbFetch<any>(`/tv/${seriesId}?language=en-US`);
+  const data = await tmdbFetch<any>(
+    `/tv/${seriesId}?append_to_response=external_ids&language=en-US`
+  );
 
   return {
     id: data.id,
@@ -621,7 +716,58 @@ export const getTVSeriesDetails = async (seriesId: number): Promise<TVSeriesDeta
     episode_run_time: data.episode_run_time || [],
     status: data.status || 'Ended',
     type: data.type || 'Scripted',
+    imdb_id: data.external_ids?.imdb_id ?? null,
   };
+};
+
+export interface ImdbRatingResult {
+  imdbId: string;
+  rating: string;
+}
+
+/** Fetch IMDb rating via TMDB external_ids and Stremio Cinemeta metadata */
+export const getImdbRating = async (
+  tmdbId: number,
+  mediaType: 'movie' | 'tv',
+  knownImdbId?: string | null
+): Promise<ImdbRatingResult | null> => {
+  if (!tmdbId) return null;
+  let imdbId = knownImdbId?.trim() || null;
+
+  if (!imdbId) {
+    try {
+      const ext = await tmdbFetch<{ imdb_id?: string | null }>(
+        `/${mediaType}/${tmdbId}/external_ids`
+      );
+      imdbId = ext?.imdb_id?.trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (!imdbId || !imdbId.startsWith('tt')) return null;
+
+  const cinemetaType = mediaType === 'tv' ? 'series' : 'movie';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const res = await fetch(`https://v3-cinemeta.strem.io/meta/${cinemetaType}/${imdbId}.json`, {
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const raw = data?.meta?.imdbRating;
+    const parsed = raw !== null && raw !== undefined ? Number.parseFloat(String(raw)) : NaN;
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 10) return null;
+    return {
+      imdbId,
+      rating: parsed.toFixed(1),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 /** Fetch episodes for a specific season of a TV series */
@@ -666,14 +812,14 @@ export const getSimilarContent = async (
   mediaType: 'movie' | 'tv'
 ): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    `/${mediaType}/${contentId}/recommendations?language=en-US&page=1`
+    `/${mediaType}/${contentId}/recommendations?${getTmdbIncludeAdultParam()}&language=en-US&page=1`
   );
-  let results = (data.results || []).slice(0, 12);
+  let results = (data.results || []).filter((item: any) => isAllowedFeedItem(item)).slice(0, 14);
   if (results.length === 0) {
     const similarData = await tmdbFetch<any>(
-      `/${mediaType}/${contentId}/similar?language=en-US&page=1`
+      `/${mediaType}/${contentId}/similar?${getTmdbIncludeAdultParam()}&language=en-US&page=1`
     );
-    results = (similarData.results || []).slice(0, 12);
+    results = (similarData.results || []).filter((item: any) => isAllowedFeedItem(item)).slice(0, 14);
   }
   return results.map((item: any) => mapContentItem(item, mediaType));
 };
@@ -681,52 +827,63 @@ export const getSimilarContent = async (
 /** Fetch content by genre ID */
 export const getContentByGenre = async (
   genreId: number,
-  mediaType: 'movie' | 'tv' = 'movie'
+  mediaType: 'movie' | 'tv' = 'movie',
+  page = 1
 ): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    `/discover/${mediaType}?with_genres=${genreId}&sort_by=popularity.desc&language=en-US&page=1`
+    `/discover/${mediaType}?with_genres=${genreId}&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
   );
   return (data.results || [])
-    .slice(0, 12)
+    .filter((item: any) => isAllowedFeedItem(item))
+    .slice(0, 16)
     .map((item: any) => mapContentItem(item, mediaType));
 };
 
 /** Fetch K-Drama content filtered by genre ID (movies + TV) */
-export const getKDramaContentByGenre = async (genreId: number): Promise<ContentItem[]> => {
+export const getKDramaContentByGenre = async (genreId: number, page = 1): Promise<ContentItem[]> => {
   const [tvData, movieData] = await Promise.all([
     tmdbFetch<any>(
-      `/discover/tv?with_original_language=ko&with_genres=${genreId}&sort_by=popularity.desc&language=en-US&page=1`
+      `/discover/tv?with_original_language=ko&with_genres=${genreId}&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
     ),
     tmdbFetch<any>(
-      `/discover/movie?with_original_language=ko&with_genres=${genreId}&sort_by=popularity.desc&language=en-US&page=1`
+      `/discover/movie?with_original_language=ko&with_genres=${genreId}&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
     ),
   ]);
 
   const combined = [
-    ...(tvData.results || []).map((item: any) => mapContentItem(item, 'tv')),
-    ...(movieData.results || []).map((item: any) => mapContentItem(item, 'movie')),
-  ];
-  return deduplicateById(combined).slice(0, 12);
-};
-
-/** Fetch Anime content filtered by genre ID (SFW movies + TV) */
-export const getAnimeContentByGenre = async (genreId: number): Promise<ContentItem[]> => {
-  const [tvData, movieData] = await Promise.all([
-    tmdbFetch<any>(
-      `/discover/tv?with_original_language=ja&with_genres=16,${genreId}&without_genres=10763,10764,10767&include_adult=false&sort_by=popularity.desc&language=en-US&page=1`
-    ),
-    tmdbFetch<any>(
-      `/discover/movie?with_original_language=ja&with_genres=16,${genreId}&certification_country=US&certification.lte=R&include_adult=false&sort_by=popularity.desc&language=en-US&page=1`
-    ),
-  ]);
-
-  const combined = [
-    ...(tvData.results || []).filter(isSafeAnimeRaw).map((item: any) => mapContentItem(item, 'tv')),
+    ...(tvData.results || [])
+      .filter((item: any) => isKoreanContentMetadata(item))
+      .map((item: any) => mapContentItem(item, 'tv')),
     ...(movieData.results || [])
-      .filter(isSafeAnimeRaw)
+      .filter((item: any) => isKoreanContentMetadata(item))
       .map((item: any) => mapContentItem(item, 'movie')),
   ];
-  return deduplicateById(combined).slice(0, 12);
+  return deduplicateById(combined).slice(0, 16);
+};
+
+/** Fetch Anime content filtered by genre ID (movies + TV) */
+export const getAnimeContentByGenre = async (genreId: number, page = 1): Promise<ContentItem[]> => {
+  const certFilter = isNsfwFilterEnabled()
+    ? '&certification_country=US&certification.lte=R'
+    : '';
+  const [tvData, movieData] = await Promise.all([
+    tmdbFetch<any>(
+      `/discover/tv?with_original_language=ja&with_genres=16,${genreId}&without_genres=10763,10764,10767&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
+    ),
+    tmdbFetch<any>(
+      `/discover/movie?with_original_language=ja&with_genres=16,${genreId}${certFilter}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${page}`
+    ),
+  ]);
+
+  const combined = [
+    ...(tvData.results || [])
+      .filter((item: any) => isValidAnimeMetadata(item))
+      .map((item: any) => mapContentItem(item, 'tv')),
+    ...(movieData.results || [])
+      .filter((item: any) => isValidAnimeMetadata(item))
+      .map((item: any) => mapContentItem(item, 'movie')),
+  ];
+  return deduplicateById(combined).slice(0, 16);
 };
 
 /** Fetch videos/trailers for a movie or TV show from TMDB */
@@ -750,30 +907,38 @@ export const getContentVideos = async (
 };
 
 /** Fetch sports content */
-export const getSportsContent = async (): Promise<ContentItem[]> => {
+export const getSportsContent = async (page = 1): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    '/discover/movie?with_keywords=6075&sort_by=popularity.desc&language=en-US&page=1'
+    `/discover/movie?with_keywords=6075&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
   );
   return (data.results || [])
-    .slice(0, 12)
+    .filter((item: any) => isAllowedFeedItem(item))
+    .slice(0, 15)
     .map((item: any) => mapContentItem(item, 'movie'));
 };
 
 /** Fetch critically acclaimed movies & TV */
 export const getCriticallyAcclaimed = async (
-  mediaFilter: 'all' | 'movie' | 'tv' = 'all'
+  mediaFilter: 'all' | 'movie' | 'tv' = 'all',
+  page = 1
 ): Promise<ContentItem[]> => {
   const fetchMovies = async () => {
     const data = await tmdbFetch<any>(
-      '/discover/movie?vote_average.gte=7.8&vote_count.gte=1200&sort_by=vote_average.desc&language=en-US&page=1'
+      `/discover/movie?vote_average.gte=7.8&vote_count.gte=1200&sort_by=vote_average.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
     );
-    return (data.results || []).slice(0, 12).map((item: any) => mapContentItem(item, 'movie'));
+    return (data.results || [])
+      .filter((item: any) => isAllowedFeedItem(item))
+      .slice(0, 14)
+      .map((item: any) => mapContentItem(item, 'movie'));
   };
   const fetchTv = async () => {
     const data = await tmdbFetch<any>(
-      '/discover/tv?vote_average.gte=8.0&vote_count.gte=800&sort_by=vote_average.desc&language=en-US&page=1'
+      `/discover/tv?vote_average.gte=8.0&vote_count.gte=800&sort_by=vote_average.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
     );
-    return (data.results || []).slice(0, 12).map((item: any) => mapContentItem(item, 'tv'));
+    return (data.results || [])
+      .filter((item: any) => isAllowedFeedItem(item))
+      .slice(0, 14)
+      .map((item: any) => mapContentItem(item, 'tv'));
   };
 
   if (mediaFilter === 'movie') return fetchMovies();
@@ -785,7 +950,86 @@ export const getCriticallyAcclaimed = async (
     if (movies[i]) mixed.push(movies[i]);
     if (tv[i]) mixed.push(tv[i]);
   }
-  return deduplicateById(mixed).slice(0, 15);
+  return deduplicateById(mixed).slice(0, 16);
+};
+
+/** Fetch high-rated lesser-known Hidden Gems (rating >= 7.5 with lower vote ceiling) */
+export const getHiddenGems = async (
+  mediaFilter: 'all' | 'movie' | 'tv' = 'all',
+  page = 1
+): Promise<ContentItem[]> => {
+  const fetchMovies = async () => {
+    const data = await tmdbFetch<any>(
+      `/discover/movie?vote_average.gte=7.5&vote_count.gte=120&vote_count.lte=2200&sort_by=vote_average.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+    );
+    return (data.results || [])
+      .filter((item: any) => isAllowedFeedItem(item))
+      .slice(0, 14)
+      .map((item: any) => mapContentItem(item, 'movie'));
+  };
+  const fetchTv = async () => {
+    const data = await tmdbFetch<any>(
+      `/discover/tv?vote_average.gte=7.7&vote_count.gte=80&vote_count.lte=1500&sort_by=vote_average.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+    );
+    return (data.results || [])
+      .filter((item: any) => isAllowedFeedItem(item))
+      .slice(0, 14)
+      .map((item: any) => mapContentItem(item, 'tv'));
+  };
+
+  if (mediaFilter === 'movie') return fetchMovies();
+  if (mediaFilter === 'tv') return fetchTv();
+
+  const [movies, tv] = await Promise.all([fetchMovies(), fetchTv()]);
+  const mixed: ContentItem[] = [];
+  for (let i = 0; i < Math.max(movies.length, tv.length); i++) {
+    if (movies[i]) mixed.push(movies[i]);
+    if (tv[i]) mixed.push(tv[i]);
+  }
+  return deduplicateById(mixed).slice(0, 16);
+};
+
+/** Fetch exploratory cross-genre/era discovery feed to break repetitive loops */
+export const getDiscoverSomethingNew = async ({
+  excludedGenres = [],
+  mediaFilter = 'all',
+  page = 1,
+}: {
+  excludedGenres?: number[];
+  mediaFilter?: 'all' | 'movie' | 'tv';
+  page?: number;
+} = {}): Promise<ContentItem[]> => {
+  const withoutParam =
+    excludedGenres.length > 0 ? `&without_genres=${encodeURIComponent(excludedGenres.slice(0, 2).join(','))}` : '';
+  const fetchMovies = async () => {
+    const data = await tmdbFetch<any>(
+      `/discover/movie?vote_average.gte=6.9&vote_count.gte=90&vote_count.lte=5000${withoutParam}&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+    );
+    return (data.results || [])
+      .filter((item: any) => isAllowedFeedItem(item))
+      .slice(0, 14)
+      .map((item: any) => mapContentItem(item, 'movie'));
+  };
+  const fetchTv = async () => {
+    const data = await tmdbFetch<any>(
+      `/discover/tv?vote_average.gte=7.0&vote_count.gte=60&vote_count.lte=3500${withoutParam}&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+    );
+    return (data.results || [])
+      .filter((item: any) => isAllowedFeedItem(item))
+      .slice(0, 14)
+      .map((item: any) => mapContentItem(item, 'tv'));
+  };
+
+  if (mediaFilter === 'movie') return fetchMovies();
+  if (mediaFilter === 'tv') return fetchTv();
+
+  const [movies, tv] = await Promise.all([fetchMovies(), fetchTv()]);
+  const mixed: ContentItem[] = [];
+  for (let i = 0; i < Math.max(movies.length, tv.length); i++) {
+    if (movies[i]) mixed.push(movies[i]);
+    if (tv[i]) mixed.push(tv[i]);
+  }
+  return deduplicateById(mixed).slice(0, 16);
 };
 
 /** Fetch curated genre combo row (supports multi-genre OR via pipe `|` syntax) */
@@ -797,15 +1041,21 @@ export const getCuratedCollection = async (
 ): Promise<ContentItem[]> => {
   const fetchMovies = async () => {
     const data = await tmdbFetch<any>(
-      `/discover/movie?with_genres=${encodeURIComponent(movieGenres)}&sort_by=popularity.desc&language=en-US&page=${page}`
+      `/discover/movie?with_genres=${encodeURIComponent(movieGenres)}&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
     );
-    return (data.results || []).slice(0, 12).map((item: any) => mapContentItem(item, 'movie'));
+    return (data.results || [])
+      .filter((item: any) => isAllowedFeedItem(item))
+      .slice(0, 14)
+      .map((item: any) => mapContentItem(item, 'movie'));
   };
   const fetchTv = async () => {
     const data = await tmdbFetch<any>(
-      `/discover/tv?with_genres=${encodeURIComponent(tvGenres)}&sort_by=popularity.desc&language=en-US&page=${page}`
+      `/discover/tv?with_genres=${encodeURIComponent(tvGenres)}&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
     );
-    return (data.results || []).slice(0, 12).map((item: any) => mapContentItem(item, 'tv'));
+    return (data.results || [])
+      .filter((item: any) => isAllowedFeedItem(item))
+      .slice(0, 14)
+      .map((item: any) => mapContentItem(item, 'tv'));
   };
 
   if (mediaFilter === 'movie') return fetchMovies();
@@ -817,15 +1067,85 @@ export const getCuratedCollection = async (
     if (movies[i]) mixed.push(movies[i]);
     if (tv[i]) mixed.push(tv[i]);
   }
-  return deduplicateById(mixed).slice(0, 15);
+  return deduplicateById(mixed).slice(0, 16);
 };
 
 /** Fetch Korean feature films for K-Drama tab */
-export const getKoreanMovies = async (): Promise<ContentItem[]> => {
+export const getKoreanMovies = async (page = 1): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    '/discover/movie?with_original_language=ko&sort_by=popularity.desc&language=en-US&page=1'
+    `/discover/movie?with_original_language=ko&sort_by=popularity.desc&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
   );
-  return (data.results || []).slice(0, 12).map((item: any) => mapContentItem(item, 'movie'));
+  return (data.results || [])
+    .filter((item: any) => isKoreanContentMetadata(item))
+    .slice(0, 15)
+    .map((item: any) => mapContentItem(item, 'movie'));
+};
+
+/** Paginated section loader for ViewAll infinite scroll */
+export const getSectionPage = async (
+  sectionType: string,
+  page = 1
+): Promise<{ items: ContentItem[]; hasMore: boolean }> => {
+  let items: ContentItem[] = [];
+  switch (sectionType) {
+    case 'netflix-top10':
+      items = await getNetflixTop10(page);
+      break;
+    case 'netflix-top10-series':
+      items = await getNetflixTop10Series(page);
+      break;
+    case 'trending-today':
+      items = await getTrending('day', page);
+      break;
+    case 'trending-week':
+      items = await getTrending('week', page);
+      break;
+    case 'new-releases':
+      items = await getNewReleases(page);
+      break;
+    case 'hidden-gems':
+      items = await getHiddenGems('all', page);
+      break;
+    case 'discover-new':
+      items = await getDiscoverSomethingNew({ page });
+      break;
+    case 'kdrama':
+      items = await getPopularKDramas(page);
+      break;
+    case 'kdrama-trending':
+      items = await getTrendingKDramas(page);
+      break;
+    case 'kdrama-hidden-gems':
+      items = await getKDramaHiddenGems(page);
+      break;
+    case 'anime-popular':
+      items = await getPopularAnime(page);
+      break;
+    case 'anime-trending':
+      items = await getTrendingAnime(page);
+      break;
+    case 'anime-hidden-gems':
+      items = await getAnimeHiddenGems(page);
+      break;
+    case 'popular-series':
+      items = await getPopularSeries(page);
+      break;
+    case 'popular-movies':
+      items = await getPopularMovies(page);
+      break;
+    case 'top-india':
+      items = await getTopInIndia(page);
+      break;
+    default:
+      items = [];
+      break;
+  }
+
+  const safe = filterSafeContent(items);
+  return {
+    items: safe,
+    hasMore: safe.length >= 6 && page < 8,
+  };
 };
 
 /** Fetch person details (actor/director bio, birthday, photo) */
@@ -853,7 +1173,7 @@ export const getPersonCredits = async (personId: number): Promise<PersonCreditIt
 
   for (const raw of rawList) {
     if (raw.media_type !== 'movie' && raw.media_type !== 'tv') continue;
-    if (!raw.poster_path) continue;
+    if (!isAllowedFeedItem(raw)) continue;
     const key = `${raw.media_type}-${raw.id}`;
     const role = raw.character || raw.job || '';
 
@@ -888,49 +1208,57 @@ export const getRecommendationsForItem = async (
   scope: 'all' | 'kdrama' | 'anime' = 'all'
 ): Promise<ContentItem[]> => {
   const data = await tmdbFetch<any>(
-    `/${mediaType}/${contentId}/recommendations?include_adult=false&language=en-US&page=1`
+    `/${mediaType}/${contentId}/recommendations?${getTmdbIncludeAdultParam()}&language=en-US&page=1`
   );
   return (data.results || [])
     .filter((item: any) => {
-      if (!item.poster_path || item.adult === true) return false;
-      if (NSFW_ANIME_REGEX.test(`${item.title || ''} ${item.name || ''} ${item.overview || ''}`)) {
-        return false;
-      }
-      if (scope === 'kdrama') return item.original_language === 'ko';
-      if (scope === 'anime') {
-        return (
-          item.original_language === 'ja' &&
-          (item.genre_ids || []).includes(16) &&
-          isSafeAnimeRaw(item)
-        );
-      }
-      return true;
+      if (scope === 'kdrama') return isKoreanContentMetadata(item);
+      if (scope === 'anime') return isValidAnimeMetadata(item);
+      return isAllowedFeedItem(item);
     })
-    .slice(0, 15)
+    .slice(0, 16)
     .map((item: any) => mapContentItem(item, mediaType));
 };
 
-/** Multi-parameter personalized recommendation engine combining collaborative anchors, similarity, weighted genres, language, format ratio, era, quality floor, recent searches, and optional tab scope (kdrama / anime) */
+/** Multi-parameter hybrid recommendation engine combining collaborative anchors, content similarity, continuous genre weights, genre-pair synergy, negative/dismissal penalties, language & format affinity, Gaussian era matching, Bayesian quality confidence, search intent, cold-start diversity fallback, impression freshness, and MMR diversity reranking */
 export const getPersonalizedRecommendations = async ({
   anchorItems,
   favoriteGenres,
+  genreWeights = {},
+  topGenrePairs = [],
+  dislikedGenreWeights = {},
   preferredLanguages = [],
   tvRatio = 0.5,
   preferredMinYear,
+  preferredEraYear,
+  avgPreferredVote,
+  avgPreferredPopularity,
   recentSearchQueries = [],
   excludeKeys = [],
   viewedKeys = [],
+  shownHistory = {},
+  rotationSeed = 1,
+  referenceNowMs = 0,
   mediaFilter = 'all',
   scope = 'all',
 }: {
   anchorItems: ContentItem[];
   favoriteGenres: number[];
+  genreWeights?: Record<number, number>;
+  topGenrePairs?: [number, number][];
+  dislikedGenreWeights?: Record<number, number>;
   preferredLanguages?: string[];
   tvRatio?: number;
   preferredMinYear?: number;
+  preferredEraYear?: number;
+  avgPreferredVote?: number;
+  avgPreferredPopularity?: number;
   recentSearchQueries?: string[];
   excludeKeys?: string[];
   viewedKeys?: string[];
+  shownHistory?: Record<string, ImpressionEntry>;
+  rotationSeed?: number;
+  referenceNowMs?: number;
   mediaFilter?: 'all' | 'movie' | 'tv';
   scope?: 'all' | 'kdrama' | 'anime';
 }): Promise<ContentItem[]> => {
@@ -938,75 +1266,100 @@ export const getPersonalizedRecommendations = async ({
   const viewed = new Set(viewedKeys);
   const taggedRequests: { weight: number; promise: Promise<ContentItem[]> }[] = [];
 
-  // 1. Collaborative recommendations from top anchors
-  anchorItems.slice(0, 2).forEach((seed, idx) => {
+  const discoveryPage = getRotatedPage(`rec-discover-${scope}`, rotationSeed, 3);
+  const gemPage = getRotatedPage(`rec-gem-${scope}`, rotationSeed + 1, 3);
+  const certFilter = isNsfwFilterEnabled()
+    ? '&certification_country=US&certification.lte=R'
+    : '';
+
+  // 1. Collaborative recommendations from top 3 anchors
+  const anchorWeights = [1.65, 1.35, 1.15];
+  anchorItems.slice(0, 3).forEach((seed, idx) => {
     taggedRequests.push({
-      weight: idx === 0 ? 1.5 : 1.25,
+      weight: anchorWeights[idx] ?? 1.1,
       promise: getRecommendationsForItem(seed.id, seed.media_type, scope),
     });
   });
 
-  // 2. Content similarity on strongest anchor
-  if (anchorItems[0]) {
+  // 2. Content similarity on top 2 anchors
+  anchorItems.slice(0, 2).forEach((seed, idx) => {
     taggedRequests.push({
-      weight: 1.15,
-      promise: getSimilarContent(anchorItems[0].id, anchorItems[0].media_type),
+      weight: idx === 0 ? 1.25 : 1.0,
+      promise: getSimilarContent(seed.id, seed.media_type),
     });
-  }
+  });
 
-  // 3. Domain-scoped or global weighted genre + era + quality discovery
+  // 3. Domain-scoped or global weighted genre + era + quality discovery (rotated across sessions)
   const yearFilterMovie = preferredMinYear ? `&primary_release_date.gte=${preferredMinYear}-01-01` : '';
   const yearFilterTv = preferredMinYear ? `&first_air_date.gte=${preferredMinYear}-01-01` : '';
+  const dynamicVoteFloor =
+    typeof avgPreferredVote === 'number' && avgPreferredVote > 0
+      ? Math.max(6.2, Math.min(7.5, avgPreferredVote - 0.6)).toFixed(1)
+      : '6.6';
 
   if (scope === 'kdrama') {
-    const koGenres = favoriteGenres.length > 0 ? favoriteGenres.slice(0, 2).join('|') : '18|10749|80';
+    const koGenres = favoriteGenres.length > 0 ? favoriteGenres.slice(0, 3).join('|') : '18|10749|80';
     taggedRequests.push({
-      weight: 1.25,
+      weight: 1.3,
       promise: tmdbFetch<any>(
-        `/discover/tv?with_original_language=ko&with_genres=${encodeURIComponent(koGenres)}&vote_average.gte=6.6&vote_count.gte=25${yearFilterTv}&include_adult=false&sort_by=popularity.desc&language=en-US&page=1`
-      ).then((d) => (d.results || []).slice(0, 14).map((item: any) => mapContentItem(item, 'tv'))),
-    });
-    taggedRequests.push({
-      weight: 1.05,
-      promise: tmdbFetch<any>(
-        `/discover/movie?with_original_language=ko&with_genres=${encodeURIComponent(koGenres)}&vote_average.gte=6.5&vote_count.gte=40${yearFilterMovie}&include_adult=false&sort_by=popularity.desc&language=en-US&page=1`
-      ).then((d) => (d.results || []).slice(0, 10).map((item: any) => mapContentItem(item, 'movie'))),
-    });
-  } else if (scope === 'anime') {
-    const nonAnimGenres = favoriteGenres.filter((g) => g !== 16).slice(0, 2);
-    const animeGenreFilter =
-      nonAnimGenres.length > 0 ? `16,${nonAnimGenres.join('|')}` : '16';
-    taggedRequests.push({
-      weight: 1.25,
-      promise: tmdbFetch<any>(
-        `/discover/tv?with_original_language=ja&with_genres=${encodeURIComponent(animeGenreFilter)}&without_genres=10763,10764,10767&vote_average.gte=6.6&vote_count.gte=40${yearFilterTv}&include_adult=false&sort_by=popularity.desc&language=en-US&page=1`
+        `/discover/tv?with_original_language=ko&with_genres=${encodeURIComponent(koGenres)}&vote_average.gte=${dynamicVoteFloor}&vote_count.gte=25${yearFilterTv}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${discoveryPage}`
       ).then((d) =>
         (d.results || [])
-          .filter(isSafeAnimeRaw)
+          .filter((item: any) => isKoreanContentMetadata(item))
           .slice(0, 14)
           .map((item: any) => mapContentItem(item, 'tv'))
       ),
     });
     taggedRequests.push({
-      weight: 1.05,
+      weight: 1.1,
+      promise: getKDramaHiddenGems(gemPage),
+    });
+    taggedRequests.push({
+      weight: 1.0,
+      promise: getKoreanMovies(discoveryPage),
+    });
+  } else if (scope === 'anime') {
+    const nonAnimGenres = favoriteGenres.filter((g) => g !== 16).slice(0, 3);
+    const animeGenreFilter =
+      nonAnimGenres.length > 0 ? `16,${nonAnimGenres.join('|')}` : '16';
+    taggedRequests.push({
+      weight: 1.3,
       promise: tmdbFetch<any>(
-        `/discover/movie?with_original_language=ja&with_genres=${encodeURIComponent(animeGenreFilter)}&certification_country=US&certification.lte=R&vote_average.gte=6.5&vote_count.gte=40${yearFilterMovie}&include_adult=false&sort_by=popularity.desc&language=en-US&page=1`
+        `/discover/tv?with_original_language=ja&with_genres=${encodeURIComponent(animeGenreFilter)}&without_genres=10763,10764,10767&vote_average.gte=${dynamicVoteFloor}&vote_count.gte=40${yearFilterTv}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${discoveryPage}`
       ).then((d) =>
         (d.results || [])
-          .filter(isSafeAnimeRaw)
+          .filter((item: any) => isValidAnimeMetadata(item))
+          .slice(0, 14)
+          .map((item: any) => mapContentItem(item, 'tv'))
+      ),
+    });
+    taggedRequests.push({
+      weight: 1.1,
+      promise: getAnimeHiddenGems(gemPage),
+    });
+    taggedRequests.push({
+      weight: 1.0,
+      promise: tmdbFetch<any>(
+        `/discover/movie?with_original_language=ja&with_genres=${encodeURIComponent(animeGenreFilter)}${certFilter}&vote_average.gte=6.5&vote_count.gte=40${yearFilterMovie}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${discoveryPage}`
+      ).then((d) =>
+        (d.results || [])
+          .filter((item: any) => isValidAnimeMetadata(item))
           .slice(0, 10)
           .map((item: any) => mapContentItem(item, 'movie'))
       ),
     });
   } else if (favoriteGenres.length > 0) {
-    const genreParam = encodeURIComponent(favoriteGenres.slice(0, 2).join('|'));
+    const genreParam = encodeURIComponent(favoriteGenres.slice(0, 3).join('|'));
     if (mediaFilter !== 'tv' && tvRatio < 0.85) {
       taggedRequests.push({
         weight: 1.1 + (1 - tvRatio) * 0.25,
         promise: tmdbFetch<any>(
-          `/discover/movie?with_genres=${genreParam}&vote_average.gte=6.6&vote_count.gte=180${yearFilterMovie}&include_adult=false&sort_by=popularity.desc&language=en-US&page=1`
+          `/discover/movie?with_genres=${genreParam}&vote_average.gte=${dynamicVoteFloor}&vote_count.gte=180${yearFilterMovie}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${discoveryPage}`
         ).then((d) =>
-          (d.results || []).slice(0, 12).map((item: any) => mapContentItem(item, 'movie'))
+          (d.results || [])
+            .filter((item: any) => isAllowedFeedItem(item))
+            .slice(0, 12)
+            .map((item: any) => mapContentItem(item, 'movie'))
         ),
       });
     }
@@ -1014,46 +1367,101 @@ export const getPersonalizedRecommendations = async ({
       taggedRequests.push({
         weight: 1.1 + tvRatio * 0.25,
         promise: tmdbFetch<any>(
-          `/discover/tv?with_genres=${genreParam}&vote_average.gte=6.6&vote_count.gte=120${yearFilterTv}&include_adult=false&sort_by=popularity.desc&language=en-US&page=1`
+          `/discover/tv?with_genres=${genreParam}&vote_average.gte=${dynamicVoteFloor}&vote_count.gte=120${yearFilterTv}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${discoveryPage}`
         ).then((d) =>
-          (d.results || []).slice(0, 12).map((item: any) => mapContentItem(item, 'tv'))
+          (d.results || [])
+            .filter((item: any) => isAllowedFeedItem(item))
+            .slice(0, 12)
+            .map((item: any) => mapContentItem(item, 'tv'))
         ),
       });
     }
-  }
 
-  // 4. Language-focused discovery (for global Home feed)
-  const primaryLang = preferredLanguages[0];
-  if (scope === 'all' && primaryLang && primaryLang !== 'en') {
-    const langParam = encodeURIComponent(primaryLang);
-    if (mediaFilter !== 'movie') {
+    // 4. Genre-pair synergy discovery (AND combination on strongest co-occurring genres)
+    if (topGenrePairs[0]) {
+      const pairParam = encodeURIComponent(`${topGenrePairs[0][0]},${topGenrePairs[0][1]}`);
+      const pairMedia = mediaFilter !== 'all' ? mediaFilter : tvRatio >= 0.5 ? 'tv' : 'movie';
+      const pairYearFilter = pairMedia === 'movie' ? yearFilterMovie : yearFilterTv;
       taggedRequests.push({
         weight: 1.2,
         promise: tmdbFetch<any>(
-          `/discover/tv?with_original_language=${langParam}&vote_average.gte=6.5&vote_count.gte=50&include_adult=false&sort_by=popularity.desc&language=en-US&page=1`
+          `/discover/${pairMedia}?with_genres=${pairParam}&vote_average.gte=6.6&vote_count.gte=80${pairYearFilter}&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=1`
         ).then((d) =>
-          (d.results || []).slice(0, 10).map((item: any) => mapContentItem(item, 'tv'))
-        ),
-      });
-    }
-    if (mediaFilter !== 'tv') {
-      taggedRequests.push({
-        weight: 1.1,
-        promise: tmdbFetch<any>(
-          `/discover/movie?with_original_language=${langParam}&vote_average.gte=6.5&vote_count.gte=80&include_adult=false&sort_by=popularity.desc&language=en-US&page=1`
-        ).then((d) =>
-          (d.results || []).slice(0, 10).map((item: any) => mapContentItem(item, 'movie'))
+          (d.results || [])
+            .filter((item: any) => isAllowedFeedItem(item))
+            .slice(0, 10)
+            .map((item: any) => mapContentItem(item, pairMedia))
         ),
       });
     }
   }
 
-  // 5. Recent search intent signal
-  if (recentSearchQueries[0]) {
+  // 5. Language-focused discovery (for global Home feed across top non-English languages)
+  const nonEnLangs = preferredLanguages.filter((l) => l && l !== 'en').slice(0, 2);
+  if (scope === 'all' && nonEnLangs.length > 0) {
+    nonEnLangs.forEach((lang, idx) => {
+      const langParam = encodeURIComponent(lang);
+      const langWeight = idx === 0 ? 1.2 : 0.95;
+      if (mediaFilter !== 'movie') {
+        taggedRequests.push({
+          weight: langWeight,
+          promise: tmdbFetch<any>(
+            `/discover/tv?with_original_language=${langParam}&vote_average.gte=6.5&vote_count.gte=50&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${discoveryPage}`
+          ).then((d) =>
+            (d.results || [])
+              .filter((item: any) => isAllowedFeedItem(item))
+              .slice(0, 10)
+              .map((item: any) => mapContentItem(item, 'tv'))
+          ),
+        });
+      }
+      if (mediaFilter !== 'tv') {
+        taggedRequests.push({
+          weight: langWeight - 0.1,
+          promise: tmdbFetch<any>(
+            `/discover/movie?with_original_language=${langParam}&vote_average.gte=6.5&vote_count.gte=80&${getTmdbIncludeAdultParam()}&sort_by=popularity.desc&language=en-US&page=${discoveryPage}`
+          ).then((d) =>
+            (d.results || [])
+              .filter((item: any) => isAllowedFeedItem(item))
+              .slice(0, 10)
+              .map((item: any) => mapContentItem(item, 'movie'))
+          ),
+        });
+      }
+    });
+  }
+
+  // 6. High-rating / hidden-gem discovery for quality-sensitive profiles or cold start
+  if (scope === 'all' && (anchorItems.length === 0 || (typeof avgPreferredVote === 'number' && avgPreferredVote >= 7.3))) {
     taggedRequests.push({
       weight: 1.05,
-      promise: searchContent(recentSearchQueries[0], 1).then((res) => res.items.slice(0, 8)),
+      promise: getHiddenGems(mediaFilter, gemPage),
     });
+  }
+
+  // 7. Recent search intent signal (top 2 recent queries)
+  recentSearchQueries.slice(0, 2).forEach((query, idx) => {
+    taggedRequests.push({
+      weight: idx === 0 ? 1.15 : 0.85,
+      promise: searchContent(query, 1).then((res) => res.items.slice(0, 8)),
+    });
+  });
+
+  // Cold-start enrichment when user has zero/minimal signals
+  if (anchorItems.length === 0 && scope === 'all') {
+    taggedRequests.push(
+      { weight: 1.25, promise: getTrending('day', 1) },
+      { weight: 1.1, promise: getPopularMovies(discoveryPage) },
+      { weight: 1.1, promise: getPopularSeries(discoveryPage) },
+      { weight: 1.05, promise: getDiscoverSomethingNew({ mediaFilter, page: gemPage }) }
+    );
+  } else if (anchorItems.length === 0 && scope === 'kdrama') {
+    taggedRequests.push({ weight: 1.25, promise: getTrendingKDramas(1) });
+  } else if (anchorItems.length === 0 && scope === 'anime') {
+    taggedRequests.push(
+      { weight: 1.25, promise: getTrendingAnime(1) },
+      { weight: 1.0, promise: getAnimeClassicEra(gemPage) }
+    );
   }
 
   if (taggedRequests.length === 0) {
@@ -1065,72 +1473,157 @@ export const getPersonalizedRecommendations = async ({
 
   const settled = await Promise.allSettled(taggedRequests.map((r) => r.promise));
   const scoreMap = new Map<string, { item: ContentItem; score: number }>();
+  const currentYear = new Date().getFullYear();
+  const hasContinuousWeights = Object.keys(genreWeights).length > 0;
 
   settled.forEach((res, sourceIdx) => {
     if (res.status !== 'fulfilled') return;
     const sourceWeight = taggedRequests[sourceIdx].weight;
 
     res.value.forEach((item, rank) => {
-      if (!item.poster_path) return;
+      if (!isAllowedFeedItem(item)) return;
       if (mediaFilter !== 'all' && item.media_type !== mediaFilter) return;
-      if (scope === 'kdrama' && item.original_language !== 'ko') return;
-      if (scope === 'anime') {
-        if (
-          item.original_language !== 'ja' ||
-          !(item.genre_ids || []).includes(16) ||
-          !isSafeAnimeRaw(item)
-        ) {
-          return;
-        }
-      }
+      if (scope === 'kdrama' && !isKoreanContentMetadata(item)) return;
+      if (scope === 'anime' && !isValidAnimeMetadata(item)) return;
       const key = `${item.media_type}:${item.id}`;
       if (excluded.has(key)) return;
 
       const genres = item.genre_ids || [];
-      let genreBonus = 0;
-      if (favoriteGenres[0] && genres.includes(favoriteGenres[0])) genreBonus += 4.5;
-      if (favoriteGenres[1] && genres.includes(favoriteGenres[1])) genreBonus += 3.0;
-      if (favoriteGenres[2] && genres.includes(favoriteGenres[2])) genreBonus += 2.0;
 
+      // Continuous weighted genre affinity + positional fallback
+      let genreBonus = 0;
+      if (hasContinuousWeights) {
+        for (const gid of genres) {
+          genreBonus += (genreWeights[gid] ?? 0) * 5.2;
+        }
+        genreBonus = Math.min(12.5, genreBonus);
+      } else {
+        if (favoriteGenres[0] && genres.includes(favoriteGenres[0])) genreBonus += 4.5;
+        if (favoriteGenres[1] && genres.includes(favoriteGenres[1])) genreBonus += 3.0;
+        if (favoriteGenres[2] && genres.includes(favoriteGenres[2])) genreBonus += 2.0;
+      }
+
+      // Genre-pair synergy bonus
+      let synergyBonus = 0;
+      for (const [gA, gB] of topGenrePairs) {
+        if (genres.includes(gA) && genres.includes(gB)) {
+          synergyBonus += 3.5;
+        }
+      }
+
+      // Negative / dismissed genre penalty
+      let negativePenalty = 0;
+      for (const gid of genres) {
+        if (dislikedGenreWeights[gid]) {
+          negativePenalty += dislikedGenreWeights[gid] * 3.8;
+        }
+      }
+      negativePenalty = Math.min(7.5, negativePenalty);
+
+      // Language affinity
       const langBonus =
         item.original_language === preferredLanguages[0]
-          ? 4.0
+          ? 4.2
           : item.original_language === preferredLanguages[1]
-            ? 2.0
-            : 0;
+            ? 2.2
+            : item.original_language === preferredLanguages[2]
+              ? 1.0
+              : 0;
 
+      // Format ratio alignment
       const formatBonus =
-        item.media_type === 'tv' ? (tvRatio - 0.5) * 4.0 : (0.5 - tvRatio) * 4.0;
+        item.media_type === 'tv' ? (tvRatio - 0.5) * 4.5 : (0.5 - tvRatio) * 4.5;
 
+      // Gaussian era match + recency freshness
       const dateStr = item.media_type === 'movie' ? item.release_date : item.first_air_date;
       const relYear = dateStr ? parseInt(dateStr.split('-')[0], 10) : NaN;
-      const eraBonus =
-        preferredMinYear && Number.isFinite(relYear) && relYear >= preferredMinYear ? 1.5 : 0;
+      let eraBonus = 0;
+      let freshnessBonus = 0;
+      if (Number.isFinite(relYear)) {
+        if (preferredEraYear) {
+          const diff = relYear - preferredEraYear;
+          eraBonus += 2.8 * Math.exp(-(diff * diff) / 128);
+        } else if (preferredMinYear && relYear >= preferredMinYear) {
+          eraBonus += 1.5;
+        }
+        if (currentYear - relYear <= 2) {
+          freshnessBonus = 1.3;
+        }
+      }
 
-      const qualityBonus = (item.vote_average || 0) * 0.65;
-      const viewedPenalty = viewed.has(key) ? -8 : 0;
+      // Bayesian quality confidence (vote_average weighted against vote_count prior)
+      const votes = Math.max(0, item.vote_count || 0);
+      const rawVote = Math.max(0, item.vote_average || 0);
+      const bayesianVote =
+        votes > 0 ? (votes / (votes + 50)) * rawVote + (50 / (votes + 50)) * 6.5 : 5.8;
+      const qualityBonus = bayesianVote * 0.9;
+
+      // Popularity calibration
+      const logPop = Math.log10(Math.max(1, item.popularity || 1));
+      let popularityBonus = Math.min(2.6, logPop * 0.75);
+      if (typeof avgPreferredPopularity === 'number' && avgPreferredPopularity > 0) {
+        const popDiff = Math.abs(logPop - avgPreferredPopularity);
+        popularityBonus += Math.max(0, 1.2 - popDiff * 0.45);
+      }
+
+      const viewedPenalty = viewed.has(key) ? -9.0 : 0;
+      const impressionPenalty =
+        getImpressionPenalty(shownHistory[key], referenceNowMs) * 0.45;
+      const sessionTie = ((hashString(`${rotationSeed}:${scope}:${key}`) % 1000) / 1000) * 2.4;
 
       const itemScore =
-        sourceWeight * Math.max(2, 20 - rank * 0.65) +
+        sourceWeight * Math.max(2, 22 - rank * 0.65) +
         genreBonus +
+        synergyBonus -
+        negativePenalty +
         langBonus +
         formatBonus +
         eraBonus +
+        freshnessBonus +
         qualityBonus +
-        viewedPenalty;
+        popularityBonus +
+        viewedPenalty -
+        impressionPenalty +
+        sessionTie;
 
       const prev = scoreMap.get(key);
       if (prev) {
         // Multi-source consensus boost
-        prev.score += itemScore * 0.65 + 4;
+        prev.score += itemScore * 0.55 + 4.5;
       } else {
         scoreMap.set(key, { item, score: itemScore });
       }
     });
   });
 
-  return Array.from(scoreMap.values())
-    .sort((a, b) => b.score - a.score)
-    .map((entry) => entry.item)
-    .slice(0, 20);
+  // 8. MMR-lite Diversity Reranking (balances top relevance with genre/era variety)
+  const pool = Array.from(scoreMap.values()).sort((a, b) => b.score - a.score);
+  const selected: ContentItem[] = [];
+  const genreClusterCounts = new Map<string, number>();
+
+  while (pool.length > 0 && selected.length < 20) {
+    let bestIdx = 0;
+    let bestAdjusted = -Infinity;
+
+    const scanLimit = Math.min(pool.length, 45);
+    for (let i = 0; i < scanLimit; i += 1) {
+      const candidate = pool[i];
+      const primaryGenre = candidate.item.genre_ids?.[0] ?? 0;
+      const clusterKey = `${candidate.item.media_type}:${candidate.item.original_language}:${primaryGenre}`;
+      const priorCount = genreClusterCounts.get(clusterKey) ?? 0;
+      const diversityPenalty = priorCount * 2.2;
+      const adjusted = candidate.score - diversityPenalty;
+      if (adjusted > bestAdjusted) {
+        bestAdjusted = adjusted;
+        bestIdx = i;
+      }
+    }
+
+    const [picked] = pool.splice(bestIdx, 1);
+    selected.push(picked.item);
+    const pickedCluster = `${picked.item.media_type}:${picked.item.original_language}:${picked.item.genre_ids?.[0] ?? 0}`;
+    genreClusterCounts.set(pickedCluster, (genreClusterCounts.get(pickedCluster) ?? 0) + 1);
+  }
+
+  return selected;
 };
