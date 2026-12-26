@@ -1,4 +1,4 @@
-import { setDeveloperNsfwSession } from '@/utils/contentFilter';
+import { setDeveloperNsfwOnly, setDeveloperNsfwSession } from '@/utils/contentFilter';
 import {
   getDevAuthBaseUrl,
   lockDeveloperSession,
@@ -19,11 +19,13 @@ import { AppState, AppStateStatus } from 'react-native';
 
 interface DeveloperAccessContextValue {
   isDeveloper: boolean;
+  nsfwOnly: boolean;
   isReady: boolean;
   isVerifying: boolean;
   authConfigured: boolean;
   unlock: (passphrase: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   lock: () => Promise<void>;
+  toggleNsfwOnly: () => void;
   refreshVerification: () => Promise<void>;
 }
 
@@ -34,6 +36,7 @@ const REVERIFY_COOLDOWN_MS = 60 * 1000;
 export function DeveloperAccessProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const [isDeveloper, setIsDeveloper] = useState(false);
+  const [nsfwOnly, setNsfwOnly] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const isDeveloperRef = useRef(false);
@@ -46,12 +49,26 @@ export function DeveloperAccessProvider({ children }: { children: React.ReactNod
       const changed = isDeveloperRef.current !== nextAuthorized;
       isDeveloperRef.current = nextAuthorized;
       setIsDeveloper(nextAuthorized);
+      if (!nextAuthorized) {
+        setDeveloperNsfwOnly(false);
+        setNsfwOnly(false);
+      }
       if (changed) {
         queryClient.clear();
       }
     },
     [queryClient]
   );
+
+  const toggleNsfwOnly = useCallback(() => {
+    if (!isDeveloperRef.current) return;
+    setNsfwOnly((prev) => {
+      const next = !prev;
+      setDeveloperNsfwOnly(next);
+      queryClient.clear();
+      return next;
+    });
+  }, [queryClient]);
 
   const refreshVerification = useCallback(async () => {
     setIsVerifying(true);
@@ -96,6 +113,7 @@ export function DeveloperAccessProvider({ children }: { children: React.ReactNod
   );
 
   const lock = useCallback(async () => {
+    setDeveloperNsfwOnly(false);
     setDeveloperNsfwSession(null, false);
     await lockDeveloperSession();
     syncState(false);
@@ -104,14 +122,26 @@ export function DeveloperAccessProvider({ children }: { children: React.ReactNod
   const value = useMemo<DeveloperAccessContextValue>(
     () => ({
       isDeveloper,
+      nsfwOnly,
       isReady,
       isVerifying,
       authConfigured,
       unlock,
       lock,
+      toggleNsfwOnly,
       refreshVerification,
     }),
-    [isDeveloper, isReady, isVerifying, authConfigured, unlock, lock, refreshVerification]
+    [
+      isDeveloper,
+      nsfwOnly,
+      isReady,
+      isVerifying,
+      authConfigured,
+      unlock,
+      lock,
+      toggleNsfwOnly,
+      refreshVerification,
+    ]
   );
 
   return (

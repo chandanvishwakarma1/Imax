@@ -4,6 +4,7 @@ import {
   EpisodeInfo,
   ImdbRatingResult,
   MovieDetails,
+  NsfwCatalogSection,
   PersonCreditItem,
   PersonDetails,
   TVSeriesDetails,
@@ -32,6 +33,7 @@ import {
   getNewAnimeReleases,
   getNewKDramaReleases,
   getNewReleases,
+  getNsfwDiscoveryCatalog,
   getPersonCredits,
   getPersonDetails,
   getPersonalizedRecommendations,
@@ -58,14 +60,15 @@ import {
   providers as fetchProviders,
   searchContent,
 } from '@/api/getProviders';
-import { isNsfwFilterEnabled } from '@/utils/contentFilter';
+import { isNsfwFilterEnabled, isNsfwOnlyMode } from '@/utils/contentFilter';
 import { ImpressionEntry } from '@/utils/feedRotation';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 
 const THIRTY_MIN = 1000 * 60 * 30;
 
-function getNsfwCacheScope(): 'sfw' | 'dev-nsfw' {
-  return isNsfwFilterEnabled() ? 'sfw' : 'dev-nsfw';
+function getNsfwCacheScope(): 'sfw' | 'dev-nsfw-only' | 'dev-nsfw' {
+  if (isNsfwFilterEnabled()) return 'sfw';
+  return isNsfwOnlyMode() ? 'dev-nsfw-only' : 'dev-nsfw';
 }
 
 export const providerKeys = {
@@ -691,5 +694,19 @@ export function usePersonalizedRecommendations({
       }),
     staleTime: THIRTY_MIN,
     enabled,
+  });
+}
+
+export function useNsfwCatalog(
+  scope: 'all' | 'kdrama' | 'anime',
+  page = 1,
+  enabled = true,
+  section?: NsfwCatalogSection
+) {
+  return useQuery<ContentItem[]>({
+    queryKey: [...contentKeys.all, 'nsfw-only-catalog', scope, section ?? 'default', page],
+    queryFn: () => getNsfwDiscoveryCatalog(scope, page, section),
+    staleTime: THIRTY_MIN,
+    enabled: enabled && !isNsfwFilterEnabled(),
   });
 }

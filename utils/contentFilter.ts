@@ -24,6 +24,7 @@ export interface FilterableRawItem {
 // Never defaults to true and cannot be granted by OTA bundles or static JS flags.
 let activeDeveloperToken: string | null = null;
 let activeDeveloperVerified = false;
+let activeNsfwOnly = false;
 
 export function setDeveloperNsfwSession(token: string | null, verified: boolean): void {
   if (verified && typeof token === 'string' && token.split('.').length === 3) {
@@ -32,7 +33,16 @@ export function setDeveloperNsfwSession(token: string | null, verified: boolean)
   } else {
     activeDeveloperToken = null;
     activeDeveloperVerified = false;
+    activeNsfwOnly = false;
   }
+}
+
+export function setDeveloperNsfwOnly(enabled: boolean): void {
+  activeNsfwOnly = Boolean(enabled) && isDeveloperNsfwUnlocked();
+}
+
+export function isNsfwOnlyMode(): boolean {
+  return activeNsfwOnly && isDeveloperNsfwUnlocked() && !isNsfwFilterEnabled();
 }
 
 export function getDeveloperSessionToken(): string | null {
@@ -53,6 +63,14 @@ export function getTmdbIncludeAdultParam(): 'include_adult=false' | 'include_adu
   return isNsfwFilterEnabled() ? 'include_adult=false' : 'include_adult=true';
 }
 
+/** Checks raw metadata (`adult` flag and explicit keywords) independent of toggle state. */
+export function isExplicitAdultMetadata(raw: FilterableRawItem | null | undefined): boolean {
+  if (!raw) return false;
+  if (raw.adult === true) return true;
+  const text = `${raw.title || ''} ${raw.name || ''} ${raw.original_title || ''} ${raw.original_name || ''} ${raw.overview || ''}`;
+  return NSFW_KEYWORDS_REGEX.test(text);
+}
+
 /**
  * Evaluates available metadata (`adult` flag and explicit keywords in titles/overview).
  * Note: TMDB metadata is imperfect and cannot guarantee detection of all mature content.
@@ -60,10 +78,7 @@ export function getTmdbIncludeAdultParam(): 'include_adult=false' | 'include_adu
 export function isAdultOrNsfwMetadata(raw: FilterableRawItem | null | undefined): boolean {
   if (!isNsfwFilterEnabled()) return false;
   if (!raw) return true;
-  if (raw.adult === true) return true;
-
-  const text = `${raw.title || ''} ${raw.name || ''} ${raw.original_title || ''} ${raw.original_name || ''} ${raw.overview || ''}`;
-  return NSFW_KEYWORDS_REGEX.test(text);
+  return isExplicitAdultMetadata(raw);
 }
 
 /** Centralized content filter applied across all TMDB feeds, search, recommendations, and ViewAll pages. */

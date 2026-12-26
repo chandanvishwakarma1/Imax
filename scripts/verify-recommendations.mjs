@@ -335,10 +335,11 @@ try {
   runTest('Source wiring enforces centralized NSFW config and infinite ViewAll', () => {
     const apiSource = fs.readFileSync(path.join(ROOT_DIR, 'api', 'getProviders.ts'), 'utf8');
     assert.equal(apiSource.includes('getTmdbIncludeAdultParam()'), true);
-    assert.equal(apiSource.includes('fetchViaVercelProxy'), true);
+    assert.equal(apiSource.includes('isNsfwFilterEnabled()'), true);
 
     const hooksSource = fs.readFileSync(path.join(ROOT_DIR, 'hooks', 'useProviders.ts'), 'utf8');
-    assert.equal(hooksSource.includes("isNsfwFilterEnabled() ? 'sfw' : 'dev-nsfw'"), true);
+    assert.equal(hooksSource.includes("return isNsfwOnlyMode() ? 'dev-nsfw-only' : 'dev-nsfw';"), true);
+    assert.equal(hooksSource.includes('useNsfwCatalog'), true);
     assert.equal(hooksSource.includes('useInfiniteSectionContent'), true);
 
     for (const tabFile of ['index.tsx', 'kdrama.tsx', 'anime.tsx', 'search.tsx']) {
@@ -352,6 +353,7 @@ try {
       true,
       'NsfwFilterBadge must render only when verified developer session unlocks NSFW'
     );
+    assert.equal(badgeSrc.includes('toggleNsfwOnly'), true);
 
     const myImaxSrc = fs.readFileSync(path.join(ROOT_DIR, 'app', '(tabs)', 'my-imax.tsx'), 'utf8');
     assert.equal(myImaxSrc.includes('<DeveloperUnlockModal'), true);
@@ -376,16 +378,20 @@ try {
   runTest('Developer-only runtime session & Vercel JWT/proxy security checks', () => {
     const {
       setDeveloperNsfwSession,
+      setDeveloperNsfwOnly,
       isNsfwFilterEnabled,
+      isNsfwOnlyMode,
       isDeveloperNsfwUnlocked,
       getTmdbIncludeAdultParam,
       filterSafeContent,
     } = live.contentFilter;
 
-    // Default / regular / brother user: always filtered
+    // Default / regular / brother user: always filtered, cannot enable NSFW-only
     setDeveloperNsfwSession(null, false);
+    setDeveloperNsfwOnly(true);
     assert.equal(isDeveloperNsfwUnlocked(), false);
     assert.equal(isNsfwFilterEnabled(), true);
+    assert.equal(isNsfwOnlyMode(), false);
     assert.equal(getTmdbIncludeAdultParam(), 'include_adult=false');
 
     // Forged or unverified token cannot unlock
@@ -407,10 +413,12 @@ try {
     assert.ok(verifyDeveloperJwt(token));
     assert.equal(verifyDeveloperJwt(`${token}tampered`), null);
 
-    // Verified JWT unlocks developer NSFW session
+    // Verified JWT unlocks developer NSFW session and allows NSFW-only mode
     setDeveloperNsfwSession(token, true);
+    setDeveloperNsfwOnly(true);
     assert.equal(isDeveloperNsfwUnlocked(), true);
     assert.equal(isNsfwFilterEnabled(), false);
+    assert.equal(isNsfwOnlyMode(), true);
     assert.equal(getTmdbIncludeAdultParam(), 'include_adult=true');
     assert.equal(filterSafeContent([{ id: 99, poster_path: '/x.jpg', adult: true }]).length, 1);
 
@@ -418,10 +426,11 @@ try {
     process.env.DEVELOPER_TOKEN_VERSION = '2';
     assert.equal(verifyDeveloperJwt(token), null);
 
-    // Locking clears developer access immediately
+    // Locking clears developer access and NSFW-only mode immediately
     setDeveloperNsfwSession(null, false);
     assert.equal(isDeveloperNsfwUnlocked(), false);
     assert.equal(isNsfwFilterEnabled(), true);
+    assert.equal(isNsfwOnlyMode(), false);
     assert.equal(getTmdbIncludeAdultParam(), 'include_adult=false');
     assert.equal(filterSafeContent([{ id: 99, poster_path: '/x.jpg', adult: true }]).length, 0);
 

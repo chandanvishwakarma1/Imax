@@ -1,4 +1,5 @@
 import { ContentItem, getImageUrl } from '@/api/getProviders';
+import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { useLibrary } from '@/hooks/useLibrary';
 import { useInfiniteSectionContent } from '@/hooks/useProviders';
 import { deduplicateItems } from '@/utils/feedRotation';
@@ -97,9 +98,13 @@ export default function ViewAll() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { isInMyList, toggleMyList, recordView } = useLibrary();
-  const { section } = useLocalSearchParams();
+  useDeveloperAccess();
+  const { section, title: customTitle } = useLocalSearchParams();
   const sectionType = (section as string) || 'trending-week';
-  const title = SECTION_TITLES[sectionType] || 'Discover Titles';
+  const title =
+    (typeof customTitle === 'string' && customTitle.trim()) ||
+    SECTION_TITLES[sectionType] ||
+    'Discover Titles';
 
   const {
     data: pagesData,

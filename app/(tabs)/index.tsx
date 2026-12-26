@@ -19,6 +19,7 @@ import {
   useNetflixTop10,
   useNetflixTop10Series,
   useNewReleases,
+  useNsfwCatalog,
   usePersonalizedRecommendations,
   usePopularAnime,
   usePopularMovies,
@@ -131,6 +132,7 @@ const LazyAcclaimedRow = React.memo(function LazyAcclaimedRow({
   aboveKeys,
   onItemsDisplayed,
   onContentPress,
+  onViewAll,
 }: {
   title: string;
   mediaFilter: MediaFilter;
@@ -140,6 +142,7 @@ const LazyAcclaimedRow = React.memo(function LazyAcclaimedRow({
   aboveKeys: Set<string>;
   onItemsDisplayed: (items: ContentItem[]) => void;
   onContentPress: (item: ContentItem) => void;
+  onViewAll?: () => void;
 }) {
   const page = getRotatedPage('home-acclaimed', rotationSeed, 3);
   const { data = [], isLoading, isError } = useCriticallyAcclaimed(mediaFilter, true, page);
@@ -166,6 +169,7 @@ const LazyAcclaimedRow = React.memo(function LazyAcclaimedRow({
       isLoading={isLoading}
       isError={isError}
       showBrandBadges
+      onViewAll={onViewAll}
       onContentPress={onContentPress}
     />
   );
@@ -180,6 +184,7 @@ const LazyCuratedRow = React.memo(function LazyCuratedRow({
   aboveKeys,
   onItemsDisplayed,
   onContentPress,
+  onViewAll,
 }: {
   config: CuratedCollectionConfig;
   mediaFilter: MediaFilter;
@@ -189,6 +194,7 @@ const LazyCuratedRow = React.memo(function LazyCuratedRow({
   aboveKeys: Set<string>;
   onItemsDisplayed: (items: ContentItem[]) => void;
   onContentPress: (item: ContentItem) => void;
+  onViewAll?: () => void;
 }) {
   const page = getRotatedPage(`home-curated-${config.key}`, rotationSeed, 4);
   const { data = [], isLoading, isError } = useCuratedCollection(
@@ -221,6 +227,7 @@ const LazyCuratedRow = React.memo(function LazyCuratedRow({
       data={displayData}
       isLoading={isLoading}
       isError={isError}
+      onViewAll={onViewAll}
       onContentPress={onContentPress}
     />
   );
@@ -234,6 +241,7 @@ const LazyAnimeRow = React.memo(function LazyAnimeRow({
   aboveKeys,
   onItemsDisplayed,
   onContentPress,
+  onViewAll,
 }: {
   title: string;
   rotationSeed: number;
@@ -242,6 +250,7 @@ const LazyAnimeRow = React.memo(function LazyAnimeRow({
   aboveKeys: Set<string>;
   onItemsDisplayed: (items: ContentItem[]) => void;
   onContentPress: (item: ContentItem) => void;
+  onViewAll?: () => void;
 }) {
   const page = getRotatedPage('home-anime', rotationSeed, 3);
   const { data = [], isLoading, isError } = usePopularAnime(page);
@@ -268,6 +277,7 @@ const LazyAnimeRow = React.memo(function LazyAnimeRow({
       isLoading={isLoading}
       isError={isError}
       showBrandBadges
+      onViewAll={onViewAll}
       onContentPress={onContentPress}
     />
   );
@@ -289,7 +299,14 @@ export default function Index() {
     recordCategorySignal,
     removeContinueWatching,
   } = useLibrary();
-  useDeveloperAccess();
+  const { isDeveloper, nsfwOnly } = useDeveloperAccess();
+  const nsfwEnabled = isDeveloper && nsfwOnly;
+  const nsfwWorldQuery = useNsfwCatalog('all', 1, nsfwEnabled, 'worldwide-r18');
+  const nsfwRomanceQuery = useNsfwCatalog('all', 1, nsfwEnabled, 'erotic-romance');
+  const nsfwEuroLatinQuery = useNsfwCatalog('all', 1, nsfwEnabled, 'european-latin-18');
+  const nsfwIndianAsianQuery = useNsfwCatalog('all', 1, nsfwEnabled, 'indian-asian-18');
+  const nsfwSeriesQuery = useNsfwCatalog('all', 1, nsfwEnabled, 'adult-series');
+  const nsfwAnimeQuery = useNsfwCatalog('all', 1, nsfwEnabled, 'anime-18');
 
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [selectedCategory, setSelectedCategory] = useState<CategoryOption>(HOME_CATEGORIES[0]);
@@ -419,10 +436,10 @@ export default function Index() {
   );
 
   const handleViewAll = useCallback(
-    (section: string) => {
+    (section: string, title?: string) => {
       router.push({
         pathname: '/ViewAll',
-        params: { section },
+        params: title ? { section, title } : { section },
       });
     },
     [router]
@@ -474,6 +491,9 @@ export default function Index() {
   );
 
   const heroItem = useMemo(() => {
+    if (isDeveloper && nsfwOnly) {
+      return nsfwWorldQuery.data?.[0] ?? nsfwRomanceQuery.data?.[0] ?? null;
+    }
     if (
       selectedCategory.genreId ||
       selectedCategory.isSports ||
@@ -495,6 +515,10 @@ export default function Index() {
       null
     );
   }, [
+    isDeveloper,
+    nsfwOnly,
+    nsfwWorldQuery.data,
+    nsfwRomanceQuery.data,
     selectedCategory,
     activeCatData,
     mediaFilter,
@@ -507,16 +531,81 @@ export default function Index() {
   ]);
 
   const heroLoading =
-    trendingQuery.isLoading || netflixTop10Query.isLoading || netflixSeriesQuery.isLoading;
+    isDeveloper && nsfwOnly
+      ? nsfwWorldQuery.isLoading || nsfwRomanceQuery.isLoading
+      : trendingQuery.isLoading || netflixTop10Query.isLoading || netflixSeriesQuery.isLoading;
 
   const allCoreFailed =
     !heroItem &&
     !heroLoading &&
-    trendingQuery.isError &&
-    netflixTop10Query.isError &&
-    newReleasesQuery.isError;
+    (isDeveloper && nsfwOnly
+      ? nsfwWorldQuery.isError && nsfwRomanceQuery.isError && nsfwSeriesQuery.isError
+      : trendingQuery.isError && netflixTop10Query.isError && newReleasesQuery.isError);
 
   const { feedRows, coreSeenKeys } = useMemo(() => {
+    if (isDeveloper && nsfwOnly) {
+      return {
+        feedRows: [
+          {
+            kind: 'core' as const,
+            key: 'all-nsfw-worldwide',
+            title: 'Worldwide 18+ & Uncensored Cinema',
+            data: nsfwWorldQuery.data ?? [],
+            isLoading: nsfwWorldQuery.isLoading,
+            isError: nsfwWorldQuery.isError,
+            showBrandBadges: true,
+            viewAllSection: 'nsfw:all:worldwide-r18',
+          },
+          {
+            kind: 'core' as const,
+            key: 'all-nsfw-romance',
+            title: 'Global Erotica & Softcore',
+            data: nsfwRomanceQuery.data ?? [],
+            isLoading: nsfwRomanceQuery.isLoading,
+            isError: nsfwRomanceQuery.isError,
+            viewAllSection: 'nsfw:all:erotic-romance',
+          },
+          {
+            kind: 'core' as const,
+            key: 'all-nsfw-eurolatin',
+            title: 'European & Latin 18+ Films',
+            data: nsfwEuroLatinQuery.data ?? [],
+            isLoading: nsfwEuroLatinQuery.isLoading,
+            isError: nsfwEuroLatinQuery.isError,
+            viewAllSection: 'nsfw:all:european-latin-18',
+          },
+          {
+            kind: 'core' as const,
+            key: 'all-nsfw-indianasian',
+            title: 'Indian & Asian 18+ Cinema',
+            data: nsfwIndianAsianQuery.data ?? [],
+            isLoading: nsfwIndianAsianQuery.isLoading,
+            isError: nsfwIndianAsianQuery.isError,
+            viewAllSection: 'nsfw:all:indian-asian-18',
+          },
+          {
+            kind: 'core' as const,
+            key: 'all-nsfw-series',
+            title: '18+ Adult Series & Ecchi',
+            data: nsfwSeriesQuery.data ?? [],
+            isLoading: nsfwSeriesQuery.isLoading,
+            isError: nsfwSeriesQuery.isError,
+            viewAllSection: 'nsfw:all:adult-series',
+          },
+          {
+            kind: 'core' as const,
+            key: 'all-nsfw-anime',
+            title: '18+ Anime & Hentai OVAs',
+            data: nsfwAnimeQuery.data ?? [],
+            isLoading: nsfwAnimeQuery.isLoading,
+            isError: nsfwAnimeQuery.isError,
+            viewAllSection: 'nsfw:all:anime-18',
+          },
+        ],
+        coreSeenKeys: new Set<string>(),
+      };
+    }
+
     const excludeSet = new Set(tasteProfile.excludeKeys);
     const coreEntries: {
       row: Extract<FeedRowDescriptor, { kind: 'core' }>;
@@ -533,6 +622,13 @@ export default function Index() {
       selectedCategory.isAnime ||
       selectedCategory.isKDrama
     ) {
+      const catViewAll = selectedCategory.isSports
+        ? 'sports'
+        : selectedCategory.isAnime
+          ? 'anime-popular'
+          : selectedCategory.isKDrama
+            ? 'kdrama'
+            : `genre:${selectedCategory.genreId}:${mediaFilter}`;
       coreEntries.push({
         row: {
           kind: 'core',
@@ -542,6 +638,7 @@ export default function Index() {
           isLoading: activeCatLoading,
           isError: activeCatError,
           showBrandBadges: true,
+          viewAllSection: catViewAll,
         },
       });
     }
@@ -556,6 +653,7 @@ export default function Index() {
           isLoading: personalizedQuery.isLoading,
           isError: personalizedQuery.isError,
           showBrandBadges: true,
+          viewAllSection: 'discover-new',
         },
         rotationStrength: 3.0,
       });
@@ -574,6 +672,7 @@ export default function Index() {
             data: anchorItems,
             isLoading: anchorRecsQuery.isLoading,
             isError: anchorRecsQuery.isError,
+            viewAllSection: `because:${tasteProfile.primaryAnchor.media_type}:${tasteProfile.primaryAnchor.id}`,
           },
         });
       }
@@ -589,6 +688,7 @@ export default function Index() {
               data: genrePicks,
               isLoading: topGenrePicksQuery.isLoading,
               isError: topGenrePicksQuery.isError,
+              viewAllSection: `genre:${topGenreId}:${mediaFilter}`,
             },
           });
         }
@@ -800,6 +900,26 @@ export default function Index() {
 
     return { feedRows: allRows, coreSeenKeys: seenKeys };
   }, [
+    isDeveloper,
+    nsfwOnly,
+    nsfwWorldQuery.data,
+    nsfwWorldQuery.isLoading,
+    nsfwWorldQuery.isError,
+    nsfwRomanceQuery.data,
+    nsfwRomanceQuery.isLoading,
+    nsfwRomanceQuery.isError,
+    nsfwEuroLatinQuery.data,
+    nsfwEuroLatinQuery.isLoading,
+    nsfwEuroLatinQuery.isError,
+    nsfwIndianAsianQuery.data,
+    nsfwIndianAsianQuery.isLoading,
+    nsfwIndianAsianQuery.isError,
+    nsfwSeriesQuery.data,
+    nsfwSeriesQuery.isLoading,
+    nsfwSeriesQuery.isError,
+    nsfwAnimeQuery.data,
+    nsfwAnimeQuery.isLoading,
+    nsfwAnimeQuery.isError,
     selectedCategory,
     mediaFilter,
     filterByMedia,
@@ -951,6 +1071,7 @@ export default function Index() {
             referenceNowMs={sessionReferenceNowMs}
             aboveKeys={coreSeenKeys}
             onItemsDisplayed={recordFeedImpressions}
+            onViewAll={() => handleViewAll('acclaimed', item.title)}
             onContentPress={handleContentPress}
           />
         );
@@ -965,6 +1086,9 @@ export default function Index() {
             referenceNowMs={sessionReferenceNowMs}
             aboveKeys={coreSeenKeys}
             onItemsDisplayed={recordFeedImpressions}
+            onViewAll={() =>
+              handleViewAll(`curated:${item.config.key}:${mediaFilter}`, item.config.title)
+            }
             onContentPress={handleContentPress}
           />
         );
@@ -978,6 +1102,7 @@ export default function Index() {
             referenceNowMs={sessionReferenceNowMs}
             aboveKeys={coreSeenKeys}
             onItemsDisplayed={recordFeedImpressions}
+            onViewAll={() => handleViewAll('anime-popular', item.title)}
             onContentPress={handleContentPress}
           />
         );
@@ -991,7 +1116,11 @@ export default function Index() {
           isError={item.isError}
           showNumbers={item.showNumbers}
           showBrandBadges={item.showBrandBadges}
-          onViewAll={item.viewAllSection ? () => handleViewAll(item.viewAllSection!) : undefined}
+          onViewAll={
+            item.viewAllSection
+              ? () => handleViewAll(item.viewAllSection!, item.title)
+              : undefined
+          }
           onContentPress={handleContentPress}
         />
       );

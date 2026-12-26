@@ -4,6 +4,7 @@ import { NsfwFilterBadge } from '@/components/NsfwFilterBadge';
 import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { useLibrary } from '@/hooks/useLibrary';
 import {
+  useNsfwCatalog,
   usePopularAnime,
   usePopularKDramas,
   usePopularMovies,
@@ -115,7 +116,8 @@ export default function SearchScreen() {
     toggleMyList,
     recordView,
   } = useLibrary();
-  useDeveloperAccess();
+  const { isDeveloper, nsfwOnly } = useDeveloperAccess();
+  const nsfwBrowseQuery = useNsfwCatalog('all', 1, isDeveloper && nsfwOnly);
 
   const [inputText, setInputText] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -155,6 +157,16 @@ export default function SearchScreen() {
   const animeQuery = usePopularAnime();
 
   const browseData = useMemo(() => {
+    if (isDeveloper && nsfwOnly) {
+      return {
+        title: 'NSFW Only Catalog',
+        items: nsfwBrowseQuery.data ?? [],
+        isLoading: nsfwBrowseQuery.isLoading,
+        isError: nsfwBrowseQuery.isError,
+        refetch: nsfwBrowseQuery.refetch,
+      };
+    }
+
     switch (browseFilter) {
       case 'movies':
         return {
@@ -198,6 +210,12 @@ export default function SearchScreen() {
         };
     }
   }, [
+    isDeveloper,
+    nsfwOnly,
+    nsfwBrowseQuery.data,
+    nsfwBrowseQuery.isLoading,
+    nsfwBrowseQuery.isError,
+    nsfwBrowseQuery.refetch,
     browseFilter,
     trendingQuery.data,
     trendingQuery.isLoading,
