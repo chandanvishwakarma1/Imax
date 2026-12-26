@@ -1,0 +1,245 @@
+================================================================================
+IMAX HYBRID DISCOVERY & PERSONALIZED RECOMMENDATION ENGINE — ARCHITECTURE SPEC
+================================================================================
+
+Overview
+--------
+The IMAX discovery and recommendation engine combines a centralized code-level
+content filter (constants/contentFilters.ts + utils/contentFilter.ts), on-device
+behavioral taste profiling and session impression memory (hooks/useLibrary.tsx),
+multi-source TMDB retrieval with cold-start diversity, hybrid scoring + MMR-lite
+reranking (api/getProviders.ts & hooks/useProviders.ts), cross-section deduplication
+with session rotation (utils/feedRotation.ts), and infinite-scroll ViewAll grids
+(app/(index)/ViewAll.tsx).
+
+It powers discovery and personalized rows across three tabs:
+  - Global All Feed  (scope = "all")          -> app/(tabs)/index.tsx
+  - K-Drama Tab      (scope = "kdrama")       -> app/(tabs)/kdrama.tsx
+  - Anime Tab        (scope = "anime")        -> app/(tabs)/anime.tsx
+
+
+--------------------------------------------------------------------------------
+STAGE 0: CENTRALIZED CODE-LEVEL NSFW FILTER
+--------------------------------------------------------------------------------
+Single source of truth: constants/contentFilters.ts
+  export const CONTENT_FILTERS = {
+    NSFW_FILTER_ENABLED: true,
+  } as const;
+
+Switching commands:
+  - NSFW_FILTER    -> NSFW_FILTER_ENABLED: true
+  - NO_NSFW_FILTER -> NSFW_FILTER_ENABLED: false
+
+There is NO in-app NSFW toggle or user settings control. All TMDB fetchers,
+pagination loaders, search results, actor/person credits, and personalized rows
+route through utils/contentFilter.ts:
+  - getTmdbIncludeAdultParam() -> "include_adult=false" or "include_adult=true"
+  - isAllowedFeedItem()        -> validates poster_path and checks
+                                  isAdultOrNsfwMetadata() when enabled
+  - isKoreanContentMetadata()  -> enforces Korean origin ("ko" / KR) + safety
+  - isValidAnimeMetadata()     -> enforces Japanese animation ("ja" + genre 16),
+                                  excludes News/Reality/Talk (10763/10764/10767),
+                                  + safety (keeps obscure/low-vote OVAs)
+  - React Query keys include NSFW scope ("sfw" vs "all") in hooks/useProviders.ts
+  - When disabled (NSFW_FILTER_ENABLED = false), components/NsfwFilterBadge.tsx
+    renders "NSFW Filter: Off" in the top filter row across All, K-Drama,
+    Anime, and Search tabs (returns null when filtering is enabled).
+
+Metadata limitation: TMDB's crowd-sourced `adult` flag and keyword checks cannot
+guarantee 100% detection of every mature title if TMDB lacks metadata tags.
+
+
+--------------------------------------------------------------------------------
+STAGE 1: USER SIGNALS & IMPRESSION MEMORY (hooks/useLibrary.tsx)
+--------------------------------------------------------------------------------
+Persisted in AsyncStorage under key "@imax_netflix_library_v1".
+
+A. Positive & Engagement Signals
+  1. Explicit Likes (likedItems + likedTimestamps)
+     - Base weight: 4.2
+     - Recency decay: 1 / (1 + ageDays * 0.14)
+     - Excluded from recommendations: Yes (already engaged)
+
+  2. Continue Watching + Binge Depth (continueWatching)
+     - Base weight: (2.8 + progress * 1.6) * bingeMultiplier
+     - Binge depth multiplier:
+       1 + min(0.50, max(0, season - 1) * 0.16 + min(10, max(0, episode - 1)) * 0.035)
+     - Recency decay: 1 / (1 + ageDays * 0.14)
+     - Excluded from recommendations: Yes
+
+  3. Offline Downloads (downloads)
+     - Base weight: 2.75
+     - Recency decay: 1 / (1 + ageDays * 0.14)
+     - Excluded from recommendations: Yes
+
+  4. My List Bookmarks (myList + myListTimestamps)
+     - Base weight: 2.1
+     - Recency decay: 1 / (1 + ageDays * 0.14)
+     - Excluded from recommendations: Yes
+
+  5. Content Detail Views (viewedItems)
+     - Base weight: 1.0 + min(viewCount, 5) * 0.35
+     - Recency decay: 1 / (1 + ageDays * 0.14)
+     - Excluded from recommendations: No (kept in viewedKeys; penalized -9.0
+       during ranking to reduce repetition without hard-hiding)
+
+  6. Category / Filter Browse Intent (categoryClicks)
+     - Triggered when selecting genre categories on Home, K-Drama, or Anime tabs
+     - Browse weight: 0.75 * min(clickCount, 6) * (1 / (1 + ageDays * 0.20))
+     - Blended directly into global genre affinity scores
+
+  7. Recent Search Intent (recentSearches)
+     - Top 2 recent search queries passed to Stage 3 retrieval
+
+B. Negative / Dismissal Signals
+  8. Dismissed & Unliked Titles (dismissedItems)
+     - Triggered when user removes a title from Continue Watching or unlikes it
+     - Cleared automatically if the user later re-likes, watches, or saves it
+     - Base weight: 2.0 * (1 / (1 + ageDays * 0.05))
+     - Exact item is added to excludeKeys (never recommended)
+     - Genres from dismissed items populate dislikedGenreWeights (protected so
+       the user's top 2 favorite genres are never penalized, and only active
+       when negative genre weight >= 65% of positive genre weight)
+
+C. Cross-Session Impression Memory & Rotation Seed
+  9. Displayed Feed Impressions (shownHistory) & Session Counter (sessionCount)
+     - Capped at 350 most recent shown titles ({ lastShownAt, count })
+     - Debounced background persistence (1500ms) after initial feed render
+     - Snapshot frozen once per session in sessionShownSnapshot +
+       sessionReferenceNowMs so lists NEVER reshuffle while scrolling
+     - Pull-to-refresh calls bumpRotationSession(), incrementing refreshCounter
+       and promoting recent impressions into the next session snapshot
+     - rotationSeed = max(1, sessionCount) * 31 + max(0, refreshCounter) * 97
+
+
+--------------------------------------------------------------------------------
+STAGE 2: DERIVED TASTE PROFILE (TasteProfile & ScopedTasteSignals)
+--------------------------------------------------------------------------------
+Computed via computeScopedSignals in hooks/useLibrary.tsx:
+  - anchorItems (global, kdramaAnchorItems, animeAnchorItems): top 3 seeds
+  - favoriteGenres: top 6 weighted TMDB genre IDs
+  - genreWeights: top 8 genres normalized 0.000..1.000 relative to top genre
+  - topGenrePairs: top 2 co-occurring genre pairs [gidA, gidB] across watched/
+    liked/saved items (used for AND-synergy discovery and pair bonuses)
+  - dislikedGenreWeights: normalized 0.000..1.000 negative genre weights
+  - preferredLanguages: top 3 original_language codes by weighted frequency
+  - tvRatio: weighted TV / (TV + Movie) preference ratio (0.0 .. 1.0)
+  - preferredEraYear: weighted mean release year
+  - preferredMinYear: soft era floor (2016 if avg >= 2020; 2008 if avg >= 2012)
+  - avgPreferredVote: weighted mean TMDB vote_average of engaged titles
+  - avgPreferredPopularity: weighted mean log10(popularity + 1)
+  - Domain Scoping:
+    K-Drama tab uses kdramaSignals (derived from ko titles when >= 2 ko signals
+    exist, else global fallback). Anime tab uses animeSignals (derived from
+    ja + genre 16 titles when >= 2 anime signals exist, else global fallback).
+
+
+--------------------------------------------------------------------------------
+STAGE 3: MULTI-SOURCE RETRIEVAL & COLD START (api/getProviders.ts)
+--------------------------------------------------------------------------------
+getPersonalizedRecommendations executes candidate sources in parallel via
+Promise.allSettled using session-rotated discovery pages:
+  discoveryPage = ((rotationSeed + 1) % 3) + 1  (pages 1..3)
+  gemPage       = ((rotationSeed + 2) % 4) + 1  (pages 1..4)
+
+  1. Collaborative Filtering (TMDB /recommendations)
+     - Top 3 anchor items -> source weights: 1.65, 1.35, 1.15
+  2. Content-Based Similarity (TMDB /similar)
+     - Top 2 anchor items -> source weights: 1.25, 1.00
+  3. Genre + Era + Quality Discovery (TMDB /discover/movie & /discover/tv)
+     - Top 3 favorite genres (OR query), dynamic quality floor
+       clamp(avgPreferredVote - 0.6, 6.2, 7.5), tvRatio gating, domain
+       filters (ko for kdrama; ja + genre 16 + safe metadata for anime)
+     - Uses rotated discoveryPage across sessions
+  4. Genre-Pair Synergy Discovery (TMDB /discover with AND comma filter)
+     - Strongest co-occurring genre pair topGenrePairs[0] -> weight: 1.20
+  5. Language Affinity Discovery (Global scope)
+     - Top 2 non-English preferred languages -> weights: 1.20 / 0.95 (TV),
+       1.10 / 0.85 (Movie)
+  6. Hidden Gems Discovery (Global scope when avgPreferredVote >= 7.3)
+     - Queries getHiddenGems(mediaFilter, gemPage) -> weight: 1.05
+  7. Search Intent Retrieval
+     - Top 2 recentSearchQueries -> weights: 1.15, 0.85
+  8. Cold-Start Enrichment (when anchorItems.length === 0)
+     - Global All: getTrending('day', 1), getPopularMovies(discoveryPage),
+       getPopularSeries(discoveryPage), getDiscoverSomethingNew({ mediaFilter, page: gemPage })
+     - K-Drama: getTrendingKDramas(1) + scoped Korean discovery
+     - Anime: getTrendingAnime(1), getAnimeClassicEra(gemPage) + scoped anime discovery
+
+
+--------------------------------------------------------------------------------
+STAGE 4: HYBRID SCORING & MMR-LITE DIVERSITY RERANKING
+--------------------------------------------------------------------------------
+Each candidate passes centralized safety/scope/exclusion filters, then receives:
+
+  1. Source Rank Score         = sourceWeight * max(2, 22 - rank * 0.65)
+  2. Continuous Genre Bonus    = min(12.5, sum(genreWeights[gid] * 5.2))
+  3. Genre-Pair Synergy Bonus  = +3.5 per matching [gA, gB] in topGenrePairs
+  4. Negative Genre Penalty    = -min(7.5, sum(dislikedGenreWeights[gid] * 3.8))
+  5. Language Affinity Bonus   = +4.2 (1st), +2.2 (2nd), +1.0 (3rd)
+  6. Format Alignment          = (tvRatio - 0.5) * 4.5 (TV) or (0.5 - tvRatio) * 4.5 (Movie)
+  7. Gaussian Era Match        = 2.8 * exp(-((relYear - preferredEraYear)^2) / 128)
+  8. Freshness Bonus           = +1.3 if released within last 2 years
+  9. Bayesian Quality Score    = ((v / (v + 50)) * R + (50 / (v + 50)) * 6.5) * 0.9
+ 10. Popularity Calibration    = min(2.6, log10(pop + 1) * 0.75)
+                                 + max(0, 1.2 - |logPop - avgPreferredPopularity| * 0.45)
+ 11. Viewed Fatigue Penalty    = -9.0 if key in viewedKeys
+ 12. Impression Freshness Penalty = -getImpressionPenalty(shownHistory[key], referenceNowMs) * 0.45
+ 13. Deterministic Session Tie = ((hashString(rotationSeed:scope:key) % 1000) / 1000) * 2.4
+
+Multi-Source Consensus Boost:
+  score += newItemScore * 0.55 + 4.5
+
+MMR-Lite Diversity Reranking (Final Top 20):
+  Iteratively selects the next highest-scoring candidate from the top 45 pool
+  after subtracting redundancy per (media_type + original_language + primary_genre)
+  cluster:
+    adjustedScore = rawScore - (clusterCount * 2.2)
+
+
+--------------------------------------------------------------------------------
+STAGE 5: ROTATION, DEDUPLICATION & PAGINATION (utils/feedRotation.ts)
+--------------------------------------------------------------------------------
+1. Per-Session Page Rotation (getRotatedPage)
+   - Uses 32-bit FNV-1a hashString(bucketKey) + rotationSeed so each discovery
+     row queries rotated TMDB pages (e.g. 1..4) across sessions instead of
+     always loading page 1.
+
+2. Recency-Decayed Impression Penalty & Gradual Reintroduction
+   - Shown < 0.75 days ago : penalty = 22 + min(count, 5) * 3
+   - Shown < 3 days ago    : penalty = 12 + min(count, 5) * 2
+   - Shown < 7 days ago    : penalty = 4.5 + min(count, 4) * 0.5
+   - Shown >= 7 days ago   : penalty = 0.5 (gradual reintroduction so smaller
+                             catalogs like K-Drama and Anime never exhaust)
+
+3. Within-Row & Cross-Section Deduplication (allocateFeedSections)
+   - Walks rows top-to-bottom deterministically without Math.random() flicker
+   - Preserves ranked Top-10 ordering when preserveRankOrder / showNumbers is set
+   - Selects unseen-in-feed titles first, non-adjacent fallback only if needed to
+     meet minItems, and avoids adjacent-section duplicates whenever alternatives exist
+   - Passes accumulated aboveKeys into below-the-fold lazy genre/film rows so
+     lower shelves also avoid top-of-feed duplicates
+
+4. Infinite ViewAll Pagination (app/(index)/ViewAll.tsx & useInfiniteSectionContent)
+   - Uses TanStack React Query useInfiniteQuery + getSectionPage(sectionType, page)
+   - Supports onEndReached incremental paging (up to 8 pages) with
+     deduplicateItems across overlapping TMDB pages
+
+================================================================================
+KEY FILES
+================================================================================
+  - constants/contentFilters.ts : Central NSFW_FILTER_ENABLED boolean
+  - utils/contentFilter.ts      : Centralized NSFW, K-Drama, Anime safety guards
+  - utils/feedRotation.ts       : Deterministic hash rotation, impression decay,
+                                  deduplication & cross-section allocator
+  - components/NsfwFilterBadge.tsx : Top filter row indicator when filter is off
+  - hooks/useLibrary.tsx        : Signals, sessionCount, shownHistory, rotationSeed
+  - api/getProviders.ts         : TMDB endpoints, getSectionPage, scoring & MMR
+  - hooks/useProviders.ts       : NSFW-scoped React Query keys & infinite hooks
+  - app/(tabs)/index.tsx        : All discovery feed + cold start + rotation
+  - app/(tabs)/kdrama.tsx       : Scoped K-Drama discovery + rotation + gems
+  - app/(tabs)/anime.tsx        : Scoped safe Anime discovery + rotation + classics
+  - app/(tabs)/search.tsx       : Search filter row with NsfwFilterBadge
+  - app/(index)/ViewAll.tsx     : Infinite-scroll paginated grid with dedup
+  - scripts/verify-recommendations.mjs : Automated filter & rotation verification
+================================================================================
