@@ -1,14 +1,16 @@
+import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { isNsfwFilterEnabled } from '@/utils/contentFilter';
 import { ShieldOff } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 /**
- * Non-interactive indicator shown in the top filter row of discovery tabs
- * ONLY when CONTENT_FILTERS.NSFW_FILTER_ENABLED is false in code.
+ * Non-interactive indicator shown in the top filter row ONLY when
+ * an authenticated developer session is active and NSFW filtering is unlocked.
  */
 export function NsfwFilterBadge() {
-  if (isNsfwFilterEnabled()) return null;
+  const { isDeveloper } = useDeveloperAccess();
+  if (!isDeveloper || isNsfwFilterEnabled()) return null;
 
   return (
     <View style={styles.badge} accessibilityLabel="NSFW Filter disabled">

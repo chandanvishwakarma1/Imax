@@ -2,6 +2,7 @@ import NetflixSplashOverlay from '@/components/NetflixSplashOverlay';
 import SafeScreen from '@/components/SafeScreen';
 import ServerDownloadRunnerModal from '@/components/ServerDownloadRunnerModal';
 import { AppUpdatesProvider } from '@/hooks/useAppUpdates';
+import { DeveloperAccessProvider } from '@/hooks/useDeveloperAccess';
 import { DownloadManagerProvider } from '@/hooks/useDownloadManager';
 import { LibraryProvider } from '@/hooks/useLibrary';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -45,28 +46,30 @@ export default function RootLayout() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <LibraryProvider>
-        <DownloadManagerProvider>
-          <AppUpdatesProvider>
-            <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000000' }}>
-              <SafeScreen>
-                <StatusBar style="light" />
-                <Stack
-                  screenOptions={{
-                    headerShown: false,
-                    contentStyle: { backgroundColor: '#000000' },
-                    animation: 'fade_from_bottom',
-                  }}
-                />
-              </SafeScreen>
-              <ServerDownloadRunnerModal />
-              {showStartupSplash && (
-                <NetflixSplashOverlay onFinish={handleSplashFinish} />
-              )}
-            </GestureHandlerRootView>
-          </AppUpdatesProvider>
-        </DownloadManagerProvider>
-      </LibraryProvider>
+      <DeveloperAccessProvider>
+        <LibraryProvider>
+          <DownloadManagerProvider>
+            <AppUpdatesProvider>
+              <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000000' }}>
+                <SafeScreen>
+                  <StatusBar style="light" />
+                  <Stack
+                    screenOptions={{
+                      headerShown: false,
+                      contentStyle: { backgroundColor: '#000000' },
+                      animation: 'fade_from_bottom',
+                    }}
+                  />
+                </SafeScreen>
+                <ServerDownloadRunnerModal />
+                {showStartupSplash && (
+                  <NetflixSplashOverlay onFinish={handleSplashFinish} />
+                )}
+              </GestureHandlerRootView>
+            </AppUpdatesProvider>
+          </DownloadManagerProvider>
+        </LibraryProvider>
+      </DeveloperAccessProvider>
     </QueryClientProvider>
   );
 }

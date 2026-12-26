@@ -1,6 +1,7 @@
 import { ContentItem, getImageUrl } from '@/api/getProviders';
 import { NetflixRibbon } from '@/components/NetflixBrand';
 import { NsfwFilterBadge } from '@/components/NsfwFilterBadge';
+import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { useLibrary } from '@/hooks/useLibrary';
 import {
   usePopularAnime,
@@ -114,6 +115,7 @@ export default function SearchScreen() {
     toggleMyList,
     recordView,
   } = useLibrary();
+  useDeveloperAccess();
 
   const [inputText, setInputText] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');

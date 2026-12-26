@@ -1,11 +1,13 @@
 import {
   filterSafeContent,
+  getDeveloperSessionToken,
   getTmdbIncludeAdultParam,
   isAllowedFeedItem,
   isKoreanContentMetadata,
   isNsfwFilterEnabled,
   isValidAnimeMetadata,
 } from '@/utils/contentFilter';
+import { getDevAuthBaseUrl } from '@/utils/developerAuth';
 import {
   getImpressionPenalty,
   getRotatedPage,
@@ -191,12 +193,65 @@ async function fetchFromHost<T>(host: string, path: string, timeoutMs = 8000): P
   }
 }
 
+async function fetchViaVercelProxy<T>(
+  baseUrl: string,
+  path: string,
+  timeoutMs = 9000
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const devToken = getDeveloperSessionToken();
+
+  try {
+    const headers: Record<string, string> = { accept: 'application/json' };
+    if (devToken) {
+      headers.Authorization = `Bearer ${devToken}`;
+    }
+    const response = await fetch(
+      `${baseUrl}/api/tmdb?path=${encodeURIComponent(path)}`,
+      {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      }
+    );
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new APIError(
+        errorData.status_message || errorData.error || `HTTP Error: ${response.status}`,
+        response.status
+      );
+    }
+
+    return (await response.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function tmdbFetch<T>(path: string): Promise<T> {
+  const devAuthBaseUrl = getDevAuthBaseUrl();
+  if (devAuthBaseUrl) {
+    try {
+      return await fetchViaVercelProxy<T>(devAuthBaseUrl, path);
+    } catch (proxyError) {
+      if (proxyError instanceof APIError && proxyError.statusCode) {
+        throw proxyError;
+      }
+      // If proxy is unreachable on transient network issues, fall through only with strict safe path
+    }
+  }
+
+  const safePath = isNsfwFilterEnabled()
+    ? path.replace(/include_adult=true/gi, 'include_adult=false')
+    : path;
+
   const primaryIdx = preferredHostIndex;
   const fallbackIdx = primaryIdx === 0 ? 1 : 0;
 
   try {
-    return await fetchFromHost<T>(TMDB_HOSTS[primaryIdx], path);
+    return await fetchFromHost<T>(TMDB_HOSTS[primaryIdx], safePath);
   } catch (error) {
     // Only retry on network/timeout errors, not explicit 4xx/5xx API errors
     if (error instanceof APIError && error.statusCode) {
@@ -204,7 +259,7 @@ async function tmdbFetch<T>(path: string): Promise<T> {
     }
 
     try {
-      const data = await fetchFromHost<T>(TMDB_HOSTS[fallbackIdx], path);
+      const data = await fetchFromHost<T>(TMDB_HOSTS[fallbackIdx], safePath);
       preferredHostIndex = fallbackIdx;
       return data;
     } catch (fallbackError) {

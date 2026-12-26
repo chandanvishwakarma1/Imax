@@ -55,7 +55,8 @@
       "expo-web-browser",
       "expo-font",
       "expo-video",
-      "./plugins/withNativeStreamGrabber"
+      "./plugins/withNativeStreamGrabber",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,

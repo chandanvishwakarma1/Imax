@@ -63,10 +63,15 @@ import { ImpressionEntry } from '@/utils/feedRotation';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 
 const THIRTY_MIN = 1000 * 60 * 30;
-const NSFW_CACHE_SCOPE = isNsfwFilterEnabled() ? 'sfw' : 'all';
+
+function getNsfwCacheScope(): 'sfw' | 'dev-nsfw' {
+  return isNsfwFilterEnabled() ? 'sfw' : 'dev-nsfw';
+}
 
 export const providerKeys = {
-  all: ['providers', NSFW_CACHE_SCOPE] as const,
+  get all() {
+    return ['providers', getNsfwCacheScope()] as const;
+  },
   lists: () => [...providerKeys.all, 'list'] as const,
   list: (filters: string) => [...providerKeys.lists(), { filters }] as const,
   details: () => [...providerKeys.all, 'detail'] as const,
@@ -74,7 +79,9 @@ export const providerKeys = {
 };
 
 export const contentKeys = {
-  all: ['content', NSFW_CACHE_SCOPE] as const,
+  get all() {
+    return ['content', getNsfwCacheScope()] as const;
+  },
   provider: (providerId: number) => [...contentKeys.all, 'provider', providerId] as const,
   search: (query: string) => [...contentKeys.all, 'search', query] as const,
   trending: () => [...contentKeys.all, 'trending'] as const,

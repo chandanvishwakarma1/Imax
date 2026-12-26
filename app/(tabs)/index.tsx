@@ -7,6 +7,7 @@ import { ContinueWatchingCard, POSTER_GAP } from '@/components/NetflixCard';
 import { NsfwFilterBadge } from '@/components/NsfwFilterBadge';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { GENRE_NAMES } from '@/constants/Genres';
+import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { ContinueWatchingEntry, useLibrary } from '@/hooks/useLibrary';
 import {
   useAnchorRecommendations,
@@ -288,6 +289,7 @@ export default function Index() {
     recordCategorySignal,
     removeContinueWatching,
   } = useLibrary();
+  useDeveloperAccess();
 
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [selectedCategory, setSelectedCategory] = useState<CategoryOption>(HOME_CATEGORIES[0]);

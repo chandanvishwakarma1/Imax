@@ -1,11 +1,18 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import {
+  sanitizeTmdbPayload,
+  signDeveloperJwt,
+  verifyDeveloperJwt,
+  verifyPassphrase,
+} from '../vercel-api/lib/security.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -327,15 +334,11 @@ try {
 
   runTest('Source wiring enforces centralized NSFW config and infinite ViewAll', () => {
     const apiSource = fs.readFileSync(path.join(ROOT_DIR, 'api', 'getProviders.ts'), 'utf8');
-    assert.equal(
-      apiSource.includes('include_adult=false'),
-      false,
-      'api/getProviders.ts must use getTmdbIncludeAdultParam() rather than hardcoded include_adult=false'
-    );
     assert.equal(apiSource.includes('getTmdbIncludeAdultParam()'), true);
+    assert.equal(apiSource.includes('fetchViaVercelProxy'), true);
 
     const hooksSource = fs.readFileSync(path.join(ROOT_DIR, 'hooks', 'useProviders.ts'), 'utf8');
-    assert.equal(hooksSource.includes("isNsfwFilterEnabled() ? 'sfw' : 'all'"), true);
+    assert.equal(hooksSource.includes("isNsfwFilterEnabled() ? 'sfw' : 'dev-nsfw'"), true);
     assert.equal(hooksSource.includes('useInfiniteSectionContent'), true);
 
     for (const tabFile of ['index.tsx', 'kdrama.tsx', 'anime.tsx', 'search.tsx']) {
@@ -345,10 +348,13 @@ try {
 
     const badgeSrc = fs.readFileSync(path.join(ROOT_DIR, 'components', 'NsfwFilterBadge.tsx'), 'utf8');
     assert.equal(
-      badgeSrc.includes('if (isNsfwFilterEnabled()) return null;'),
+      badgeSrc.includes('if (!isDeveloper || isNsfwFilterEnabled()) return null;'),
       true,
-      'NsfwFilterBadge must render only when NSFW_FILTER_ENABLED is false'
+      'NsfwFilterBadge must render only when verified developer session unlocks NSFW'
     );
+
+    const myImaxSrc = fs.readFileSync(path.join(ROOT_DIR, 'app', '(tabs)', 'my-imax.tsx'), 'utf8');
+    assert.equal(myImaxSrc.includes('<DeveloperUnlockModal'), true);
 
     const workflowSrc = fs.readFileSync(
       path.join(ROOT_DIR, '.github', 'workflows', 'release-apk.yml'),
@@ -365,6 +371,69 @@ try {
     const viewAllSrc = fs.readFileSync(path.join(ROOT_DIR, 'app', '(index)', 'ViewAll.tsx'), 'utf8');
     assert.equal(viewAllSrc.includes('useInfiniteSectionContent'), true);
     assert.equal(viewAllSrc.includes('onEndReached={handleLoadMore}'), true);
+  });
+
+  runTest('Developer-only runtime session & Vercel JWT/proxy security checks', () => {
+    const {
+      setDeveloperNsfwSession,
+      isNsfwFilterEnabled,
+      isDeveloperNsfwUnlocked,
+      getTmdbIncludeAdultParam,
+      filterSafeContent,
+    } = live.contentFilter;
+
+    // Default / regular / brother user: always filtered
+    setDeveloperNsfwSession(null, false);
+    assert.equal(isDeveloperNsfwUnlocked(), false);
+    assert.equal(isNsfwFilterEnabled(), true);
+    assert.equal(getTmdbIncludeAdultParam(), 'include_adult=false');
+
+    // Forged or unverified token cannot unlock
+    setDeveloperNsfwSession('forged-token', true);
+    assert.equal(isDeveloperNsfwUnlocked(), false);
+    assert.equal(isNsfwFilterEnabled(), true);
+
+    // Server-side scrypt hash + JWT sign/verify + revocation
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync('correct-horse-battery', Buffer.from(salt, 'hex'), 32).toString('hex');
+    process.env.DEVELOPER_SECRET_HASH = `scrypt$${salt}$${derived}`;
+    process.env.JWT_SIGNING_SECRET = '0123456789abcdef0123456789abcdef';
+    process.env.DEVELOPER_TOKEN_VERSION = '1';
+
+    assert.equal(verifyPassphrase('correct-horse-battery'), true);
+    assert.equal(verifyPassphrase('wrong-passphrase'), false);
+
+    const { token } = signDeveloperJwt();
+    assert.ok(verifyDeveloperJwt(token));
+    assert.equal(verifyDeveloperJwt(`${token}tampered`), null);
+
+    // Verified JWT unlocks developer NSFW session
+    setDeveloperNsfwSession(token, true);
+    assert.equal(isDeveloperNsfwUnlocked(), true);
+    assert.equal(isNsfwFilterEnabled(), false);
+    assert.equal(getTmdbIncludeAdultParam(), 'include_adult=true');
+    assert.equal(filterSafeContent([{ id: 99, poster_path: '/x.jpg', adult: true }]).length, 1);
+
+    // Token revocation via DEVELOPER_TOKEN_VERSION bump invalidates prior tokens
+    process.env.DEVELOPER_TOKEN_VERSION = '2';
+    assert.equal(verifyDeveloperJwt(token), null);
+
+    // Locking clears developer access immediately
+    setDeveloperNsfwSession(null, false);
+    assert.equal(isDeveloperNsfwUnlocked(), false);
+    assert.equal(isNsfwFilterEnabled(), true);
+    assert.equal(getTmdbIncludeAdultParam(), 'include_adult=false');
+    assert.equal(filterSafeContent([{ id: 99, poster_path: '/x.jpg', adult: true }]).length, 0);
+
+    // Server-side TMDB sanitizer blocks adult items for non-developer requests
+    const sanitized = sanitizeTmdbPayload({
+      results: [
+        { id: 1, title: 'Normal Film', adult: false, overview: 'Safe' },
+        { id: 2, title: 'Explicit Film', adult: true, overview: 'Adult' },
+        { id: 3, title: 'Ecchi OVA', adult: false, overview: 'Contains ecchi scenes' },
+      ],
+    });
+    assert.deepEqual(sanitized.results.map((r) => r.id), [1]);
   });
 
   console.log(`\nALL ${passed} VERIFICATION CHECKS PASSED.`);

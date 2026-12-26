@@ -20,14 +20,37 @@ export interface FilterableRawItem {
   vote_count?: number;
 }
 
-/** Single code-level check for whether adult/NSFW filtering is enabled. */
-export function isNsfwFilterEnabled(): boolean {
-  return CONTENT_FILTERS.NSFW_FILTER_ENABLED;
+// Runtime developer authorization state, controlled strictly by verified JWT sessions.
+// Never defaults to true and cannot be granted by OTA bundles or static JS flags.
+let activeDeveloperToken: string | null = null;
+let activeDeveloperVerified = false;
+
+export function setDeveloperNsfwSession(token: string | null, verified: boolean): void {
+  if (verified && typeof token === 'string' && token.split('.').length === 3) {
+    activeDeveloperToken = token;
+    activeDeveloperVerified = true;
+  } else {
+    activeDeveloperToken = null;
+    activeDeveloperVerified = false;
+  }
 }
 
-/** TMDB query flag aligned with the central NSFW configuration. */
+export function getDeveloperSessionToken(): string | null {
+  return activeDeveloperVerified ? activeDeveloperToken : null;
+}
+
+export function isDeveloperNsfwUnlocked(): boolean {
+  return activeDeveloperVerified && activeDeveloperToken !== null;
+}
+
+/** Single centralized check: true (filtered) for all users unless verified developer session is active. */
+export function isNsfwFilterEnabled(): boolean {
+  return CONTENT_FILTERS.NSFW_FILTER_ENABLED && !isDeveloperNsfwUnlocked();
+}
+
+/** TMDB query flag aligned with verified authorization state. */
 export function getTmdbIncludeAdultParam(): 'include_adult=false' | 'include_adult=true' {
-  return CONTENT_FILTERS.NSFW_FILTER_ENABLED ? 'include_adult=false' : 'include_adult=true';
+  return isNsfwFilterEnabled() ? 'include_adult=false' : 'include_adult=true';
 }
 
 /**
@@ -35,7 +58,7 @@ export function getTmdbIncludeAdultParam(): 'include_adult=false' | 'include_adu
  * Note: TMDB metadata is imperfect and cannot guarantee detection of all mature content.
  */
 export function isAdultOrNsfwMetadata(raw: FilterableRawItem | null | undefined): boolean {
-  if (!CONTENT_FILTERS.NSFW_FILTER_ENABLED) return false;
+  if (!isNsfwFilterEnabled()) return false;
   if (!raw) return true;
   if (raw.adult === true) return true;
 

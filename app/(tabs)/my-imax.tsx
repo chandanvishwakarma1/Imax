@@ -1,4 +1,5 @@
 import { ContentItem } from '@/api/getProviders';
+import { DeveloperUnlockModal } from '@/components/DeveloperUnlockModal';
 import { HorizontalSection } from '@/components/HorizontalSection';
 import { NetflixRibbon } from '@/components/NetflixBrand';
 import { ContinueWatchingCard, POSTER_GAP } from '@/components/NetflixCard';
@@ -18,7 +19,7 @@ import {
   Search,
   Tv,
 } from 'lucide-react-native';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -37,6 +38,26 @@ export default function ImaxProfileScreen() {
   } = useLibrary();
   const { activeJobs, activeJobCount, totalDownloadSpeedBps } = useDownloadManager();
   const appUpdates = useAppUpdates();
+  const [devModalVisible, setDevModalVisible] = useState(false);
+  const devTapCountRef = useRef(0);
+  const devTapResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleProfileSecretTap = useCallback(() => {
+    devTapCountRef.current += 1;
+    if (devTapResetTimerRef.current) {
+      clearTimeout(devTapResetTimerRef.current);
+    }
+    if (devTapCountRef.current >= 7) {
+      devTapCountRef.current = 0;
+      devTapResetTimerRef.current = null;
+      setDevModalVisible(true);
+      return;
+    }
+    devTapResetTimerRef.current = setTimeout(() => {
+      devTapCountRef.current = 0;
+      devTapResetTimerRef.current = null;
+    }, 2500);
+  }, []);
 
   const [playerState, setPlayerState] = useState<{
     visible: boolean;
@@ -100,7 +121,7 @@ export default function ImaxProfileScreen() {
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
         {/* Profile Summary */}
-        <View style={styles.profileBlock}>
+        <Pressable onPress={handleProfileSecretTap} style={styles.profileBlock}>
           <View style={styles.avatarBox}>
             <NetflixRibbon width={24} height={40} />
           </View>
@@ -108,7 +129,7 @@ export default function ImaxProfileScreen() {
           <Text style={styles.profileMeta}>
             {myList.length} in My List  •  {downloads.length} Downloads  •  {likedItems.length} Liked
           </Text>
-        </View>
+        </Pressable>
 
         {/* Streaming Providers Shortcut */}
         <Pressable
@@ -287,6 +308,11 @@ export default function ImaxProfileScreen() {
           item={playerState.item}
         />
       )}
+
+      <DeveloperUnlockModal
+        visible={devModalVisible}
+        onClose={() => setDevModalVisible(false)}
+      />
     </View>
   );
 }

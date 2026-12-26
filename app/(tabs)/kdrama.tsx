@@ -4,6 +4,7 @@ import { HorizontalSection } from '@/components/HorizontalSection';
 import { NetflixRibbon } from '@/components/NetflixBrand';
 import { NsfwFilterBadge } from '@/components/NsfwFilterBadge';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
+import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { useLibrary } from '@/hooks/useLibrary';
 import {
   useAnchorRecommendations,
@@ -175,6 +176,7 @@ export default function KDramaScreen() {
     recordView,
     recordCategorySignal,
   } = useLibrary();
+  useDeveloperAccess();
 
   const [activeFilter, setActiveFilter] = useState<KDramaFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
