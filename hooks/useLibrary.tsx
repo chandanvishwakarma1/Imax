@@ -1,6 +1,11 @@
 import { ContentItem } from '@/api/getProviders';
 import { deleteOfflineDirectory } from '@/utils/hlsDownloader';
 import { buildRotationSeed, ImpressionEntry } from '@/utils/feedRotation';
+import {
+  getPlaybackProgress,
+  hydratePlaybackProgress,
+  isPlaybackCompleted,
+} from '@/utils/playbackProgress';
 import { deletePublicFileBestEffort } from '@/utils/publicStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -12,6 +17,8 @@ export interface ContinueWatchingEntry {
   season?: number;
   episode?: number;
   progress: number;
+  positionSec?: number;
+  durationSec?: number;
   updatedAt: number;
 }
 
@@ -129,6 +136,17 @@ interface LibraryContextValue {
   isLiked: (id: number, mediaType: 'movie' | 'tv') => boolean;
   toggleLike: (item: ContentItem) => void;
   recordWatch: (item: ContentItem, season?: number, episode?: number) => void;
+  updateWatchProgress: (
+    item: ContentItem,
+    params: {
+      season?: number;
+      episode?: number;
+      positionSec: number;
+      durationSec: number;
+      completed?: boolean;
+      tmdbId?: number;
+    }
+  ) => void;
   recordView: (item: ContentItem) => void;
   recordCategorySignal: (genreId: number) => void;
   removeContinueWatching: (id: number, mediaType: 'movie' | 'tv') => void;
@@ -182,6 +200,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
+    void hydratePlaybackProgress();
     AsyncStorage.getItem(STORAGE_KEY)
       .then((raw) => {
         if (!mounted) return;
@@ -344,11 +363,29 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
   const recordWatch = useCallback((item: ContentItem, season?: number, episode?: number) => {
     const nowTs = Date.now();
+    const saved = getPlaybackProgress({
+      mediaType: item.media_type,
+      contentId: item.id,
+      anilistId: item.anilist_id,
+      malId: item.mal_id,
+      season,
+      episode,
+    });
     setState((prev) => {
       const existing = prev.continueWatching.find(
         (entry) => entry.item.id === item.id && entry.item.media_type === item.media_type
       );
-      const nextProgress = existing ? Math.min(0.95, existing.progress + 0.15) : 0.28;
+      const sameEpisode =
+        existing &&
+        (item.media_type === 'movie' ||
+          ((existing.season ?? 1) === (season ?? 1) &&
+            (existing.episode ?? 1) === (episode ?? 1)));
+      const nextProgress =
+        saved && !saved.completed && saved.progress > 0
+          ? saved.progress
+          : sameEpisode && existing.progress > 0
+            ? existing.progress
+            : 0.03;
       const filtered = prev.continueWatching.filter(
         (entry) => !(entry.item.id === item.id && entry.item.media_type === item.media_type)
       );
@@ -357,6 +394,18 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         season,
         episode,
         progress: nextProgress,
+        positionSec:
+          saved && !saved.completed
+            ? saved.positionSec
+            : sameEpisode
+              ? existing?.positionSec
+              : 0,
+        durationSec:
+          saved && saved.durationSec > 0
+            ? saved.durationSec
+            : sameEpisode
+              ? existing?.durationSec
+              : undefined,
         updatedAt: nowTs,
       };
       return {
@@ -368,6 +417,59 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       };
     });
   }, []);
+
+  const updateWatchProgress = useCallback(
+    (
+      item: ContentItem,
+      params: {
+        season?: number;
+        episode?: number;
+        positionSec: number;
+        durationSec: number;
+        completed?: boolean;
+        tmdbId?: number;
+      }
+    ) => {
+      const nowTs = Date.now();
+      const safePos = Math.max(0, Math.floor(params.positionSec));
+      const safeDur = Math.max(0, Math.floor(params.durationSec));
+      const finished = Boolean(
+        params.completed || (safeDur > 0 && isPlaybackCompleted(safePos, safeDur))
+      );
+      setState((prev) => {
+        const existing = prev.continueWatching.find(
+          (entry) => entry.item.id === item.id && entry.item.media_type === item.media_type
+        );
+        const filtered = prev.continueWatching.filter(
+          (entry) => !(entry.item.id === item.id && entry.item.media_type === item.media_type)
+        );
+        const computedProgress = finished
+          ? 1
+          : safeDur > 0
+            ? Math.max(0.02, Math.min(0.99, safePos / safeDur))
+            : existing?.progress ?? 0.03;
+
+        const nextEntry: ContinueWatchingEntry = {
+          item,
+          season: item.media_type === 'tv' ? params.season ?? existing?.season ?? 1 : undefined,
+          episode:
+            item.media_type === 'tv' ? params.episode ?? existing?.episode ?? 1 : undefined,
+          progress: computedProgress,
+          positionSec: finished ? 0 : safePos,
+          durationSec: safeDur > 0 ? safeDur : existing?.durationSec,
+          updatedAt: nowTs,
+        };
+        return {
+          ...prev,
+          continueWatching: [nextEntry, ...filtered].slice(0, 20),
+          dismissedItems: (prev.dismissedItems ?? []).filter(
+            (d) => !(d.item.id === item.id && d.item.media_type === item.media_type)
+          ),
+        };
+      });
+    },
+    []
+  );
 
   const removeContinueWatching = useCallback((id: number, mediaType: 'movie' | 'tv') => {
     const nowTs = Date.now();
@@ -976,6 +1078,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       isLiked,
       toggleLike,
       recordWatch,
+      updateWatchProgress,
       recordView,
       recordCategorySignal,
       removeContinueWatching,
@@ -1009,6 +1112,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       isLiked,
       toggleLike,
       recordWatch,
+      updateWatchProgress,
       recordView,
       recordCategorySignal,
       removeContinueWatching,

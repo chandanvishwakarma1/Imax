@@ -1,4 +1,11 @@
+import type { ImaxDirectStream, ImaxSubtitleTrack } from '@/api/anilist';
 import { ContentItem } from '@/api/getProviders';
+import type { OpenSubtitleResult } from '@/api/openSubtitles';
+import { fetchSkipSegments, SkipSegment } from '@/api/skipSegments';
+import { fetchImaxMediaStreams } from '@/api/vidlink';
+import NetflixNativePlayer, {
+  NETFLIX_FIT_OPTIONS,
+} from '@/components/NetflixNativePlayer';
 import StreamGrabberSheet from '@/components/StreamGrabberSheet';
 import {
   extractHostname,
@@ -12,21 +19,39 @@ import {
   DetectedStreamCandidate,
   TRIGGER_GRABBER_RESCAN_SCRIPT,
 } from '@/constants/streamGrabber';
-import { resolvePlayerUrl, VIDEO_SOURCES } from '@/constants/videoSources';
+import { getMediaPlayerSources } from '@/constants/videoSources';
+import { useLibrary } from '@/hooks/useLibrary';
 import {
   attachNativeStreamGrabber,
   buildHeadersFromNativeEvent,
   isNativeStreamGrabberAvailable,
   subscribeNativeInterceptedStreams,
 } from '@/utils/nativeStreamGrabber';
+import {
+  getResumePositionSec,
+  hydratePlaybackProgress,
+  PlaybackIdentity,
+  savePlaybackProgress,
+} from '@/utils/playbackProgress';
+import { parseWebVtt, VttCue } from '@/utils/vttParser';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { Download, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, X } from 'lucide-react-native';
+import * as ScreenOrientation from 'expo-screen-orientation';
+import {
+  ArrowLeft,
+  Download,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldOff,
+  X,
+} from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   View,
@@ -51,6 +76,8 @@ interface VideoPlayerModalProps {
 
 type SessionProps = Omit<VideoPlayerModalProps, 'visible'>;
 
+const MEDIA_AUDIO_OPTIONS = [{ id: 'original', label: 'Original Audio' }];
+
 function VideoPlayerSession({
   onClose,
   mediaType,
@@ -61,7 +88,10 @@ function VideoPlayerSession({
   item,
 }: SessionProps) {
   const insets = useSafeAreaInsets();
+  const { updateWatchProgress } = useLibrary();
+  const [progressHydrated, setProgressHydrated] = useState(false);
   const [selectedSource, setSelectedSource] = useState(0);
+  const [currentEpisode, setCurrentEpisode] = useState(() => Math.max(1, episode));
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [failedCount, setFailedCount] = useState(0);
@@ -76,14 +106,43 @@ function VideoPlayerSession({
   const [detectedIframes, setDetectedIframes] = useState<DetectedIframeCandidate[]>([]);
   const [grabberAttachedKey, setGrabberAttachedKey] = useState<string | null>(null);
 
+  const [directStreams, setDirectStreams] = useState<ImaxDirectStream[]>([]);
+  const [directSubtitles, setDirectSubtitles] = useState<ImaxSubtitleTrack[]>([]);
+  const [subtitleIndex, setSubtitleIndex] = useState(0);
+  const [ccEnabled, setCcEnabled] = useState(true);
+  const [vttCues, setVttCues] = useState<VttCue[]>([]);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const [fitIndex, setFitIndex] = useState(0);
+  const [directStreamIndex, setDirectStreamIndex] = useState(0);
+  const [directError, setDirectError] = useState<string | null>(null);
+  const [directRefreshNonce, setDirectRefreshNonce] = useState(0);
+  const [skipSegments, setSkipSegments] = useState<SkipSegment[]>([]);
+
   const webViewRef = useRef<WebView<object>>(null);
   const redirectBlockerEnabledRef = useRef(true);
   const lastBlockedRef = useRef<{ url: string; at: number }>({ url: '', at: 0 });
+  const lastLibrarySyncRef = useRef(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    hydratePlaybackProgress().then(() => {
+      if (!cancelled) setProgressHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     activateKeepAwakeAsync().catch(() => {});
+    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(
+      () => {}
+    );
     return () => {
       deactivateKeepAwake().catch(() => {});
+      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(
+        () => {}
+      );
     };
   }, []);
 
@@ -95,28 +154,39 @@ function VideoPlayerSession({
     return () => clearTimeout(timer);
   }, [blockedToast]);
 
-  const playerUrl = useMemo(
-    () =>
-      resolvePlayerUrl(
-        VIDEO_SOURCES[selectedSource] ?? VIDEO_SOURCES[0],
-        mediaType,
-        contentId,
-        season,
-        episode
-      ),
-    [selectedSource, mediaType, contentId, season, episode]
+  const effectiveEpisode = mediaType === 'movie' ? 1 : Math.max(1, currentEpisode);
+
+  const sources = useMemo(
+    () => getMediaPlayerSources(mediaType, contentId, season, effectiveEpisode),
+    [mediaType, contentId, season, effectiveEpisode]
   );
 
+  const activeSourceIndex = selectedSource < sources.length ? selectedSource : 0;
+  const activeSource = sources[activeSourceIndex] ?? sources[0];
+  const isDirectImax = Boolean(activeSource?.isDirectStream);
+  const playerUrl = activeSource?.url ?? 'about:blank';
+
+  const activeDirectStream = directStreams[directStreamIndex] ?? null;
+  const activeSubtitleTrack = directSubtitles[subtitleIndex] ?? null;
+  const contentFitOption = NETFLIX_FIT_OPTIONS[fitIndex] ?? NETFLIX_FIT_OPTIONS[0];
+
   const playerOrigin = useMemo(() => {
+    if (isDirectImax) {
+      return (
+        activeDirectStream?.headers?.Origin ||
+        activeDirectStream?.headers?.Referer ||
+        ''
+      );
+    }
     try {
       return new URL(playerUrl).origin;
     } catch {
       return '';
     }
-  }, [playerUrl]);
+  }, [isDirectImax, activeDirectStream, playerUrl]);
 
-  const hasNativeGrabber = isNativeStreamGrabberAvailable();
-  const grabberSessionId = `player_${mediaType}_${contentId}_${season}_${episode}_${selectedSource}`;
+  const hasNativeGrabber = !isDirectImax && isNativeStreamGrabberAvailable();
+  const grabberSessionId = `player_${mediaType}_${contentId}_${season}_${effectiveEpisode}_${activeSourceIndex}`;
   const grabberNativeId = `imax_player_${grabberSessionId}`;
   const isWebViewReady = !hasNativeGrabber || grabberAttachedKey === grabberSessionId;
 
@@ -141,6 +211,60 @@ function VideoPlayerSession({
         media_type: mediaType,
       },
     [item, contentId, title, mediaType]
+  );
+
+  const playbackIdentity = useMemo<PlaybackIdentity>(
+    () => ({
+      mediaType,
+      contentId,
+      tmdbId: contentId,
+      anilistId: item?.anilist_id,
+      malId: item?.mal_id,
+      season,
+      episode: effectiveEpisode,
+    }),
+    [mediaType, contentId, item?.anilist_id, item?.mal_id, season, effectiveEpisode]
+  );
+
+  const initialResumeSec =
+    progressHydrated && activeDirectStream
+      ? getResumePositionSec(playbackIdentity)
+      : 0;
+
+  const handleSaveProgress = useCallback(
+    (
+      positionSec: number,
+      durationSec: number,
+      options?: { flush?: boolean; completed?: boolean; forceReset?: boolean }
+    ) => {
+      savePlaybackProgress(playbackIdentity, positionSec, durationSec, options);
+      const now = Date.now();
+      if (
+        options?.flush ||
+        options?.completed ||
+        options?.forceReset ||
+        now - lastLibrarySyncRef.current >= 15000
+      ) {
+        lastLibrarySyncRef.current = now;
+        updateWatchProgress(resolvedItem, {
+          season: mediaType === 'tv' ? season : undefined,
+          episode: mediaType === 'tv' ? effectiveEpisode : undefined,
+          positionSec,
+          durationSec,
+          completed: options?.completed,
+          tmdbId: contentId,
+        });
+      }
+    },
+    [
+      playbackIdentity,
+      updateWatchProgress,
+      resolvedItem,
+      mediaType,
+      season,
+      effectiveEpisode,
+      contentId,
+    ]
   );
 
   const captureStream = useCallback((candidate: DetectedStreamCandidate) => {
@@ -181,13 +305,7 @@ function VideoPlayerSession({
       cancelled = true;
       unsub();
     };
-  }, [
-    hasNativeGrabber,
-    grabberSessionId,
-    grabberNativeId,
-    playerOrigin,
-    captureStream,
-  ]);
+  }, [hasNativeGrabber, grabberSessionId, grabberNativeId, playerOrigin, captureStream]);
 
   const captureIframe = useCallback((frame: DetectedIframeCandidate) => {
     setDetectedIframes((prev) =>
@@ -211,6 +329,9 @@ function VideoPlayerSession({
 
   const selectSource = (index: number) => {
     setHasError(false);
+    setDirectError(null);
+    setDirectStreams([]);
+    setDirectStreamIndex(0);
     setIsLoading(true);
     setGrabbedStreams([]);
     setDetectedIframes([]);
@@ -219,27 +340,28 @@ function VideoPlayerSession({
   };
 
   useEffect(() => {
-  console.log(`[${VIDEO_SOURCES[selectedSource].name}] Player URL:`, playerUrl);
-}, [playerUrl, selectedSource]);
-
+    console.log(`[${activeSource?.name || 'imax'}] Player URL:`, playerUrl);
+  }, [playerUrl, activeSource]);
 
   const switchToNextSource = () => {
+    if (sources.length === 0) return;
     setHasError(false);
+    setDirectError(null);
     setIsLoading(true);
     setGrabbedStreams([]);
     setDetectedIframes([]);
-    setSelectedSource((prev) => (prev + 1) % VIDEO_SOURCES.length);
+    setSelectedSource((prev) => (prev + 1) % sources.length);
   };
 
   const handleWebViewError = (description: string) => {
-    console.warn(`Server ${selectedSource + 1} error:`, description);
-    if (failedCount < VIDEO_SOURCES.length - 1) {
+    console.warn(`Server ${activeSourceIndex + 1} error:`, description);
+    if (sources.length > 1 && failedCount < sources.length - 1) {
       setFailedCount((prev) => prev + 1);
       setHasError(false);
       setIsLoading(true);
       setGrabbedStreams([]);
       setDetectedIframes([]);
-      setSelectedSource((prev) => (prev + 1) % VIDEO_SOURCES.length);
+      setSelectedSource((prev) => (prev + 1) % sources.length);
     } else {
       setIsLoading(false);
       setHasError(true);
@@ -330,167 +452,443 @@ function VideoPlayerSession({
   };
 
   const openGrabberSheet = () => {
-    webViewRef.current?.injectJavaScript(TRIGGER_GRABBER_RESCAN_SCRIPT);
+    if (!isDirectImax) {
+      webViewRef.current?.injectJavaScript(TRIGGER_GRABBER_RESCAN_SCRIPT);
+    }
     setGrabberVisible(true);
   };
+
+  useEffect(() => {
+    if (!isDirectImax || !contentId) return;
+    let cancelled = false;
+
+    fetchImaxMediaStreams({
+      mediaType,
+      tmdbId: contentId,
+      season,
+      episode: effectiveEpisode,
+    })
+      .then(({ streams, subtitles }) => {
+        if (cancelled) return;
+        if (streams.length === 0) {
+          setDirectStreams([]);
+          setDirectSubtitles([]);
+          setVttCues([]);
+          // Automatically switch to the first WebView fallback server if direct stream is unavailable
+          if (sources.length > 1) {
+            setSelectedSource(1);
+            setIsLoading(true);
+            setHasError(false);
+            return;
+          }
+          setIsLoading(false);
+          setHasError(true);
+          setDirectError('No direct stream available for this title.');
+          return;
+        }
+        setHasError(false);
+        setDirectError(null);
+        setDirectStreams(streams);
+        setDirectSubtitles(subtitles);
+        setSubtitleIndex(0);
+        setDirectStreamIndex(0);
+        setGrabbedStreams(
+          streams.map((s) => ({
+            url: s.url,
+            kind: s.format === 'mp4' ? 'mp4' : 'hls',
+            via: `imax/${s.provider || 'stream'}`,
+            pageOrigin: s.headers?.Origin || s.headers?.Referer,
+            capturedHeaders: s.headers,
+          }))
+        );
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setDirectStreams([]);
+        setDirectSubtitles([]);
+        setVttCues([]);
+        if (sources.length > 1) {
+          setSelectedSource(1);
+          setIsLoading(true);
+          setHasError(false);
+          return;
+        }
+        setIsLoading(false);
+        setHasError(true);
+        setDirectError(
+          err instanceof Error ? err.message : 'Failed to resolve imax stream.'
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isDirectImax,
+    contentId,
+    mediaType,
+    season,
+    effectiveEpisode,
+    directRefreshNonce,
+    sources.length,
+  ]);
+
+  useEffect(() => {
+    if (!isDirectImax || !contentId) return;
+    let cancelled = false;
+
+    fetchSkipSegments({
+      mediaType,
+      tmdbId: contentId,
+      season,
+      episode: effectiveEpisode,
+    })
+      .then((segments) => {
+        if (!cancelled) {
+          setSkipSegments(segments);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSkipSegments([]);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isDirectImax, contentId, mediaType, season, effectiveEpisode]);
+
+  useEffect(() => {
+    if (!activeSubtitleTrack?.url) return;
+    let cancelled = false;
+    fetch(activeSubtitleTrack.url, {
+      headers: activeSubtitleTrack.headers,
+    })
+      .then((res) => (res.ok ? res.text() : ''))
+      .then((text) => {
+        if (!cancelled) {
+          setVttCues(parseWebVtt(text));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setVttCues([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSubtitleTrack]);
+
+  const changeEpisode = (nextEp: number) => {
+    const safe = Math.max(1, nextEp);
+    if (safe === currentEpisode) return;
+    setCurrentEpisode(safe);
+    setHasError(false);
+    setDirectError(null);
+    setDirectStreams([]);
+    setDirectSubtitles([]);
+    setVttCues([]);
+    setDirectStreamIndex(0);
+    setIsLoading(true);
+    setGrabbedStreams([]);
+    setSkipSegments([]);
+  };
+
+  const handleSelectSubtitle = (idx: number | null) => {
+    if (idx === null) {
+      setCcEnabled(false);
+    } else {
+      setCcEnabled(true);
+      setSubtitleIndex(idx);
+    }
+  };
+
+  const handleAddExternalSubtitle = useCallback(
+    (sub: OpenSubtitleResult) => {
+      const existingIdx = directSubtitles.findIndex((s) => s.url === sub.url);
+      if (existingIdx !== -1) {
+        setCcEnabled(true);
+        setSubtitleIndex(existingIdx);
+        return;
+      }
+      const shortName =
+        sub.fileName.length > 28 ? `${sub.fileName.slice(0, 28)}...` : sub.fileName;
+      const newTrack: ImaxSubtitleTrack = {
+        url: sub.url,
+        language: sub.language,
+        label: `${sub.language} (${shortName})`,
+      };
+      const nextIdx = directSubtitles.length;
+      setDirectSubtitles((prev) => [...prev, newTrack]);
+      setCcEnabled(true);
+      setSubtitleIndex(nextIdx);
+    },
+    [directSubtitles]
+  );
+
+  const handleSelectMirror = (idx: number) => {
+    if (idx < 0 || idx >= directStreams.length) return;
+    setIsLoading(true);
+    setDirectStreamIndex(idx);
+  };
+
+  const handleDirectReady = useCallback(() => {
+    setIsLoading(false);
+    setHasError(false);
+    setDirectError(null);
+  }, []);
+
+  const handleDirectLoading = useCallback(() => {
+    setIsLoading(true);
+  }, []);
+
+  const handleDirectStreamError = useCallback(
+    (msg: string) => {
+      console.warn('imax media stream error:', msg);
+      if (directStreamIndex + 1 < directStreams.length) {
+        setDirectStreamIndex((prev) => prev + 1);
+        setIsLoading(true);
+      } else if (sources.length > 1) {
+        setSelectedSource(1);
+        setIsLoading(true);
+        setHasError(false);
+      } else {
+        setIsLoading(false);
+        setHasError(true);
+        setDirectError(msg);
+      }
+    },
+    [directStreamIndex, directStreams.length, sources.length]
+  );
 
   return (
     <View
       style={[
         styles.container,
-        { paddingTop: insets.top, paddingBottom: insets.bottom },
+        !isDirectImax && { paddingTop: insets.top, paddingBottom: insets.bottom },
       ]}
     >
-      <View style={styles.topBar}>
-        <View style={styles.titleCol}>
-          <Text style={styles.titleText} numberOfLines={1}>
-            {title}
-          </Text>
-          {mediaType === 'tv' && (
-            <Text style={styles.episodeText}>
-              S{season} • E{episode}
-            </Text>
-          )}
-        </View>
+      <StatusBar hidden={isDirectImax} />
 
-        <View style={styles.controls}>
-          <Pressable
-            onPress={openGrabberSheet}
-            hitSlop={8}
-            style={[
-              styles.grabBtn,
-              grabbedStreams.length > 0 && styles.grabBtnDetected,
-            ]}
-            accessibilityLabel="Open video stream grabber"
-          >
-            <Download
-              size={14}
-              color={grabbedStreams.length > 0 ? '#FFFFFF' : '#D4D4D4'}
-            />
-            {grabbedStreams.length > 0 && (
-              <Text style={styles.grabCountText}>{grabbedStreams.length}</Text>
-            )}
-          </Pressable>
+      {!isDirectImax && (
+        <>
+          <View style={styles.topBar}>
+            <View style={styles.titleCol}>
+              <Text style={styles.titleText} numberOfLines={1}>
+                {title}
+              </Text>
+              {mediaType === 'tv' && (
+                <Text style={styles.episodeText}>
+                  S{season} • E{effectiveEpisode}
+                </Text>
+              )}
+            </View>
 
-          <Pressable
-            onPress={toggleRedirectBlocker}
-            hitSlop={8}
-            style={[
-              styles.shieldBtn,
-              redirectBlockerEnabled ? styles.shieldBtnActive : styles.shieldBtnPaused,
-            ]}
-          >
-            {redirectBlockerEnabled ? (
-              <ShieldCheck size={14} color="#22C55E" />
-            ) : (
-              <ShieldOff size={14} color="#A3A3A3" />
-            )}
-            <Text
-              style={[
-                styles.shieldText,
-                redirectBlockerEnabled ? styles.shieldTextActive : styles.shieldTextPaused,
-              ]}
-            >
-              {redirectBlockerEnabled
-                ? blockedCount > 0
-                  ? `Blocked ${blockedCount}`
-                  : 'Shield ON'
-                : 'Shield OFF'}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => webViewRef.current?.reload()}
-            hitSlop={10}
-            style={styles.iconBtn}
-          >
-            <RefreshCw size={20} color="#FFFFFF" />
-          </Pressable>
-          <Pressable onPress={onClose} hitSlop={10} style={styles.iconBtn}>
-            <X size={24} color="#FFFFFF" />
-          </Pressable>
-        </View>
-      </View>
-
-      <View style={styles.sourceStrip}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.sourceList}
-        >
-          {VIDEO_SOURCES.map((source, index) => {
-            const active = selectedSource === index;
-            return (
+            <View style={styles.controls}>
               <Pressable
-                key={source.id}
-                style={[styles.sourceButton, active && styles.activeButton]}
-                onPress={() => selectSource(index)}
+                onPress={openGrabberSheet}
+                hitSlop={8}
+                style={[
+                  styles.grabBtn,
+                  grabbedStreams.length > 0 && styles.grabBtnDetected,
+                ]}
+                accessibilityLabel="Open video stream grabber"
               >
-                <Text style={[styles.buttonText, active && styles.activeButtonText]}>
-                  {source.name}
+                <Download
+                  size={14}
+                  color={grabbedStreams.length > 0 ? '#FFFFFF' : '#D4D4D4'}
+                />
+                {grabbedStreams.length > 0 && (
+                  <Text style={styles.grabCountText}>{grabbedStreams.length}</Text>
+                )}
+              </Pressable>
+
+              <Pressable
+                onPress={toggleRedirectBlocker}
+                hitSlop={8}
+                style={[
+                  styles.shieldBtn,
+                  redirectBlockerEnabled
+                    ? styles.shieldBtnActive
+                    : styles.shieldBtnPaused,
+                ]}
+              >
+                {redirectBlockerEnabled ? (
+                  <ShieldCheck size={14} color="#22C55E" />
+                ) : (
+                  <ShieldOff size={14} color="#A3A3A3" />
+                )}
+                <Text
+                  style={[
+                    styles.shieldText,
+                    redirectBlockerEnabled
+                      ? styles.shieldTextActive
+                      : styles.shieldTextPaused,
+                  ]}
+                >
+                  {redirectBlockerEnabled
+                    ? blockedCount > 0
+                      ? `Blocked ${blockedCount}`
+                      : 'Shield ON'
+                    : 'Shield OFF'}
                 </Text>
               </Pressable>
-            );
-          })}
-        </ScrollView>
-      </View>
 
-      <View style={styles.playerContainer}>
-        <WebView
-          key={grabberSessionId}
-          nativeID={grabberNativeId}
-          ref={webViewRef}
-          source={{ uri: isWebViewReady ? playerUrl : 'about:blank' }}
-          originWhitelist={['*']}
-          domStorageEnabled
-          javaScriptEnabled
-          allowsInlineMediaPlayback
-          allowsFullscreenVideo
-          mediaPlaybackRequiresUserAction={false}
-          mixedContentMode="always"
-          androidLayerType="hardware"
-          setSupportMultipleWindows
-          javaScriptCanOpenWindowsAutomatically={false}
-          injectedJavaScriptBeforeContentLoaded={beforeLoadScript}
-          injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}
-          injectedJavaScript={REDIRECT_BLOCKER_POST_LOAD_SCRIPT}
-          injectedJavaScriptForMainFrameOnly={false}
-          onOpenWindow={handleOpenWindow}
-          onMessage={handleWebViewMessage}
-          onNavigationStateChange={handleNavigationStateChange}
-          onLoadStart={(e) => {
-            const nav = e.nativeEvent;
-            if (nav.url === 'about:blank') return;
-            if (redirectBlockerEnabledRef.current && !isAllowedNavigationUrl(nav.url, playerUrl)) {
-              restoreIfHijacked(nav.url, nav.canGoBack);
-              return;
-            }
-            setIsLoading(true);
-          }}
-          onLoadEnd={(e) => {
-            if (e.nativeEvent.url === 'about:blank') return;
-            setIsLoading(false);
-            webViewRef.current?.injectJavaScript(
-              `window.__IMAX_BLOCK_REDIRECTS__ = ${redirectBlockerEnabledRef.current}; true;`
-            );
-          }}
-          onShouldStartLoadWithRequest={handleShouldStartLoad}
-          onError={(e) => {
-            handleWebViewError(e.nativeEvent.description);
-          }}
-          renderError={(_, errorCode, errorDesc) => (
-            <View style={styles.errorOverlay}>
-              <Text style={styles.errorTitle}>Server timed out ({errorCode})</Text>
-              <Text style={styles.errorSubtitle}>{errorDesc}</Text>
-              <Pressable style={styles.retryButton} onPress={switchToNextSource}>
-                <Text style={styles.retryButtonText}>Try Next Server</Text>
+              <Pressable
+                onPress={() => webViewRef.current?.reload()}
+                hitSlop={10}
+                style={styles.iconBtn}
+              >
+                <RefreshCw size={20} color="#FFFFFF" />
+              </Pressable>
+              <Pressable onPress={onClose} hitSlop={10} style={styles.iconBtn}>
+                <X size={24} color="#FFFFFF" />
               </Pressable>
             </View>
-          )}
-          style={styles.webview}
-        />
+          </View>
 
-        {blockedToast && (
+          <View style={styles.sourceStrip}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.sourceList}
+            >
+              {sources.map((source, index) => {
+                const active = activeSourceIndex === index;
+                return (
+                  <Pressable
+                    key={source.id}
+                    style={[styles.sourceButton, active && styles.activeButton]}
+                    onPress={() => selectSource(index)}
+                  >
+                    <Text
+                      style={[styles.buttonText, active && styles.activeButtonText]}
+                    >
+                      {source.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </>
+      )}
+
+      <View style={styles.playerContainer}>
+        {isDirectImax ? (
+          activeDirectStream && progressHydrated ? (
+            <NetflixNativePlayer
+              key={`${activeDirectStream.url}-${directRefreshNonce}`}
+              stream={activeDirectStream}
+              title={title}
+              subtitleLine={
+                mediaType === 'tv' ? `S${season} • E${effectiveEpisode}` : 'Movie'
+              }
+              isSeries={mediaType === 'tv'}
+              currentEpisode={effectiveEpisode}
+              audioOptions={MEDIA_AUDIO_OPTIONS}
+              activeAudioId="original"
+              subtitles={directSubtitles}
+              subtitleIndex={subtitleIndex}
+              ccEnabled={ccEnabled}
+              cues={vttCues}
+              playbackSpeed={playbackSpeed}
+              contentFit={contentFitOption.value}
+              fitLabel={contentFitOption.label}
+              streams={directStreams}
+              mirrorIndex={directStreamIndex}
+              sources={sources}
+              activeSourceIndex={activeSourceIndex}
+              grabbedCount={grabbedStreams.length}
+              skipSegments={skipSegments}
+              initialPositionSec={initialResumeSec}
+              onSaveProgress={handleSaveProgress}
+              openSubtitlesContext={{
+                title: item?.name || item?.title || title,
+                mediaType,
+                tmdbId: contentId,
+                season,
+                episode: effectiveEpisode,
+              }}
+              onClose={onClose}
+              onOpenGrabber={openGrabberSheet}
+              onSelectAudio={() => {}}
+              onSelectSubtitle={handleSelectSubtitle}
+              onAddExternalSubtitle={handleAddExternalSubtitle}
+              onSelectSpeed={setPlaybackSpeed}
+              onCycleFit={() =>
+                setFitIndex((prev) => (prev + 1) % NETFLIX_FIT_OPTIONS.length)
+              }
+              onSelectMirror={handleSelectMirror}
+              onSelectSource={selectSource}
+              onChangeEpisode={changeEpisode}
+              onReady={handleDirectReady}
+              onLoading={handleDirectLoading}
+              onStreamError={handleDirectStreamError}
+            />
+          ) : (
+            <View style={styles.webview} />
+          )
+        ) : (
+          <WebView
+            key={grabberSessionId}
+            nativeID={grabberNativeId}
+            ref={webViewRef}
+            source={{ uri: isWebViewReady ? playerUrl : 'about:blank' }}
+            originWhitelist={['*']}
+            domStorageEnabled
+            javaScriptEnabled
+            allowsInlineMediaPlayback
+            allowsFullscreenVideo
+            mediaPlaybackRequiresUserAction={false}
+            mixedContentMode="always"
+            androidLayerType="hardware"
+            setSupportMultipleWindows
+            javaScriptCanOpenWindowsAutomatically={false}
+            injectedJavaScriptBeforeContentLoaded={beforeLoadScript}
+            injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}
+            injectedJavaScript={REDIRECT_BLOCKER_POST_LOAD_SCRIPT}
+            injectedJavaScriptForMainFrameOnly={false}
+            onOpenWindow={handleOpenWindow}
+            onMessage={handleWebViewMessage}
+            onNavigationStateChange={handleNavigationStateChange}
+            onLoadStart={(e) => {
+              const nav = e.nativeEvent;
+              if (nav.url === 'about:blank') return;
+              if (
+                redirectBlockerEnabledRef.current &&
+                !isAllowedNavigationUrl(nav.url, playerUrl)
+              ) {
+                restoreIfHijacked(nav.url, nav.canGoBack);
+                return;
+              }
+              setIsLoading(true);
+            }}
+            onLoadEnd={(e) => {
+              if (e.nativeEvent.url === 'about:blank') return;
+              setIsLoading(false);
+              webViewRef.current?.injectJavaScript(
+                `window.__IMAX_BLOCK_REDIRECTS__ = ${redirectBlockerEnabledRef.current}; true;`
+              );
+            }}
+            onShouldStartLoadWithRequest={handleShouldStartLoad}
+            onError={(e) => {
+              handleWebViewError(e.nativeEvent.description);
+            }}
+            renderError={(_, errorCode, errorDesc) => (
+              <View style={styles.errorOverlay}>
+                <Text style={styles.errorTitle}>Server timed out ({errorCode})</Text>
+                <Text style={styles.errorSubtitle}>{errorDesc}</Text>
+                <Pressable style={styles.retryButton} onPress={switchToNextSource}>
+                  <Text style={styles.retryButtonText}>Try Next Server</Text>
+                </Pressable>
+              </View>
+            )}
+            style={styles.webview}
+          />
+        )}
+
+        {blockedToast && !isDirectImax && (
           <View pointerEvents="none" style={styles.blockedToastWrap}>
             <View style={styles.blockedToast}>
               <ShieldAlert size={14} color="#22C55E" />
@@ -505,17 +903,37 @@ function VideoPlayerSession({
           <View style={styles.errorOverlay}>
             <Text style={styles.errorTitle}>Server unavailable</Text>
             <Text style={styles.errorSubtitle}>
-              {VIDEO_SOURCES[selectedSource].name} timed out or could not be reached.
+              {directError ||
+                `${activeSource?.name ?? 'Server'} timed out or could not be reached.`}
             </Text>
-            <Pressable style={styles.retryButton} onPress={switchToNextSource}>
-              <Text style={styles.retryButtonText}>Try Next Server</Text>
-            </Pressable>
+            <View style={styles.errorActionRow}>
+              {isDirectImax && (
+                <Pressable
+                  style={[styles.retryButton, styles.retrySecondary]}
+                  onPress={() => {
+                    setIsLoading(true);
+                    setHasError(false);
+                    setDirectRefreshNonce((n) => n + 1);
+                  }}
+                >
+                  <Text style={styles.retryButtonText}>Retry imax</Text>
+                </Pressable>
+              )}
+              <Pressable style={styles.retryButton} onPress={switchToNextSource}>
+                <Text style={styles.retryButtonText}>Try Next Server</Text>
+              </Pressable>
+            </View>
           </View>
         )}
 
         {isLoading && (
-          <View style={styles.loader}>
+          <View pointerEvents="box-none" style={styles.loaderOverlay}>
             <ActivityIndicator size="large" color="#E50914" />
+            {isDirectImax && (
+              <Pressable onPress={onClose} style={styles.loaderBackBtn}>
+                <ArrowLeft size={22} color="#FFFFFF" />
+              </Pressable>
+            )}
           </View>
         )}
 
@@ -527,11 +945,11 @@ function VideoPlayerSession({
             webViewRef.current?.injectJavaScript(TRIGGER_GRABBER_RESCAN_SCRIPT)
           }
           playerUrl={playerUrl}
-          serverName={VIDEO_SOURCES[selectedSource].name}
+          serverName={activeSource?.name ?? 'imax'}
           mediaType={mediaType}
           contentId={contentId}
           season={season}
-          episode={episode}
+          episode={effectiveEpisode}
           title={title}
           item={resolvedItem}
           streams={grabbedStreams}
@@ -559,7 +977,15 @@ export default function VideoPlayerModal({
       visible={visible}
       animationType="fade"
       presentationStyle="fullScreen"
+      supportedOrientations={[
+        'portrait',
+        'landscape',
+        'landscape-left',
+        'landscape-right',
+      ]}
       statusBarTranslucent
+      navigationBarTranslucent
+      backdropColor="#000000"
       onRequestClose={onClose}
     >
       {visible && (
@@ -669,6 +1095,7 @@ const styles = StyleSheet.create({
   sourceList: {
     paddingHorizontal: 14,
     gap: 8,
+    alignItems: 'center',
   },
   sourceButton: {
     paddingHorizontal: 12,
@@ -722,11 +1149,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  loader: {
+  loaderOverlay: {
     ...StyleSheet.absoluteFill,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#000000',
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+  },
+  loaderBackBtn: {
+    position: 'absolute',
+    top: 18,
+    left: 20,
+    padding: 8,
   },
   errorOverlay: {
     ...StyleSheet.absoluteFill,
@@ -735,6 +1168,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000',
     paddingHorizontal: 24,
     gap: 10,
+  },
+  errorActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 6,
   },
   errorTitle: {
     color: '#FFFFFF',
@@ -752,6 +1190,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 20,
+  },
+  retrySecondary: {
+    backgroundColor: '#2A2A2A',
   },
   retryButtonText: {
     color: '#FFFFFF',

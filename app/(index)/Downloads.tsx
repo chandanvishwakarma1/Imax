@@ -1145,6 +1145,9 @@ export default function DownloadsManagerScreen() {
           localUri={offlinePlayer.entry.localUri}
           localFormat={offlinePlayer.entry.localFormat}
           sizeLabel={offlinePlayer.entry.sizeLabel}
+          item={offlinePlayer.entry.item}
+          season={offlinePlayer.entry.season}
+          episode={offlinePlayer.entry.episode}
         />
       )}
     </View>

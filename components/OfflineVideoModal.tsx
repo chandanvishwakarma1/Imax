@@ -1,8 +1,24 @@
+import { ContentItem } from '@/api/getProviders';
+import { useLibrary } from '@/hooks/useLibrary';
 import { HlsOutputMode } from '@/utils/hlsDownloader';
+import {
+  getResumePositionSec,
+  hydratePlaybackProgress,
+  PlaybackIdentity,
+  savePlaybackProgress,
+} from '@/utils/playbackProgress';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { HardDrive, X } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 interface OfflineVideoModalProps {
@@ -12,6 +28,9 @@ interface OfflineVideoModalProps {
   localUri: string;
   localFormat?: HlsOutputMode;
   sizeLabel?: string;
+  item?: ContentItem;
+  season?: number;
+  episode?: number;
 }
 
 type BodyProps = Omit<OfflineVideoModalProps, 'visible'>;
@@ -22,10 +41,33 @@ function OfflinePlayerBody({
   localUri,
   localFormat = 'm3u8',
   sizeLabel,
+  item,
+  season,
+  episode,
 }: BodyProps) {
   const insets = useSafeAreaInsets();
+  const { updateWatchProgress } = useLibrary();
   const [isBuffering, setIsBuffering] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const identity = useMemo<PlaybackIdentity>(
+    () => ({
+      mediaType: item?.media_type ?? 'movie',
+      contentId: item?.id,
+      anilistId: item?.anilist_id,
+      malId: item?.mal_id,
+      season,
+      episode,
+      localUri,
+    }),
+    [item?.media_type, item?.id, item?.anilist_id, item?.mal_id, season, episode, localUri]
+  );
+
+  const hasReadyRef = useRef(false);
+  const didSeekRef = useRef(false);
+  const latestPosRef = useRef({ currentTime: 0, duration: 0 });
+  const lastSaveTickRef = useRef(0);
+  const lastLibSyncRef = useRef(0);
 
   const player = useVideoPlayer(
     {
@@ -34,15 +76,53 @@ function OfflinePlayerBody({
     },
     (instance) => {
       instance.loop = false;
+      instance.timeUpdateEventInterval = 1;
       instance.play();
     }
   );
 
   useEffect(() => {
-    const sub = player.addListener('statusChange', (payload) => {
+    let cancelled = false;
+    const persistCurrent = (flush: boolean, completed = false) => {
+      if (!hasReadyRef.current || !didSeekRef.current) return;
+      const { currentTime, duration } = latestPosRef.current;
+      savePlaybackProgress(identity, currentTime, duration, { flush, completed });
+      if (item && (flush || completed || Date.now() - lastLibSyncRef.current >= 15000)) {
+        lastLibSyncRef.current = Date.now();
+        updateWatchProgress(item, {
+          season,
+          episode,
+          positionSec: currentTime,
+          durationSec: duration,
+          completed,
+        });
+      }
+    };
+
+    const tryInitialSeek = () => {
+      if (!hasReadyRef.current || didSeekRef.current) return;
+      hydratePlaybackProgress().then(() => {
+        if (cancelled || didSeekRef.current) return;
+        didSeekRef.current = true;
+        const resumeSec = getResumePositionSec(identity);
+        const dur =
+          typeof player.duration === 'number' && player.duration > 0 ? player.duration : 0;
+        if (resumeSec > 5 && (dur <= 0 || resumeSec < dur - 8)) {
+          Reflect.set(player, 'currentTime', resumeSec);
+          latestPosRef.current = { currentTime: resumeSec, duration: dur };
+        }
+      });
+    };
+
+    const statusSub = player.addListener('statusChange', (payload) => {
       if (payload.status === 'readyToPlay') {
         setIsBuffering(false);
         setErrorMessage(null);
+        hasReadyRef.current = true;
+        if (typeof player.duration === 'number' && player.duration > 0) {
+          latestPosRef.current.duration = player.duration;
+        }
+        tryInitialSeek();
       } else if (payload.status === 'loading') {
         setIsBuffering(true);
       } else if (payload.status === 'error') {
@@ -52,10 +132,48 @@ function OfflinePlayerBody({
         );
       }
     });
+
+    const playSub = player.addListener('playingChange', (payload) => {
+      if (!payload.isPlaying) persistCurrent(true);
+    });
+
+    const timeSub = player.addListener('timeUpdate', (payload) => {
+      const dur =
+        typeof player.duration === 'number' && player.duration > 0
+          ? player.duration
+          : latestPosRef.current.duration;
+      latestPosRef.current = { currentTime: payload.currentTime, duration: dur };
+      const now = Date.now();
+      if (now - lastSaveTickRef.current >= 4000) {
+        lastSaveTickRef.current = now;
+        persistCurrent(false);
+      }
+    });
+
+    const endSub = player.addListener('playToEnd', () => {
+      const dur =
+        latestPosRef.current.duration ||
+        (typeof player.duration === 'number' ? player.duration : 0);
+      latestPosRef.current = { currentTime: dur, duration: dur };
+      persistCurrent(true, true);
+    });
+
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        persistCurrent(true);
+      }
+    });
+
     return () => {
-      sub.remove();
+      cancelled = true;
+      persistCurrent(true);
+      statusSub.remove();
+      playSub.remove();
+      timeSub.remove();
+      endSub.remove();
+      appSub.remove();
     };
-  }, [player]);
+  }, [player, identity, item, season, episode, updateWatchProgress]);
 
   const formatTag =
     localFormat === 'ts'
@@ -98,6 +216,7 @@ function OfflinePlayerBody({
           style={styles.video}
           contentFit="contain"
           nativeControls
+          useExoShutter
           fullscreenOptions={{ enable: true }}
         />
 
@@ -128,6 +247,9 @@ export default function OfflineVideoModal({
   localUri,
   localFormat = 'm3u8',
   sizeLabel,
+  item,
+  season,
+  episode,
 }: OfflineVideoModalProps) {
   return (
     <Modal
@@ -145,6 +267,9 @@ export default function OfflineVideoModal({
           localUri={localUri}
           localFormat={localFormat}
           sizeLabel={sizeLabel}
+          item={item}
+          season={season}
+          episode={episode}
         />
       )}
     </Modal>
