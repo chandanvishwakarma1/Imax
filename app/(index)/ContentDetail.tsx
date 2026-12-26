@@ -7,6 +7,7 @@ import {
   getImageUrl,
 } from '@/api/getProviders';
 import DownloadModal from '@/components/DownloadModal';
+import { ImdbRatingBadge } from '@/components/ImdbRatingBadge';
 import { NetflixOriginalTag } from '@/components/NetflixBrand';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { GENRE_NAMES } from '@/constants/Genres';
@@ -874,6 +875,15 @@ export default function ContentDetail() {
             <View style={styles.hdBadge}>
               <Text style={styles.hdText}>HD</Text>
             </View>
+            <ImdbRatingBadge
+              tmdbId={content.id}
+              mediaType={content.media_type}
+              knownImdbId={isSeries ? seriesDetails?.imdb_id : movieDetails?.imdb_id}
+              fallbackVoteAverage={
+                (isSeries ? seriesDetails?.vote_average : movieDetails?.vote_average) ??
+                content.vote_average
+              }
+            />
           </View>
 
           {/* Stacked Full-Width Play & Download Buttons */}

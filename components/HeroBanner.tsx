@@ -6,6 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Check, Play, Plus } from 'lucide-react-native';
 import React from 'react';
 import { Dimensions, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ImdbRatingBadge } from './ImdbRatingBadge';
 import { NetflixOriginalTag } from './NetflixBrand';
 
 const { width } = Dimensions.get('window');
@@ -93,6 +94,13 @@ export default React.memo(function HeroBanner({
             </Text>
           )}
 
+          <ImdbRatingBadge
+            tmdbId={item.id}
+            mediaType={item.media_type}
+            fallbackVoteAverage={item.vote_average}
+            style={styles.imdbWrap}
+          />
+
           <View style={styles.actions}>
             <Pressable
               style={({ pressed }) => [styles.playButton, pressed && { opacity: 0.85 }]}
@@ -174,11 +182,14 @@ const styles = StyleSheet.create({
   },
   genres: {
     marginTop: 8,
-    marginBottom: 14,
+    marginBottom: 8,
     fontSize: 12.5,
     fontWeight: '500',
     color: '#E5E5E5',
     textAlign: 'center',
+  },
+  imdbWrap: {
+    marginBottom: 12,
   },
   actions: {
     flexDirection: 'row',
