@@ -16,6 +16,9 @@ export type AnimeAudioTrack = 'sub' | 'dub';
 export interface AnimeIds {
   anilistId?: number;
   malId?: number;
+  title?: string;
+  isAdult?: boolean;
+  includeAdultSources?: boolean;
 }
 
 export interface AnimeVideoSourceConfig {
@@ -60,15 +63,32 @@ export const VIDEO_SOURCES: VideoSourceConfig[] = [
   { id: 'vidluxsite', name: 'Server 5', domain: 'https://vidlux.site/embed' },
 ];
 
+export function slugifyAnimeTitle(rawTitle: string): string {
+  return rawTitle
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
 /**
- * Dedicated Anime sources: direct-stream `imax` resolver first, alongside `ZokoAnime`
- * (placed before `VIDEO_SOURCES` in `AnimeVideoPlayerModal`).
+ * Dedicated Anime sources: direct-stream `imax` resolver first, alongside
+ * 18+-gated `AnimeIDHentai` and `ZokoAnime` (placed before `VIDEO_SOURCES`).
  */
 export const ANIME_VIDEO_SOURCES: AnimeVideoSourceConfig[] = [
   {
     id: 'imax-direct',
     name: 'imax',
     buildUrl: () => 'imax://direct',
+  },
+  {
+    id: 'animeidhentai',
+    name: 'AnimeIDHentai',
+    buildUrl: ({ title, includeAdultSources }, episode) => {
+      if (!includeAdultSources || !title) return null;
+      const slug = slugifyAnimeTitle(title);
+      return slug ? `https://animeidhentai.com/${slug}-episode-${episode}/` : null;
+    },
   },
   {
     id: 'zokoanime-mal',
@@ -122,6 +142,9 @@ export function resolvePlayerUrl(
 export function getAnimePlayerSources(options: {
   anilistId?: number;
   malId?: number;
+  title?: string;
+  isAdult?: boolean;
+  includeAdultSources?: boolean;
   tmdbId?: number;
   tmdbMediaType?: 'movie' | 'tv';
   fallbackContentId: number;
@@ -133,6 +156,9 @@ export function getAnimePlayerSources(options: {
   const {
     anilistId,
     malId,
+    title,
+    isAdult,
+    includeAdultSources = false,
     tmdbId,
     tmdbMediaType,
     fallbackContentId,
@@ -146,7 +172,11 @@ export function getAnimePlayerSources(options: {
   const resolved: ResolvedAnimeSource[] = [];
 
   for (const source of ANIME_VIDEO_SOURCES) {
-    const url = source.buildUrl({ anilistId, malId }, safeEpisode, track);
+    const url = source.buildUrl(
+      { anilistId, malId, title, isAdult, includeAdultSources },
+      safeEpisode,
+      track
+    );
     if (url) {
       resolved.push({
         id: source.id,
@@ -158,16 +188,27 @@ export function getAnimePlayerSources(options: {
     }
   }
 
-  const fallbackId = tmdbId && tmdbId > 0 ? tmdbId : fallbackContentId;
-  const fallbackType = tmdbMediaType ?? mediaType;
+  if (tmdbId && tmdbId > 0) {
+    const fallbackType = tmdbMediaType ?? mediaType;
 
-  for (const source of VIDEO_SOURCES) {
-    resolved.push({
-      id: source.id,
-      name: source.name,
-      url: resolvePlayerUrl(source, fallbackType, fallbackId, season, safeEpisode),
-      isAnimeNative: false,
-    });
+    for (const source of VIDEO_SOURCES) {
+      resolved.push({
+        id: source.id,
+        name: source.name,
+        url: resolvePlayerUrl(source, fallbackType, tmdbId, season, safeEpisode),
+        isAnimeNative: false,
+      });
+    }
+  } else if (!anilistId && !malId && fallbackContentId > 0) {
+    const fallbackType = tmdbMediaType ?? mediaType;
+    for (const source of VIDEO_SOURCES) {
+      resolved.push({
+        id: source.id,
+        name: source.name,
+        url: resolvePlayerUrl(source, fallbackType, fallbackContentId, season, safeEpisode),
+        isAnimeNative: false,
+      });
+    }
   }
 
   return resolved;

@@ -1,11 +1,17 @@
 import type { ContentItem } from '@/api/getProviders';
-import { resolveMiruroStreamsFallback } from '@/api/miruro';
+import {
+  resolveHentaiMamaSingle,
+  resolveMiruroStreamsFallback,
+} from '@/api/miruro';
 import { getDevAuthBaseUrl } from '@/utils/developerAuth';
+import { mapGenreNamesToIds } from '@/constants/Genres';
+import type { StreamVerificationSourceMeta } from '@/utils/streamVerification';
 import { normalizeSubtitleTracks } from '@/utils/subtitleTracks';
 import {
   filterSafeContent,
   isDeveloperNsfwUnlocked,
   isNsfwFilterEnabled,
+  isNsfwOnlyMode,
 } from '@/utils/contentFilter';
 
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
@@ -44,7 +50,13 @@ query (
       isAdult
       format
       episodes
+      duration
       genres
+      tags {
+        name
+        isMediaSpoiler
+      }
+      synonyms
       averageScore
       popularity
       description(asHtml: false)
@@ -80,6 +92,62 @@ export interface AniListQuerySpec {
 }
 
 const ANILIST_NSFW_SPECS: Record<string, AniListQuerySpec> = {
+  // All Anime Genres (including 18+ NSFW)
+  'anime-genre-action': { genres: ['Action'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-adventure': { genres: ['Adventure'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-comedy': { genres: ['Comedy'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-drama': { genres: ['Drama'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-ecchi': { genres: ['Ecchi'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-fantasy': { genres: ['Fantasy'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-hentai': { isAdult: true, genres: ['Hentai'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-horror': { genres: ['Horror'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-mahou-shoujo': { genres: ['Mahou Shoujo'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-mecha': { genres: ['Mecha'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-music': { genres: ['Music'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-mystery': { genres: ['Mystery'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-psychological': { genres: ['Psychological'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-romance': { genres: ['Romance'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-scifi': { genres: ['Sci-Fi'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-slice-of-life': { genres: ['Slice of Life'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-sports': { genres: ['Sports'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-supernatural': { genres: ['Supernatural'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-thriller': { genres: ['Thriller'], sort: ['POPULARITY_DESC'] },
+  // 18+ NSFW AniList Genres & Themes
+  'anime-genre-rape': { isAdult: true, tags: ['Rape'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-bondage': { isAdult: true, tags: ['Bondage'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-sex-toys': { isAdult: true, tags: ['Sex Toys'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-female-harem': { isAdult: true, tags: ['Female Harem'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-harem': { isAdult: true, tags: ['Female Harem'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-large-breasts': { isAdult: true, tags: ['Large Breasts'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-flat-chest': { isAdult: true, tags: ['Flat Chest'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-nudity': { isAdult: true, tags: ['Nudity'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-ahegao': { isAdult: true, tags: ['Ahegao'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-anal-sex': { isAdult: true, tags: ['Anal Sex'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-boobjob': { isAdult: true, tags: ['Boobjob'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-fellatio': { isAdult: true, tags: ['Fellatio'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-handjob': { isAdult: true, tags: ['Handjob'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-nakadashi': { isAdult: true, tags: ['Nakadashi'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-group-sex': { isAdult: true, tags: ['Group Sex'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-threesome': { isAdult: true, tags: ['Threesome'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-netorare': { isAdult: true, tags: ['Netorare'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-defloration': { isAdult: true, tags: ['Defloration'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-lactation': { isAdult: true, tags: ['Lactation'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-public-sex': { isAdult: true, tags: ['Public Sex'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-exhibitionism': { isAdult: true, tags: ['Exhibitionism'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-femdom': { isAdult: true, tags: ['Femdom'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-swapping': { isAdult: true, tags: ['Swapping'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-tentacles': { isAdult: true, tags: ['Tentacles'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-futanari': { isAdult: true, tags: ['Futanari'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-masturbation': { isAdult: true, tags: ['Masturbation'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-prostitution': { isAdult: true, tags: ['Prostitution'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-virginity': { isAdult: true, tags: ['Virginity'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-milf': { isAdult: true, tags: ['MILF'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-succubus': { isAdult: true, tags: ['Succubus'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-monster-girl': { isAdult: true, tags: ['Monster Girl'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-maids': { isAdult: true, tags: ['Maids'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-office-lady': { isAdult: true, tags: ['Office Lady'], sort: ['POPULARITY_DESC'] },
+  'anime-genre-yuri': { isAdult: true, tags: ['Yuri'], sort: ['POPULARITY_DESC'] },
+
   hentai: { isAdult: true, genres: ['Hentai'], sort: ['POPULARITY_DESC'] },
   'uncensored-hentai': { isAdult: true, genres: ['Hentai'], tags: ['Nudity'], sort: ['SCORE_DESC'] },
   ecchi: { isAdult: false, genres: ['Ecchi'], sort: ['POPULARITY_DESC'] },
@@ -147,15 +215,80 @@ export function isAniListCategorySupported(categoryId: string): boolean {
   return Boolean(ANILIST_NSFW_SPECS[categoryId]);
 }
 
+const IGNORED_ANILIST_META_TAGS = new Set([
+  'male protagonist',
+  'female protagonist',
+  'primarily female cast',
+  'primarily male cast',
+  'primarily adult cast',
+  'primarily teen cast',
+  'primarily child cast',
+  'ensemble cast',
+  'heterosexual',
+  'ova',
+  'manga',
+  'light novel',
+  'visual novel',
+  'full color',
+  'short episodes',
+]);
+
+function extractAniListGenreNames(m: any): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (raw?: string | null) => {
+    const clean = (raw || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    if (isNsfwFilterEnabled() && (key === 'hentai' || key === 'ecchi')) return;
+    seen.add(key);
+    out.push(clean);
+  };
+
+  if (Array.isArray(m?.genres)) {
+    for (const g of m.genres) {
+      if (typeof g === 'string') push(g);
+    }
+  }
+
+  if (out.length < 3 && Array.isArray(m?.tags)) {
+    for (const tag of m.tags) {
+      if (!tag || tag.isMediaSpoiler || typeof tag.name !== 'string') continue;
+      if (IGNORED_ANILIST_META_TAGS.has(tag.name.trim().toLowerCase())) continue;
+      push(tag.name);
+      if (out.length >= 4) break;
+    }
+  }
+
+  return out;
+}
+
 function mapAniListMediaToContent(m: any): ContentItem {
   const title = m.title?.english || m.title?.romaji || m.title?.native || 'Untitled Anime';
   const isMovie = m.format === 'MOVIE';
   const date = formatAniListDate(m.startDate);
+  const synonyms = Array.isArray(m.synonyms)
+    ? m.synonyms
+        .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+        .slice(0, 6)
+    : undefined;
+  const durationMin =
+    typeof m.duration === 'number' && m.duration > 0 ? m.duration : undefined;
+  const enrichedGenres = extractAniListGenreNames(m);
+  const genreNames = enrichedGenres.length > 0 ? enrichedGenres : ['Animation'];
+  const genreIds = mapGenreNamesToIds(enrichedGenres, true);
+
   return {
     id: m.id,
     anilist_id: m.id,
     mal_id: typeof m.idMal === 'number' ? m.idMal : undefined,
     native_title: m.title?.romaji || m.title?.native,
+    english_title: m.title?.english || undefined,
+    romaji_title: m.title?.romaji || undefined,
+    title_synonyms: synonyms?.length ? synonyms : undefined,
+    runtime_minutes: durationMin,
+    episode_runtime_minutes: durationMin,
     title,
     name: title,
     overview: stripAniListHtml(m.description),
@@ -166,7 +299,8 @@ function mapAniListMediaToContent(m: any): ContentItem {
     first_air_date: !isMovie ? date : undefined,
     vote_average: typeof m.averageScore === 'number' ? m.averageScore / 10 : 0,
     vote_count: 100,
-    genre_ids: [16],
+    genre_ids: genreIds,
+    genre_names: genreNames,
     media_type: isMovie ? 'movie' : 'tv',
     original_language: 'ja',
     popularity: m.popularity || 0,
@@ -174,32 +308,55 @@ function mapAniListMediaToContent(m: any): ContentItem {
   };
 }
 
-async function queryAniListMedia(variables: Record<string, unknown>): Promise<ContentItem[]> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8500);
+async function queryAniListMedia(
+  variables: Record<string, unknown>,
+  options?: { throwOnError?: boolean }
+): Promise<ContentItem[]> {
+  const throwOnError = options?.throwOnError === true;
+
+  const execute = async (): Promise<Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8500);
+    try {
+      return await fetch(ANILIST_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          query: ANILIST_MEDIA_QUERY,
+          variables,
+        }),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   try {
-    const res = await fetch(ANILIST_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        query: ANILIST_MEDIA_QUERY,
-        variables,
-      }),
-      signal: controller.signal,
-    });
-    if (!res.ok) return [];
+    let res = await execute();
+    if (res.status === 429 || res.status >= 500) {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      res = await execute();
+    }
+    if (!res.ok) {
+      if (throwOnError) {
+        throw new Error(`AniList request failed (${res.status})`);
+      }
+      return [];
+    }
     const json = await res.json();
     const rawList: any[] = json?.data?.Page?.media ?? [];
     return rawList
       .filter((m) => m?.id && (m?.coverImage?.extraLarge || m?.coverImage?.large))
       .map(mapAniListMediaToContent);
-  } catch {
+  } catch (err) {
+    if (throwOnError) {
+      throw err instanceof Error ? err : new Error('AniList search failed');
+    }
     return [];
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -328,17 +485,115 @@ export async function fetchAniListNsfwCategory(
   });
 }
 
-const ANILIST_ID_RESOLVE_CACHE = new Map<string, { anilistId?: number; malId?: number }>();
+/**
+ * Searches AniList anime by title.
+ * Enforces isNsfwFilterEnabled() strictly: SFW users only receive non-adult, safe results.
+ * When developer NSFW is unlocked (especially nsfwOnly mode), isAdult: true anime results
+ * are included and prioritized so explicit titles resolve reliably.
+ */
+export async function searchAniListAnime(
+  query: string,
+  page = 1
+): Promise<{ items: ContentItem[]; hasMore: boolean }> {
+  const clean = query.trim();
+  if (!clean) {
+    return { items: [], hasMore: false };
+  }
+
+  const perPage = 20;
+  const allowNsfw = isDeveloperNsfwUnlocked() && !isNsfwFilterEnabled();
+
+  if (!allowNsfw) {
+    const rawItems = await queryAniListMedia(
+      {
+        page,
+        perPage,
+        search: clean,
+        isAdult: false,
+        genresNot: ['Hentai', 'Ecchi'],
+      },
+      { throwOnError: true }
+    );
+    const safeItems = filterSafeContent(rawItems);
+    return {
+      items: safeItems,
+      hasMore: rawItems.length >= perPage,
+    };
+  }
+
+  const halfPage = 16;
+  const [adultSettled, generalSettled] = await Promise.allSettled([
+    queryAniListMedia(
+      {
+        page,
+        perPage: halfPage,
+        search: clean,
+        isAdult: true,
+      },
+      { throwOnError: true }
+    ),
+    queryAniListMedia(
+      {
+        page,
+        perPage: halfPage,
+        search: clean,
+        isAdult: false,
+      },
+      { throwOnError: true }
+    ),
+  ]);
+
+  if (adultSettled.status === 'rejected' && generalSettled.status === 'rejected') {
+    throw adultSettled.reason instanceof Error
+      ? adultSettled.reason
+      : new Error('AniList search failed');
+  }
+
+  const adultItems = adultSettled.status === 'fulfilled' ? adultSettled.value : [];
+  const generalItems = generalSettled.status === 'fulfilled' ? generalSettled.value : [];
+
+  const ordered = isNsfwOnlyMode()
+    ? [...adultItems, ...generalItems]
+    : [...generalItems, ...adultItems];
+
+  const seen = new Set<number>();
+  const deduped: ContentItem[] = [];
+  for (const item of ordered) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      deduped.push(item);
+    }
+  }
+
+  return {
+    items: deduped,
+    hasMore: adultItems.length >= halfPage || generalItems.length >= halfPage,
+  };
+}
+
+export interface ResolvedAniListMeta {
+  anilistId?: number;
+  malId?: number;
+  englishTitle?: string;
+  romajiTitle?: string;
+  nativeTitle?: string;
+  synonyms?: string[];
+  genres?: string[];
+  durationMin?: number;
+}
+
+const ANILIST_ID_RESOLVE_CACHE = new Map<string, ResolvedAniListMeta>();
 
 /**
- * Resolves AniList & MyAnimeList IDs by title (used when an anime item originated from TMDB, e.g. Search).
+ * Resolves AniList & MyAnimeList IDs plus EN/JP aliases, genres, and runtime by title
+ * (used when an anime item originated from TMDB, e.g. Search or Continue Watching).
  */
 export async function resolveAniListIdsByTitle(
   title?: string | null
-): Promise<{ anilistId?: number; malId?: number }> {
+): Promise<ResolvedAniListMeta> {
   const clean = (title || '').trim();
   if (!clean) return {};
-  const cacheKey = clean.toLowerCase();
+  const cacheKey = `${isNsfwFilterEnabled() ? 'sfw' : 'nsfw'}:${clean.toLowerCase()}`;
   const cached = ANILIST_ID_RESOLVE_CACHE.get(cacheKey);
   if (cached) return cached;
 
@@ -351,19 +606,87 @@ export async function resolveAniListIdsByTitle(
       },
       body: JSON.stringify({
         query:
-          'query($search:String){Media(search:$search,type:ANIME){id idMal}}',
+          'query($search:String){Media(search:$search,type:ANIME){id idMal duration genres tags{name isMediaSpoiler} synonyms title{english romaji native}}}',
         variables: { search: clean },
       }),
     });
     if (!res.ok) return {};
     const json = await res.json();
     const media = json?.data?.Media;
-    const result = {
+    const resolvedGenres = media ? extractAniListGenreNames(media) : [];
+    const result: ResolvedAniListMeta = {
       anilistId: typeof media?.id === 'number' ? media.id : undefined,
       malId: typeof media?.idMal === 'number' ? media.idMal : undefined,
+      englishTitle: media?.title?.english || undefined,
+      romajiTitle: media?.title?.romaji || undefined,
+      nativeTitle: media?.title?.romaji || media?.title?.native || undefined,
+      genres: resolvedGenres.length > 0 ? resolvedGenres : undefined,
+      synonyms: Array.isArray(media?.synonyms)
+        ? media.synonyms
+            .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+            .slice(0, 6)
+        : undefined,
+      durationMin:
+        typeof media?.duration === 'number' && media.duration > 0 ? media.duration : undefined,
     };
     if (result.anilistId || result.malId) {
       ANILIST_ID_RESOLVE_CACHE.set(cacheKey, result);
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+const ANILIST_META_BY_ID_CACHE = new Map<string, ResolvedAniListMeta>();
+
+/**
+ * Fetches full EN/JP aliases, MAL ID, genres/tags, and episode duration for an AniList ID.
+ */
+export async function resolveAniListMetaById(
+  anilistId?: number | null
+): Promise<ResolvedAniListMeta> {
+  if (!anilistId || anilistId <= 0) return {};
+  const cacheKey = `${isNsfwFilterEnabled() ? 'sfw' : 'nsfw'}:${anilistId}`;
+  const cached = ANILIST_META_BY_ID_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const res = await fetch(ANILIST_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        query:
+          'query($id:Int){Media(id:$id,type:ANIME){id idMal duration genres tags{name isMediaSpoiler} synonyms title{english romaji native}}}',
+        variables: { id: anilistId },
+      }),
+    });
+    if (!res.ok) return {};
+    const json = await res.json();
+    const media = json?.data?.Media;
+    if (!media) return {};
+    const resolvedGenres = extractAniListGenreNames(media);
+    const result: ResolvedAniListMeta = {
+      anilistId: typeof media.id === 'number' ? media.id : anilistId,
+      malId: typeof media.idMal === 'number' && media.idMal > 0 ? media.idMal : undefined,
+      englishTitle: media.title?.english || undefined,
+      romajiTitle: media.title?.romaji || undefined,
+      nativeTitle: media.title?.romaji || media.title?.native || undefined,
+      genres: resolvedGenres.length > 0 ? resolvedGenres : undefined,
+      synonyms: Array.isArray(media.synonyms)
+        ? media.synonyms
+            .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+            .slice(0, 6)
+        : undefined,
+      durationMin:
+        typeof media.duration === 'number' && media.duration > 0 ? media.duration : undefined,
+    };
+    ANILIST_META_BY_ID_CACHE.set(cacheKey, result);
+    if (result.malId) {
+      ANILIST_TO_MAL_CACHE.set(anilistId, result.malId);
     }
     return result;
   } catch {
@@ -423,11 +746,50 @@ export interface ImaxDirectStream {
   provider?: string;
   server?: string;
   headers?: Record<string, string>;
+  probeOk?: boolean;
+  verification?: StreamVerificationSourceMeta;
+}
+
+export interface ImaxProviderStatus {
+  provider: string;
+  status: 'ready' | 'empty' | 'error';
+  mirrorCount: number;
+  healthyCount: number;
+  detail?: string;
 }
 
 export interface ImaxStreamBundle {
   streams: ImaxDirectStream[];
   subtitles: ImaxSubtitleTrack[];
+  providerStatuses?: ImaxProviderStatus[];
+}
+
+function attachDefaultAnimeVerification(
+  stream: ImaxDirectStream,
+  params: { title: string; anilistId?: number; episode?: number }
+): ImaxDirectStream {
+  if (stream.verification) return stream;
+  const prov = (stream.provider || '').toLowerCase();
+  if (prov === 'anikoto' && params.anilistId) {
+    return {
+      ...stream,
+      verification: {
+        matchedBy: 'id',
+        idType: 'anilist',
+        matchedId: String(params.anilistId),
+        upstreamTitle: params.title,
+        upstreamEpisode: Math.max(1, params.episode || 1),
+        similarityPct: 100,
+      },
+    };
+  }
+  return {
+    ...stream,
+    verification: {
+      matchedBy: 'unverified',
+      upstreamEpisode: Math.max(1, params.episode || 1),
+    },
+  };
 }
 
 /**
@@ -436,12 +798,21 @@ export interface ImaxStreamBundle {
  */
 export async function fetchImaxAnimeStreams(params: {
   title: string;
+  englishTitle?: string;
+  romajiTitle?: string;
+  nativeTitle?: string;
+  synonyms?: string[];
+  isAdult?: boolean;
+  includeAdultServers?: boolean;
   malId?: number;
   anilistId?: number;
   tmdbId?: number;
   episode?: number;
   mode?: 'sub' | 'dub';
 }): Promise<ImaxStreamBundle> {
+  const allowAdultServers = Boolean(
+    params.includeAdultServers && isDeveloperNsfwUnlocked() && !isNsfwFilterEnabled()
+  );
   const baseUrl = getDevAuthBaseUrl();
   if (baseUrl) {
     try {
@@ -450,23 +821,111 @@ export async function fetchImaxAnimeStreams(params: {
         ep: String(Math.max(1, params.episode || 1)),
         mode: params.mode === 'dub' ? 'dub' : 'sub',
       });
+      if (params.englishTitle) query.set('englishTitle', params.englishTitle);
+      if (params.romajiTitle) query.set('romajiTitle', params.romajiTitle);
+      if (params.nativeTitle) query.set('nativeTitle', params.nativeTitle);
+      if (params.synonyms?.length) query.set('synonyms', params.synonyms.join('||'));
+      if (allowAdultServers) query.set('isAdult', '1');
       if (params.malId) query.set('malId', String(params.malId));
       if (params.anilistId) query.set('anilistId', String(params.anilistId));
       if (params.tmdbId) query.set('tmdbId', String(params.tmdbId));
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8500);
-      const res = await fetch(`${baseUrl}/api/anime/streams?${query.toString()}`, {
-        headers: { Accept: 'application/json' },
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timer));
-      const payload = await res.json().catch(() => ({}));
-      if (res.ok && Array.isArray(payload?.streams) && payload.streams.length > 0) {
+      const hmPromise = allowAdultServers
+        ? resolveHentaiMamaSingle(params)
+            .then((res) => ({ ...res, ok: true as const }))
+            .catch((err) => ({
+              streams: [] as ImaxDirectStream[],
+              subtitles: [] as ImaxSubtitleTrack[],
+              ok: false as const,
+              error: err instanceof Error ? err.message : 'Request failed',
+            }))
+        : Promise.resolve(null);
+
+      const [res, hmExtra] = await Promise.all([
+        fetch(`${baseUrl}/api/anime/streams?${query.toString()}`, {
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        })
+          .catch(() => null)
+          .finally(() => clearTimeout(timer)),
+        hmPromise,
+      ]);
+
+      const payload = res ? await res.json().catch(() => ({})) : {};
+      const serverStreams: ImaxDirectStream[] =
+        res?.ok && Array.isArray(payload?.streams)
+          ? payload.streams
+              .filter(
+                (s: ImaxDirectStream) =>
+                  allowAdultServers || s.provider !== 'HentaiMama'
+              )
+              .map((s: ImaxDirectStream) => attachDefaultAnimeVerification(s, params))
+          : [];
+      const serverStatuses: ImaxProviderStatus[] = Array.isArray(payload?.providerStatuses)
+        ? payload.providerStatuses.filter(
+            (st: ImaxProviderStatus) =>
+              allowAdultServers || st.provider !== 'HentaiMama'
+          )
+        : [];
+      const hasServerHm = serverStreams.some((s) => s.provider === 'HentaiMama');
+      const combinedStreams = allowAdultServers
+        ? hasServerHm
+          ? serverStreams
+          : [...(hmExtra?.streams || []), ...serverStreams]
+        : serverStreams;
+
+      const combinedStatuses: ImaxProviderStatus[] = [...serverStatuses];
+      if (
+        allowAdultServers &&
+        hmExtra &&
+        !combinedStatuses.some((st) => st.provider === 'HentaiMama')
+      ) {
+        const hmCount = hmExtra.streams.length;
+        const hmHealthy = hmExtra.streams.filter((s) => s.probeOk !== false).length;
+        combinedStatuses.unshift({
+          provider: 'HentaiMama',
+          status: hmExtra.ok ? (hmCount > 0 ? 'ready' : 'empty') : 'error',
+          mirrorCount: hmCount,
+          healthyCount: hmHealthy,
+          detail: hmExtra.ok
+            ? hmCount > 0
+              ? `${hmHealthy}/${hmCount} online`
+              : 'No mirrors found'
+            : hmExtra.error || 'Unavailable',
+        });
+      }
+
+      if (combinedStreams.length > 0) {
+        const seen = new Set<string>();
+        const deduped = combinedStreams
+          .filter((s) => {
+            if (!s?.url || seen.has(s.url)) return false;
+            seen.add(s.url);
+            return true;
+          })
+          .sort((a, b) => {
+            const aProbe = a.probeOk === false ? 1 : 0;
+            const bProbe = b.probeOk === false ? 1 : 0;
+            if (aProbe !== bProbe) return aProbe - bProbe;
+            const aMismatch =
+              a.verification?.matchedBy === 'fallback_first' ||
+              (typeof a.verification?.similarityPct === 'number' &&
+                a.verification.similarityPct < 70);
+            const bMismatch =
+              b.verification?.matchedBy === 'fallback_first' ||
+              (typeof b.verification?.similarityPct === 'number' &&
+                b.verification.similarityPct < 70);
+            if (aMismatch !== bMismatch) return aMismatch ? 1 : -1;
+            return 0;
+          });
         return {
-          streams: payload.streams,
-          subtitles: Array.isArray(payload.subtitles)
+          streams: deduped,
+          subtitles: Array.isArray(payload?.subtitles)
             ? normalizeSubtitleTracks(payload.subtitles)
             : [],
+          providerStatuses: combinedStatuses,
         };
       }
     } catch {
@@ -474,5 +933,8 @@ export async function fetchImaxAnimeStreams(params: {
     }
   }
 
-  return resolveMiruroStreamsFallback(params);
+  return resolveMiruroStreamsFallback({
+    ...params,
+    includeAdultServers: allowAdultServers,
+  });
 }

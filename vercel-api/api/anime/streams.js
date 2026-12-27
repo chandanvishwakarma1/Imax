@@ -1,4 +1,9 @@
 import { normalizeSubtitleTracks } from '../../lib/subtitles.mjs';
+import {
+  buildExpectedAliases,
+  scoreCandidateTitlesAgainstAliases,
+  slugToReadableTitle,
+} from '../../lib/verification.mjs';
 
 const MIRURO_BASE = 'https://miruro.cx';
 const ANIVEXA_BASE = 'https://anivexa-api-navy.vercel.app';
@@ -176,30 +181,69 @@ function parseSearchItems(html) {
     .filter(Boolean);
 }
 
-function pickBestShow(items, { malId, anilistId, tmdbId, title }) {
-  if (!items.length) return null;
-  if (malId) {
-    const malHit = items.find((item) => item.mal.includes(String(malId)));
-    if (malHit) return malHit;
-  }
-  if (anilistId) {
-    const aniHit = items.find((item) => item.anilist.includes(String(anilistId)));
-    if (aniHit) return aniHit;
-  }
-  if (tmdbId) {
-    const tmdbHit = items.find((item) => item.tmdbTv.includes(String(tmdbId)));
-    if (tmdbHit) return tmdbHit;
-  }
-  if (title) {
-    const needle = title.trim().toLowerCase();
-    const exactHit = items.find(
-      (item) =>
-        item.english?.toLowerCase() === needle ||
-        item.romaji?.toLowerCase() === needle
+function pickBestShow(items, { malId, anilistId, tmdbId, expectedAliases }) {
+  if (!items.length) return { show: null, verification: null };
+
+  const idMatch =
+    (malId && items.find((item) => item.mal.includes(String(malId)))) ||
+    (anilistId && items.find((item) => item.anilist.includes(String(anilistId)))) ||
+    (tmdbId && items.find((item) => item.tmdbTv.includes(String(tmdbId))));
+
+  if (idMatch) {
+    const idType =
+      malId && idMatch.mal.includes(String(malId))
+        ? 'mal'
+        : anilistId && idMatch.anilist.includes(String(anilistId))
+          ? 'anilist'
+          : 'tmdb';
+    const matchedId =
+      idType === 'mal'
+        ? String(malId)
+        : idType === 'anilist'
+          ? String(anilistId)
+          : String(tmdbId);
+    const scored = scoreCandidateTitlesAgainstAliases(
+      [idMatch.english, idMatch.romaji],
+      expectedAliases
     );
-    if (exactHit) return exactHit;
+    return {
+      show: idMatch,
+      verification: {
+        matchedBy: 'id',
+        idType,
+        matchedId,
+        upstreamTitle: idMatch.english || idMatch.romaji || undefined,
+        matchedAliasLabel: scored.matchedAliasLabel,
+        similarityPct: scored.score > 0 ? scored.score : undefined,
+      },
+    };
   }
-  return items[0];
+
+  const ranked = items
+    .map((item) => {
+      const scored = scoreCandidateTitlesAgainstAliases(
+        [item.english, item.romaji],
+        expectedAliases
+      );
+      return { item, ...scored };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const best = ranked[0];
+  return {
+    show: best.item,
+    verification: {
+      matchedBy:
+        best.score >= 88
+          ? 'alias_exact'
+          : best.score >= 70
+            ? 'alias_fuzzy'
+            : 'fallback_first',
+      upstreamTitle: best.item.english || best.item.romaji || undefined,
+      matchedAliasLabel: best.matchedAliasLabel,
+      similarityPct: best.score,
+    },
+  };
 }
 
 function parseTracks(html, mode) {
@@ -320,12 +364,56 @@ async function fetchHtml(url) {
   return text;
 }
 
-async function resolveMiruroProvider({ title, malId, anilistId, tmdbId, ep, mode }) {
-  const searchHtml = await fetchHtml(
-    `${MIRURO_BASE}/search?q=${encodeURIComponent(title)}`
-  );
-  const items = parseSearchItems(searchHtml);
-  const show = pickBestShow(items, { malId, anilistId, tmdbId, title });
+async function resolveMiruroProvider({
+  title,
+  englishTitle,
+  romajiTitle,
+  nativeTitle,
+  synonyms,
+  malId,
+  anilistId,
+  tmdbId,
+  ep,
+  mode,
+}) {
+  const expectedAliases = buildExpectedAliases({
+    title,
+    englishTitle,
+    romajiTitle,
+    nativeTitle,
+    synonyms,
+  });
+
+  const searchQueries = [];
+  for (const cand of [title, romajiTitle, englishTitle]) {
+    const clean = String(cand || '').trim();
+    if (clean && !searchQueries.some((q) => q.toLowerCase() === clean.toLowerCase())) {
+      searchQueries.push(clean);
+    }
+  }
+
+  let items = [];
+  for (const q of searchQueries.slice(0, 2)) {
+    const searchHtml = await fetchHtml(`${MIRURO_BASE}/search?q=${encodeURIComponent(q)}`);
+    const parsed = parseSearchItems(searchHtml);
+    if (parsed.length > 0) {
+      items = parsed;
+      const hasIdHit = parsed.some(
+        (i) =>
+          (malId && i.mal.includes(String(malId))) ||
+          (anilistId && i.anilist.includes(String(anilistId))) ||
+          (tmdbId && i.tmdbTv.includes(String(tmdbId)))
+      );
+      if (hasIdHit) break;
+    }
+  }
+
+  const { show, verification } = pickBestShow(items, {
+    malId,
+    anilistId,
+    tmdbId,
+    expectedAliases,
+  });
   if (!show) return { streams: [], subtitles: [], showId: null, title };
 
   const watchHtml = await fetchHtml(
@@ -337,6 +425,10 @@ async function resolveMiruroProvider({ title, malId, anilistId, tmdbId, ep, mode
       ...s,
       provider: s.provider || 'Miruro',
       server: s.server ? `Miruro • ${s.server}` : 'Miruro',
+      verification: {
+        ...verification,
+        upstreamEpisode: ep,
+      },
     })),
     subtitles,
     showId: show.id,
@@ -369,14 +461,22 @@ async function ensureAniListId({ anilistId, malId, title }) {
   }
 }
 
-async function resolveAnikotoProvider({ title, anilistId, malId, ep, mode }) {
+async function resolveAnivexaProvider({
+  providerKey,
+  providerLabel,
+  title,
+  anilistId,
+  malId,
+  ep,
+  mode,
+}) {
   const resolvedAniId = await ensureAniListId({ anilistId, malId, title });
   if (!resolvedAniId) return { streams: [], subtitles: [] };
 
   const res = await fetchWithTimeout(
-    `${ANIVEXA_BASE}/watch/anikoto/${resolvedAniId}/${mode}/anikoto-${ep}`,
+    `${ANIVEXA_BASE}/watch/${providerKey}/${resolvedAniId}/${mode}/${providerKey}-${ep}`,
     { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' } },
-    5500
+    5000
   );
   if (!res.ok) return { streams: [], subtitles: [] };
   const payload = await res.json().catch(() => null);
@@ -431,13 +531,272 @@ async function resolveAnikotoProvider({ title, anilistId, malId, ep, mode }) {
       url,
       format: rtype === 'mp4' || /\.mp4(\?|$)/i.test(url) ? 'mp4' : 'hls',
       quality: row.quality || 'Auto',
-      provider: 'Anikoto',
-      server: row.server ? `Anikoto • ${row.server}` : 'Anikoto',
+      provider: providerLabel,
+      server: row.server ? `${providerLabel} • ${row.server}` : providerLabel,
       headers,
+      verification: {
+        matchedBy: 'id',
+        idType: 'anilist',
+        matchedId: String(resolvedAniId),
+        upstreamTitle: title,
+        upstreamEpisode: ep,
+        similarityPct: 100,
+      },
     });
   }
 
   return { streams, subtitles };
+}
+
+function decodeHtmlEntities(input) {
+  return String(input || '')
+    .replace(/&#8217;|&#039;|&apos;/g, "'")
+    .replace(/&#8211;|&#8212;/g, '-')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number.parseInt(dec, 10) || 32))
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractHentaiMamaCandidates(html) {
+  const candidates = [];
+  const byUrl = new Map();
+  const mainBody =
+    html.match(/<div[^>]+class="[^"]*search-page[^"]*"[\s\S]*$/i)?.[0] ||
+    html.split(/<aside|<footer|id="sidebar"/i)[0] ||
+    html;
+
+  const linkRe =
+    /<a\b[^>]*href=["'](https:\/\/hentaimama\.io\/tvshows\/([^/"'\s<>]+)\/?)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  for (const match of mainBody.matchAll(linkRe)) {
+    const url = match[1].endsWith('/') ? match[1] : `${match[1]}/`;
+    const slug = match[2];
+    const inner = match[3] || '';
+
+    const imgAlt = inner.match(/alt=["']([^"']+)["']/i)?.[1];
+    const attrTitle = match[0].match(/title=["']([^"']+)["']/i)?.[1];
+    const innerText = decodeHtmlEntities(inner);
+    const explicitTitle = decodeHtmlEntities(attrTitle || imgAlt || innerText);
+    const title = explicitTitle || slugToReadableTitle(slug);
+
+    const existing = byUrl.get(url);
+    if (!existing) {
+      if (byUrl.size >= 24) break;
+      const entry = { url, slug, title, explicit: Boolean(explicitTitle) };
+      byUrl.set(url, entry);
+      candidates.push(entry);
+    } else if (!existing.explicit && explicitTitle) {
+      existing.title = explicitTitle;
+      existing.explicit = true;
+    }
+  }
+  return candidates;
+}
+
+function extractHentaiMamaEpisodeMeta(epHtml, epUrl, fallbackTitle) {
+  const rawHeading =
+    epHtml.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ||
+    epHtml.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+    epHtml.match(/<title>([\s\S]*?)<\/title>/i)?.[1] ||
+    '';
+  const cleaned = decodeHtmlEntities(rawHeading)
+    .replace(/\s*[-|]\s*Hentaimama.*$/i, '')
+    .trim();
+
+  const epFromHeading = cleaned.match(/\b(?:episode|ep)\s*(\d+)\b/i)?.[1];
+  const epFromSlug = epUrl.match(/-episode-(\d+)\/?/i)?.[1];
+  const epStr = epFromHeading || epFromSlug;
+  const upstreamEpisode = epStr ? Number.parseInt(epStr, 10) : null;
+  const showTitle =
+    cleaned.replace(/\s*[-:]?\s*\b(?:episode|ep)\s*\d+\b.*$/i, '').trim() || fallbackTitle;
+
+  return {
+    upstreamTitle: showTitle,
+    upstreamEpisode: Number.isFinite(upstreamEpisode) ? upstreamEpisode : null,
+  };
+}
+
+async function resolveHentaiMamaProvider({
+  title,
+  englishTitle,
+  romajiTitle,
+  nativeTitle,
+  synonyms = [],
+  ep,
+}) {
+  const expectedAliases = buildExpectedAliases({
+    title,
+    englishTitle,
+    romajiTitle,
+    nativeTitle,
+    synonyms,
+  });
+
+  const queries = [];
+  for (const cand of [title, romajiTitle, englishTitle, nativeTitle, ...synonyms]) {
+    const clean = String(cand || '').trim();
+    if (clean && !queries.some((q) => q.toLowerCase() === clean.toLowerCase())) {
+      queries.push(clean);
+    }
+    if (queries.length >= 3) break;
+  }
+
+  const searchHtmls = await Promise.all(
+    queries.map((q) =>
+      fetchWithTimeout(
+        `https://hentaimama.io/?s=${encodeURIComponent(q)}`,
+        { headers: { 'User-Agent': USER_AGENT } },
+        5500
+      )
+        .then((r) => (r.ok ? r.text() : ''))
+        .catch(() => '')
+    )
+  );
+
+  const allCandidates = [];
+  const seenCandidateUrls = new Set();
+  for (const html of searchHtmls) {
+    if (!html) continue;
+    for (const c of extractHentaiMamaCandidates(html)) {
+      if (!seenCandidateUrls.has(c.url)) {
+        seenCandidateUrls.add(c.url);
+        allCandidates.push(c);
+      }
+    }
+  }
+
+  if (allCandidates.length === 0) return { streams: [], subtitles: [] };
+
+  const ranked = allCandidates
+    .map((candidate) => {
+      const scored = scoreCandidateTitlesAgainstAliases(
+        [candidate.title, slugToReadableTitle(candidate.slug)],
+        expectedAliases
+      );
+      return { candidate, ...scored };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const best = ranked[0];
+  const seriesUrl = best.candidate.url;
+  const slug = best.candidate.slug;
+  let epUrl = slug ? `https://hentaimama.io/episodes/${slug}-episode-${ep}/` : '';
+
+  const seriesHtml = await fetchWithTimeout(
+    seriesUrl,
+    { headers: { 'User-Agent': USER_AGENT } },
+    5000
+  )
+    .then((r) => (r.ok ? r.text() : ''))
+    .catch(() => '');
+  if (seriesHtml) {
+    const epRe = new RegExp(
+      `https:\\/\\/hentaimama\\.io\\/episodes\\/[^"'\\s<>]*-episode-${ep}\\/?`,
+      'i'
+    );
+    const exactEp = seriesHtml.match(epRe)?.[0];
+    if (exactEp) epUrl = exactEp;
+  }
+  if (!epUrl) return { streams: [], subtitles: [] };
+
+  const epRes = await fetchWithTimeout(
+    epUrl,
+    { headers: { 'User-Agent': USER_AGENT, Referer: seriesUrl } },
+    5500
+  ).catch(() => null);
+  if (!epRes?.ok) return { streams: [], subtitles: [] };
+  const epHtml = await epRes.text();
+  const postId =
+    epHtml.match(/data-post=["'](\d+)["']/i)?.[1] ||
+    epHtml.match(/id=["']post-(\d+)["']/i)?.[1];
+  if (!postId) return { streams: [], subtitles: [] };
+
+  const epMeta = extractHentaiMamaEpisodeMeta(epHtml, epUrl, best.candidate.title);
+  const pageScored = scoreCandidateTitlesAgainstAliases(
+    [epMeta.upstreamTitle, best.candidate.title, slugToReadableTitle(slug)],
+    expectedAliases
+  );
+  const bestScore = Math.max(best.score, pageScored.score);
+  const hmVerification = {
+    matchedBy:
+      bestScore >= 88
+        ? 'alias_exact'
+        : bestScore >= 70
+          ? 'alias_fuzzy'
+          : 'fallback_first',
+    upstreamTitle: epMeta.upstreamTitle || best.candidate.title,
+    upstreamEpisode: epMeta.upstreamEpisode,
+    matchedAliasLabel: pageScored.score >= best.score ? pageScored.matchedAliasLabel : best.matchedAliasLabel,
+    similarityPct: bestScore,
+  };
+
+  const ajaxRes = await fetchWithTimeout(
+    'https://hentaimama.io/wp-admin/admin-ajax.php',
+    {
+      method: 'POST',
+      headers: {
+        'User-Agent': USER_AGENT,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Referer: epUrl,
+      },
+      body: `action=get_player_contents&a=${postId}`,
+    },
+    5500
+  ).catch(() => null);
+  if (!ajaxRes?.ok) return { streams: [], subtitles: [] };
+
+  const embeds = await ajaxRes.json().catch(() => null);
+  if (!Array.isArray(embeds) || embeds.length === 0) {
+    return { streams: [], subtitles: [] };
+  }
+
+  const embedUrls = embeds
+    .map((frag) => {
+      if (typeof frag !== 'string') return null;
+      const src = frag.match(/src=["']([^"']+)["']/i)?.[1];
+      return src ? src.replace(/&#038;|&amp;/g, '&').replace(/\\\//g, '/') : null;
+    })
+    .filter((u) => Boolean(u && /^https?:\/\//i.test(u)));
+
+  const candidates = [];
+  const seenUrls = new Set();
+
+  await Promise.all(
+    embedUrls.slice(0, 5).map(async (embedUrl, idx) => {
+      const eRes = await fetchWithTimeout(
+        embedUrl,
+        { headers: { 'User-Agent': USER_AGENT, Referer: epUrl } },
+        4500
+      ).catch(() => null);
+      if (!eRes?.ok) return;
+      const eHtml = await eRes.text();
+      const unescaped = eHtml.replace(/\\\//g, '/');
+      const mediaUrl =
+        unescaped.match(/["']file["']\s*:\s*["'](https?:\/\/[^"']+\.(?:mp4|m3u8)[^"']*)["']/i)?.[1] ||
+        unescaped.match(/https?:\/\/[^"'\s<>]+\.(?:mp4|m3u8)(?:\?[^"'\s<>]*)?/i)?.[0];
+      if (!mediaUrl || seenUrls.has(mediaUrl)) return;
+      seenUrls.add(mediaUrl);
+      const isM3u8 = /\.m3u8(\?|$)/i.test(mediaUrl);
+      const is1080 = /1080p/i.test(mediaUrl);
+      candidates.push({
+        url: mediaUrl,
+        format: isM3u8 ? 'hls' : 'mp4',
+        quality: isM3u8 ? 'Auto' : is1080 ? '1080p' : 'HD',
+        provider: 'HentaiMama',
+        server: `HentaiMama • Mirror ${idx + 1}`,
+        headers: {
+          'User-Agent': USER_AGENT,
+          Referer: 'https://hentaimama.io/',
+          Origin: 'https://hentaimama.io',
+        },
+        verification: hmVerification,
+      });
+    })
+  );
+
+  return { streams: candidates, subtitles: [] };
 }
 
 async function probeAnimeStream(stream) {
@@ -456,7 +815,7 @@ async function probeAnimeStream(stream) {
   }
 }
 
-async function dedupeAndProbeAnimeStreams(candidates) {
+async function dedupeAndProbeAnimeStreams(candidates, isAdult = false) {
   const deduped = [];
   const seen = new Set();
   for (const s of candidates) {
@@ -467,23 +826,42 @@ async function dedupeAndProbeAnimeStreams(candidates) {
   if (deduped.length === 0) return [];
 
   const results = await Promise.all(
-    deduped.slice(0, 10).map(async (s, idx) => ({
+    deduped.slice(0, 16).map(async (s, idx) => ({
       stream: s,
       idx,
       probe: await probeAnimeStream(s),
     }))
   );
+  const tail = deduped.slice(16).map((s, idx) => ({
+    stream: s,
+    idx: idx + 16,
+    probe: { ok: undefined, latencyMs: 9999 },
+  }));
 
-  const healthy = results
-    .filter((r) => r.probe.ok)
+  return [...results, ...tail]
     .sort((a, b) => {
+      const aOffline = a.probe.ok === false ? 1 : 0;
+      const bOffline = b.probe.ok === false ? 1 : 0;
+      if (aOffline !== bOffline) return aOffline - bOffline;
+      const isMismatch = (s) =>
+        s.verification?.matchedBy === 'fallback_first' ||
+        (typeof s.verification?.similarityPct === 'number' && s.verification.similarityPct < 70);
+      const mismatchDiff = Number(isMismatch(a.stream)) - Number(isMismatch(b.stream));
+      if (mismatchDiff !== 0) return mismatchDiff;
+      if (isAdult) {
+        const rank = (p) =>
+          p === 'HentaiMama' ? 0 : p === 'Anikoto' ? 1 : p === 'Animegg' ? 2 : 3;
+        const diff = rank(a.stream.provider) - rank(b.stream.provider);
+        if (diff !== 0) return diff;
+      }
       if (a.stream.format === 'hls' && b.stream.format !== 'hls') return -1;
       if (a.stream.format !== 'hls' && b.stream.format === 'hls') return 1;
       return a.idx - b.idx;
     })
-    .map((r) => r.stream);
-
-  return healthy.length > 0 ? healthy : deduped;
+    .map((r) => ({
+      ...r.stream,
+      probeOk: r.probe.ok,
+    }));
 }
 
 export default async function handler(req, res) {
@@ -493,6 +871,20 @@ export default async function handler(req, res) {
   }
 
   const title = typeof req.query?.title === 'string' ? req.query.title.trim() : '';
+  const englishTitle =
+    typeof req.query?.englishTitle === 'string' ? req.query.englishTitle.trim() : '';
+  const romajiTitle =
+    typeof req.query?.romajiTitle === 'string' ? req.query.romajiTitle.trim() : '';
+  const nativeTitle =
+    typeof req.query?.nativeTitle === 'string' ? req.query.nativeTitle.trim() : '';
+  const synonyms =
+    typeof req.query?.synonyms === 'string'
+      ? req.query.synonyms
+          .split('||')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+  const isAdult = req.query?.isAdult === '1' || req.query?.isAdult === 'true';
   const malId = typeof req.query?.malId === 'string' ? req.query.malId.trim() : '';
   const anilistId =
     typeof req.query?.anilistId === 'string' ? req.query.anilistId.trim() : '';
@@ -505,46 +897,142 @@ export default async function handler(req, res) {
   }
 
   try {
-    const [miruroRes, anikotoRes] = await Promise.allSettled([
-      resolveMiruroProvider({ title, malId, anilistId, tmdbId, ep, mode }),
-      resolveAnikotoProvider({ title, anilistId, malId, ep, mode }),
-    ]);
+    const providerTasks = [
+      {
+        name: 'Miruro',
+        promise: resolveMiruroProvider({
+          title,
+          englishTitle,
+          romajiTitle,
+          nativeTitle,
+          synonyms,
+          malId,
+          anilistId,
+          tmdbId,
+          ep,
+          mode,
+        }),
+      },
+      {
+        name: 'Anikoto',
+        promise: resolveAnivexaProvider({
+          providerKey: 'anikoto',
+          providerLabel: 'Anikoto',
+          title,
+          anilistId,
+          malId,
+          ep,
+          mode,
+        }),
+      },
+      {
+        name: 'Animegg',
+        promise: resolveAnivexaProvider({
+          providerKey: 'animegg',
+          providerLabel: 'Animegg',
+          title,
+          anilistId,
+          malId,
+          ep,
+          mode,
+        }),
+      },
+    ];
+    if (isAdult) {
+      providerTasks.push({
+        name: 'HentaiMama',
+        promise: resolveHentaiMamaProvider({
+          title,
+          englishTitle,
+          romajiTitle,
+          nativeTitle,
+          synonyms,
+          ep,
+        }),
+      });
+    }
+
+    const settledList = await Promise.allSettled(providerTasks.map((t) => t.promise));
 
     const rawStreams = [];
     const subtitles = [];
     const seenSubUrls = new Set();
     let showId = null;
     let resolvedTitle = title;
+    const rawOutcome = new Map();
 
-    if (miruroRes.status === 'fulfilled' && miruroRes.value) {
-      rawStreams.push(...miruroRes.value.streams);
-      if (miruroRes.value.showId) showId = miruroRes.value.showId;
-      if (miruroRes.value.title) resolvedTitle = miruroRes.value.title;
-      for (const sub of miruroRes.value.subtitles) {
+    settledList.forEach((settled, idx) => {
+      const provName = providerTasks[idx].name;
+      if (settled.status !== 'fulfilled' || !settled.value) {
+        rawOutcome.set(provName, {
+          status: 'error',
+          detail:
+            settled.status === 'rejected' && settled.reason instanceof Error
+              ? settled.reason.message
+              : 'Unavailable',
+          urls: [],
+        });
+        return;
+      }
+
+      const value = settled.value;
+      if (value.showId) showId = value.showId;
+      if (value.title) resolvedTitle = value.title;
+
+      const provUrls = [];
+      for (const s of value.streams || []) {
+        const tagged = { ...s, provider: s.provider || provName };
+        provUrls.push(tagged.url);
+        rawStreams.push(tagged);
+      }
+      for (const sub of value.subtitles || []) {
         if (!seenSubUrls.has(sub.url)) {
           seenSubUrls.add(sub.url);
           subtitles.push(sub);
         }
       }
-    }
 
-    if (anikotoRes.status === 'fulfilled' && anikotoRes.value) {
-      rawStreams.push(...anikotoRes.value.streams);
-      for (const sub of anikotoRes.value.subtitles) {
-        if (!seenSubUrls.has(sub.url)) {
-          seenSubUrls.add(sub.url);
-          subtitles.push(sub);
-        }
-      }
-    }
+      rawOutcome.set(provName, {
+        status: provUrls.length > 0 ? 'ready' : 'empty',
+        detail: provUrls.length > 0 ? undefined : 'No mirrors found',
+        urls: provUrls,
+      });
+    });
 
-    const streams = await dedupeAndProbeAnimeStreams(rawStreams);
+    const streams = await dedupeAndProbeAnimeStreams(rawStreams, isAdult);
     const normalizedSubtitles = normalizeSubtitleTracks(subtitles);
+    const probeByUrl = new Map(streams.map((s) => [s.url, s.probeOk]));
+
+    const providerStatuses = providerTasks.map(({ name }) => {
+      const outcome = rawOutcome.get(name);
+      if (!outcome) {
+        return {
+          provider: name,
+          status: 'empty',
+          mirrorCount: 0,
+          healthyCount: 0,
+          detail: 'No mirrors found',
+        };
+      }
+      const mirrorCount = outcome.urls.length;
+      const healthyCount = outcome.urls.filter((u) => probeByUrl.get(u) !== false).length;
+      return {
+        provider: name,
+        status: outcome.status,
+        mirrorCount,
+        healthyCount,
+        detail:
+          outcome.status === 'ready'
+            ? `${healthyCount}/${mirrorCount} online`
+            : outcome.detail,
+      };
+    });
 
     if (streams.length === 0) {
       return res.status(404).json({
         error: `No ${mode.toUpperCase()} streams found for episode ${ep}.`,
         showId,
+        providerStatuses,
       });
     }
 
@@ -555,6 +1043,7 @@ export default async function handler(req, res) {
       mode,
       streams,
       subtitles: normalizedSubtitles,
+      providerStatuses,
     });
   } catch (err) {
     return res.status(502).json({

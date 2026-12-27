@@ -304,6 +304,13 @@ async function resolveVidLinkProvider({ mediaType, tmdbId, season, episode }) {
         : {}),
     };
 
+    const vidlinkVerification = {
+      matchedBy: 'tmdb_id',
+      idType: 'tmdb',
+      matchedId: String(tmdbId),
+      upstreamEpisode: mediaType === 'tv' ? episode : null,
+    };
+
     if (playlist && /^https?:\/\//i.test(playlist)) {
       const isDash = stype === 'dash' || /\.mpd(\?|$)/i.test(playlist);
       seen.add(playlist);
@@ -314,6 +321,7 @@ async function resolveVidLinkProvider({ mediaType, tmdbId, season, episode }) {
         provider: 'VidLink',
         server: `VidLink • ${String(payload?.sourceId || 'Auto')}`,
         headers: mergedHeaders,
+        verification: vidlinkVerification,
         _rank: 100,
       });
     }
@@ -347,6 +355,7 @@ async function resolveVidLinkProvider({ mediaType, tmdbId, season, episode }) {
           'User-Agent': USER_AGENT,
           ...(entry?.headers && typeof entry.headers === 'object' ? entry.headers : {}),
         },
+        verification: vidlinkVerification,
         _rank: qualityScore[q] ?? 75,
       });
     }
@@ -421,6 +430,12 @@ async function resolveVidRockProvider({ mediaType, tmdbId, season, episode }) {
       headers: {
         ...VIDROCK_HEADERS,
         'User-Agent': USER_AGENT,
+      },
+      verification: {
+        matchedBy: 'tmdb_id',
+        idType: 'tmdb',
+        matchedId: String(tmdbId),
+        upstreamEpisode: mediaType === 'tv' ? episode : null,
       },
       _rank: 88,
     });

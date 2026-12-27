@@ -1,9 +1,10 @@
 import {
   fetchImaxAnimeStreams,
   ImaxDirectStream,
+  ImaxProviderStatus,
   ImaxSubtitleTrack,
   resolveAniListIdsByTitle,
-  resolveMalIdFromAniListId,
+  resolveAniListMetaById,
 } from '@/api/anilist';
 import { ContentItem } from '@/api/getProviders';
 import type { OpenSubtitleResult } from '@/api/openSubtitles';
@@ -27,7 +28,9 @@ import {
   AnimeAudioTrack,
   getAnimePlayerSources,
 } from '@/constants/videoSources';
+import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { useLibrary } from '@/hooks/useLibrary';
+import { isNsfwFilterEnabled } from '@/utils/contentFilter';
 import {
   attachNativeStreamGrabber,
   buildHeadersFromNativeEvent,
@@ -40,6 +43,7 @@ import {
   PlaybackIdentity,
   savePlaybackProgress,
 } from '@/utils/playbackProgress';
+import type { PlaybackVerificationContext } from '@/utils/streamVerification';
 import { parseWebVtt, VttCue } from '@/utils/vttParser';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -81,6 +85,7 @@ interface AnimeVideoPlayerModalProps {
   item?: ContentItem;
   tmdbId?: number;
   tmdbMediaType?: 'movie' | 'tv';
+  expectedDurationMin?: number;
 }
 
 type SessionProps = Omit<AnimeVideoPlayerModalProps, 'visible'>;
@@ -100,8 +105,11 @@ function AnimeVideoPlayerSession({
   item,
   tmdbId,
   tmdbMediaType,
+  expectedDurationMin: expectedDurationProp,
 }: SessionProps) {
   const insets = useSafeAreaInsets();
+  const { isDeveloper } = useDeveloperAccess();
+  const includeAdultServers = isDeveloper && !isNsfwFilterEnabled();
   const { updateWatchProgress } = useLibrary();
   const [progressHydrated, setProgressHydrated] = useState(false);
   const [selectedSource, setSelectedSource] = useState(0);
@@ -158,19 +166,26 @@ function AnimeVideoPlayerSession({
   }, [blockedToast]);
 
   const hasDirectMalId = Boolean(item?.mal_id);
+  const needsAliasOrRuntime =
+    !item?.english_title || !item?.romaji_title || !item?.runtime_minutes;
   const [resolvedIds, setResolvedIds] = useState<{
     anilistId?: number;
     malId?: number;
+    englishTitle?: string;
+    romajiTitle?: string;
+    nativeTitle?: string;
+    synonyms?: string[];
+    durationMin?: number;
     done: boolean;
   }>({ done: false });
 
   useEffect(() => {
-    if (hasDirectMalId) return;
+    if (hasDirectMalId && !needsAliasOrRuntime) return;
     let cancelled = false;
     const lookup = item?.anilist_id
-      ? resolveMalIdFromAniListId(item.anilist_id).then((malId) => ({
+      ? resolveAniListMetaById(item.anilist_id).then((meta) => ({
           anilistId: item.anilist_id,
-          malId,
+          ...meta,
         }))
       : resolveAniListIdsByTitle(
           item?.native_title || item?.name || item?.title || title
@@ -192,6 +207,7 @@ function AnimeVideoPlayerSession({
     };
   }, [
     hasDirectMalId,
+    needsAliasOrRuntime,
     item?.anilist_id,
     item?.native_title,
     item?.name,
@@ -201,14 +217,27 @@ function AnimeVideoPlayerSession({
 
   const anilistId = item?.anilist_id ?? resolvedIds.anilistId;
   const malId = item?.mal_id ?? resolvedIds.malId;
-  const idsReady = hasDirectMalId || resolvedIds.done;
+  const idsReady = hasDirectMalId || Boolean(item?.anilist_id) || resolvedIds.done;
   const effectiveEpisode = mediaType === 'movie' ? 1 : Math.max(1, currentEpisode);
+  const resolverTitle = (item?.name || item?.title || title || '').trim();
+  const effectiveEnglishTitle = item?.english_title ?? resolvedIds.englishTitle;
+  const effectiveRomajiTitle = item?.romaji_title ?? resolvedIds.romajiTitle;
+  const effectiveNativeTitle = item?.native_title ?? resolvedIds.nativeTitle;
+  const effectiveSynonyms = item?.title_synonyms ?? resolvedIds.synonyms;
+  const expectedDurationMin =
+    expectedDurationProp ??
+    item?.episode_runtime_minutes ??
+    item?.runtime_minutes ??
+    resolvedIds.durationMin;
 
   const sources = useMemo(
     () =>
       getAnimePlayerSources({
         anilistId,
         malId,
+        title: resolverTitle,
+        isAdult: Boolean(item?.adult),
+        includeAdultSources: includeAdultServers,
         tmdbId: tmdbId ?? (!item?.anilist_id ? contentId : undefined),
         tmdbMediaType,
         fallbackContentId: contentId,
@@ -220,6 +249,9 @@ function AnimeVideoPlayerSession({
     [
       anilistId,
       malId,
+      resolverTitle,
+      item?.adult,
+      includeAdultServers,
       tmdbId,
       item?.anilist_id,
       tmdbMediaType,
@@ -237,6 +269,7 @@ function AnimeVideoPlayerSession({
   const playerUrl = idsReady ? (activeSource?.url ?? 'about:blank') : 'about:blank';
 
   const [directStreams, setDirectStreams] = useState<ImaxDirectStream[]>([]);
+  const [providerStatuses, setProviderStatuses] = useState<ImaxProviderStatus[]>([]);
   const [directSubtitles, setDirectSubtitles] = useState<ImaxSubtitleTrack[]>([]);
   const [subtitleIndex, setSubtitleIndex] = useState(0);
   const [ccEnabled, setCcEnabled] = useState(true);
@@ -561,22 +594,27 @@ function AnimeVideoPlayerSession({
     setGrabberVisible(true);
   };
 
-  const resolverTitle = (item?.name || item?.title || title || '').trim();
-
   useEffect(() => {
     if (!isDirectImax || !idsReady || !resolverTitle) return;
     let cancelled = false;
 
     fetchImaxAnimeStreams({
       title: resolverTitle,
+      englishTitle: effectiveEnglishTitle,
+      romajiTitle: effectiveRomajiTitle,
+      nativeTitle: effectiveNativeTitle,
+      synonyms: effectiveSynonyms,
+      isAdult: Boolean(item?.adult),
+      includeAdultServers,
       malId,
       anilistId,
       tmdbId,
       episode: effectiveEpisode,
       mode: track,
     })
-      .then(({ streams, subtitles }) => {
+      .then(({ streams, subtitles, providerStatuses: nextStatuses }) => {
         if (cancelled) return;
+        setProviderStatuses(nextStatuses ?? []);
         if (streams.length === 0) {
           setDirectStreams([]);
           setDirectSubtitles([]);
@@ -641,6 +679,12 @@ function AnimeVideoPlayerSession({
     isDirectImax,
     idsReady,
     resolverTitle,
+    effectiveEnglishTitle,
+    effectiveRomajiTitle,
+    effectiveNativeTitle,
+    effectiveSynonyms,
+    item?.adult,
+    includeAdultServers,
     malId,
     anilistId,
     tmdbId,
@@ -903,6 +947,7 @@ function AnimeVideoPlayerSession({
               contentFit={contentFitOption.value}
               fitLabel={contentFitOption.label}
               streams={directStreams}
+              providerStatuses={providerStatuses}
               mirrorIndex={directStreamIndex}
               sources={sources}
               activeSourceIndex={activeSourceIndex}
@@ -918,6 +963,20 @@ function AnimeVideoPlayerSession({
                 season,
                 episode: effectiveEpisode,
               }}
+              verificationContext={{
+                displayTitle: resolverTitle || title,
+                englishTitle: effectiveEnglishTitle,
+                romajiTitle: effectiveRomajiTitle,
+                nativeTitle: effectiveNativeTitle,
+                synonyms: effectiveSynonyms,
+                mediaType,
+                season,
+                episode: effectiveEpisode,
+                anilistId,
+                malId,
+                tmdbId: tmdbId ?? (!item?.anilist_id ? contentId : undefined),
+                expectedDurationMin,
+              } satisfies PlaybackVerificationContext}
               onClose={onClose}
               onOpenGrabber={openGrabberSheet}
               onSelectAudio={(id) => selectTrack(id === 'dub' ? 'dub' : 'sub')}
@@ -1089,6 +1148,7 @@ export default function AnimeVideoPlayerModal({
   item,
   tmdbId,
   tmdbMediaType,
+  expectedDurationMin,
 }: AnimeVideoPlayerModalProps) {
   return (
     <Modal
@@ -1118,6 +1178,7 @@ export default function AnimeVideoPlayerModal({
           item={item}
           tmdbId={tmdbId}
           tmdbMediaType={tmdbMediaType}
+          expectedDurationMin={expectedDurationMin}
         />
       )}
     </Modal>

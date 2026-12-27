@@ -365,6 +365,13 @@ async function resolveVidLinkStreams(params: {
         : {}),
     };
 
+    const vidlinkVerification = {
+      matchedBy: 'tmdb_id' as const,
+      idType: 'tmdb' as const,
+      matchedId: String(params.tmdbId),
+      upstreamEpisode: params.mediaType === 'tv' ? Math.max(1, params.episode || 1) : null,
+    };
+
     if (playlist && /^https?:\/\//i.test(playlist)) {
       const isDash = stype === 'dash' || /\.mpd(\?|$)/i.test(playlist);
       seenUrls.add(playlist);
@@ -375,6 +382,7 @@ async function resolveVidLinkStreams(params: {
         provider: 'VidLink',
         server: `VidLink • ${String(payload?.sourceId || 'Auto')}`,
         headers: mergedHeaders,
+        verification: vidlinkVerification,
         _rank: 100,
       });
     }
@@ -413,6 +421,7 @@ async function resolveVidLinkStreams(params: {
           'User-Agent': USER_AGENT,
           ...(entry?.headers && typeof entry.headers === 'object' ? entry.headers : {}),
         },
+        verification: vidlinkVerification,
         _rank: qualityScore[q] ?? 75,
       });
     }
@@ -488,6 +497,12 @@ async function resolveVidRockStreams(params: {
       headers: {
         ...VIDROCK_HEADERS,
         'User-Agent': USER_AGENT,
+      },
+      verification: {
+        matchedBy: 'tmdb_id',
+        idType: 'tmdb',
+        matchedId: String(params.tmdbId),
+        upstreamEpisode: params.mediaType === 'tv' ? Math.max(1, params.episode || 1) : null,
       },
       _rank: 88,
     });
@@ -653,8 +668,18 @@ export async function fetchImaxMediaStreams(params: {
       );
       const payload = await res.json().catch(() => ({}));
       if (res.ok && Array.isArray(payload?.streams) && payload.streams.length > 0) {
+        const defaultVerification = {
+          matchedBy: 'tmdb_id' as const,
+          idType: 'tmdb' as const,
+          matchedId: String(params.tmdbId),
+          upstreamEpisode:
+            params.mediaType === 'tv' ? Math.max(1, params.episode || 1) : null,
+        };
         return {
-          streams: payload.streams,
+          streams: payload.streams.map((s: ImaxDirectStream) => ({
+            ...s,
+            verification: s.verification ?? defaultVerification,
+          })),
           subtitles: Array.isArray(payload.subtitles)
             ? normalizeSubtitleTracks(payload.subtitles)
             : [],

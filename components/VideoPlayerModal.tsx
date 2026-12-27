@@ -1,5 +1,9 @@
 import type { ImaxDirectStream, ImaxSubtitleTrack } from '@/api/anilist';
-import { ContentItem } from '@/api/getProviders';
+import {
+  ContentItem,
+  getMovieDetails,
+  getTVSeriesDetails,
+} from '@/api/getProviders';
 import type { OpenSubtitleResult } from '@/api/openSubtitles';
 import { fetchImaxMediaStreams } from '@/api/vidlink';
 import NetflixNativePlayer, {
@@ -32,6 +36,7 @@ import {
   PlaybackIdentity,
   savePlaybackProgress,
 } from '@/utils/playbackProgress';
+import type { PlaybackVerificationContext } from '@/utils/streamVerification';
 import { parseWebVtt, VttCue } from '@/utils/vttParser';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -71,6 +76,8 @@ interface VideoPlayerModalProps {
   episode?: number;
   title?: string;
   item?: ContentItem;
+  imdbId?: string | null;
+  expectedDurationMin?: number;
 }
 
 type SessionProps = Omit<VideoPlayerModalProps, 'visible'>;
@@ -85,6 +92,8 @@ function VideoPlayerSession({
   episode = 1,
   title = 'Now Playing',
   item,
+  imdbId: imdbIdProp,
+  expectedDurationMin: expectedDurationProp,
 }: SessionProps) {
   const insets = useSafeAreaInsets();
   const { updateWatchProgress } = useLibrary();
@@ -153,6 +162,51 @@ function VideoPlayerSession({
   }, [blockedToast]);
 
   const effectiveEpisode = mediaType === 'movie' ? 1 : Math.max(1, currentEpisode);
+  const [resolvedMeta, setResolvedMeta] = useState<{
+    durationMin?: number;
+    imdbId?: string | null;
+  }>({});
+
+  useEffect(() => {
+    const knownDuration =
+      expectedDurationProp ?? item?.episode_runtime_minutes ?? item?.runtime_minutes;
+    if ((knownDuration && imdbIdProp) || !contentId) return;
+    let cancelled = false;
+    const req =
+      mediaType === 'tv'
+        ? getTVSeriesDetails(contentId).then((d) => ({
+            durationMin: d.episode_run_time?.[0],
+            imdbId: d.imdb_id ?? null,
+          }))
+        : getMovieDetails(contentId).then((d) => ({
+            durationMin: d.runtime,
+            imdbId: d.imdb_id ?? null,
+          }));
+
+    req
+      .then((res) => {
+        if (!cancelled) setResolvedMeta(res);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    contentId,
+    mediaType,
+    expectedDurationProp,
+    imdbIdProp,
+    item?.episode_runtime_minutes,
+    item?.runtime_minutes,
+  ]);
+
+  const effectiveExpectedDuration =
+    expectedDurationProp ??
+    item?.episode_runtime_minutes ??
+    item?.runtime_minutes ??
+    resolvedMeta.durationMin;
+  const effectiveImdbId = imdbIdProp ?? resolvedMeta.imdbId ?? null;
 
   const sources = useMemo(
     () => getMediaPlayerSources(mediaType, contentId, season, effectiveEpisode),
@@ -463,6 +517,7 @@ function VideoPlayerSession({
     fetchImaxMediaStreams({
       mediaType,
       tmdbId: contentId,
+      imdbId: effectiveImdbId,
       season,
       episode: effectiveEpisode,
     })
@@ -525,6 +580,7 @@ function VideoPlayerSession({
     isDirectImax,
     contentId,
     mediaType,
+    effectiveImdbId,
     season,
     effectiveEpisode,
     directRefreshNonce,
@@ -777,9 +833,22 @@ function VideoPlayerSession({
                 title: item?.name || item?.title || title,
                 mediaType,
                 tmdbId: contentId,
+                imdbId: effectiveImdbId,
                 season,
                 episode: effectiveEpisode,
               }}
+              verificationContext={{
+                displayTitle: item?.name || item?.title || title,
+                englishTitle: item?.english_title ?? item?.title ?? item?.name,
+                nativeTitle: item?.native_title,
+                synonyms: item?.title_synonyms,
+                mediaType,
+                season,
+                episode: effectiveEpisode,
+                tmdbId: contentId,
+                imdbId: effectiveImdbId,
+                expectedDurationMin: effectiveExpectedDuration,
+              } satisfies PlaybackVerificationContext}
               onClose={onClose}
               onOpenGrabber={openGrabberSheet}
               onSelectAudio={() => {}}
@@ -941,6 +1010,8 @@ export default function VideoPlayerModal({
   episode = 1,
   title = 'Now Playing',
   item,
+  imdbId,
+  expectedDurationMin,
 }: VideoPlayerModalProps) {
   return (
     <Modal
@@ -968,6 +1039,8 @@ export default function VideoPlayerModal({
           episode={episode}
           title={title}
           item={item}
+          imdbId={imdbId}
+          expectedDurationMin={expectedDurationMin}
         />
       )}
     </Modal>
