@@ -34,7 +34,7 @@ export const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p';
 
 export const getImageUrl = (
   path?: string | null,
-  size: 'w200' | 'w300' | 'w342' | 'w500' | 'w780' | 'original' = 'w342'
+  size: 'w185' | 'w200' | 'w300' | 'w342' | 'w500' | 'w780' | 'original' = 'w342'
 ): string | undefined => {
   if (!path) return undefined;
   if (/^https?:\/\//i.test(path)) return path;
@@ -58,6 +58,7 @@ export interface ContentItem {
   title: string;
   overview: string;
   poster_path: string;
+  thumb_path?: string | null;
   backdrop_path?: string | null;
   release_date?: string;
   vote_average: number;

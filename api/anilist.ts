@@ -160,6 +160,7 @@ function mapAniListMediaToContent(m: any): ContentItem {
     name: title,
     overview: stripAniListHtml(m.description),
     poster_path: m.coverImage?.extraLarge || m.coverImage?.large || '',
+    thumb_path: m.coverImage?.large || m.coverImage?.extraLarge || '',
     backdrop_path: m.bannerImage || m.coverImage?.extraLarge || null,
     release_date: isMovie ? date : undefined,
     first_air_date: !isMovie ? date : undefined,

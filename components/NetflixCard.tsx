@@ -33,7 +33,7 @@ export const PosterCard = React.memo(function PosterCard({
   inMyList = false,
   onToggleMyList,
 }: PosterCardProps) {
-  const posterUri = getImageUrl(item.poster_path, 'w342');
+  const posterUri = getImageUrl(item.thumb_path || item.poster_path, 'w185');
   const title = item.media_type === 'movie' ? item.title : item.name || item.title;
 
   return (
@@ -47,9 +47,10 @@ export const PosterCard = React.memo(function PosterCard({
         {posterUri ? (
           <Image
             source={{ uri: posterUri }}
+            recyclingKey={posterUri}
             style={styles.posterImage}
             contentFit="cover"
-            transition={120}
+            transition={60}
             cachePolicy="memory-disk"
           />
         ) : (
@@ -104,7 +105,7 @@ export const Top10Card = React.memo(function Top10Card({
   inMyList = false,
   onToggleMyList,
 }: Top10CardProps) {
-  const posterUri = getImageUrl(item.poster_path, 'w342');
+  const posterUri = getImageUrl(item.thumb_path || item.poster_path, 'w185');
   const title = item.media_type === 'movie' ? item.title : item.name || item.title;
   const isTen = rank >= 10;
 
@@ -137,9 +138,10 @@ export const Top10Card = React.memo(function Top10Card({
           {posterUri ? (
             <Image
               source={{ uri: posterUri }}
+              recyclingKey={posterUri}
               style={styles.top10Poster}
               contentFit="cover"
-              transition={120}
+              transition={60}
               cachePolicy="memory-disk"
             />
           ) : (
@@ -189,7 +191,7 @@ export const ContinueWatchingCard = React.memo(function ContinueWatchingCard({
   onRemove,
 }: ContinueWatchingCardProps) {
   const { item, season, episode, progress } = entry;
-  const posterUri = getImageUrl(item.poster_path, 'w342');
+  const posterUri = getImageUrl(item.thumb_path || item.poster_path, 'w185');
   const title = item.media_type === 'movie' ? item.title : item.name || item.title;
 
   return (
@@ -201,9 +203,11 @@ export const ContinueWatchingCard = React.memo(function ContinueWatchingCard({
         {posterUri ? (
           <Image
             source={{ uri: posterUri }}
+            recyclingKey={posterUri}
             style={styles.cwPoster}
             contentFit="cover"
-            transition={120}
+            priority="high"
+            transition={60}
             cachePolicy="memory-disk"
           />
         ) : (

@@ -403,7 +403,7 @@ export default function Index() {
   // Active category query when user picks a specific category from Categories modal
   const activeGenreId = selectedCategory.genreId ?? 0;
   const categorySportsQuery = useSportsContent(!!selectedCategory.isSports);
-  const categoryAnimeQuery = usePopularAnime();
+  const categoryAnimeQuery = usePopularAnime(1, !!selectedCategory.isAnime);
   const categoryGenreQuery = useContentByGenre(
     activeGenreId,
     mediaFilter,

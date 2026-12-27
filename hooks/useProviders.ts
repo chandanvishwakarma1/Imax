@@ -304,11 +304,12 @@ export function useNewAnimeReleases(page = 1) {
   });
 }
 
-export function usePopularAnime(page = 1) {
+export function usePopularAnime(page = 1, enabled = true) {
   return useQuery<ContentItem[]>({
     queryKey: [...contentKeys.all, 'anime', 'popular', page],
     queryFn: () => getPopularAnime(page),
     staleTime: THIRTY_MIN,
+    enabled,
   });
 }
 

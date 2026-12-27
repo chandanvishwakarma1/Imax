@@ -41,7 +41,7 @@ export default React.memo(function HeroBanner({
   if (!item) return null;
 
   const title = item.media_type === 'movie' ? item.title : item.name || item.title;
-  const posterUrl = getImageUrl(item.poster_path, 'w780');
+  const posterUrl = getImageUrl(item.poster_path, 'w500');
   const genres = getGenreTags(item.genre_ids, 3);
   const inList = isInMyList(item.id, item.media_type);
 
@@ -60,10 +60,11 @@ export default React.memo(function HeroBanner({
         {posterUrl ? (
           <Image
             source={{ uri: posterUrl }}
+            recyclingKey={posterUrl}
             style={styles.poster}
             contentFit="cover"
             priority="high"
-            transition={200}
+            transition={80}
             cachePolicy="memory-disk"
           />
         ) : (

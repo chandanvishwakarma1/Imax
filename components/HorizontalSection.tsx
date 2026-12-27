@@ -1,7 +1,8 @@
-import { ContentItem } from '@/api/getProviders';
+import { ContentItem, getImageUrl } from '@/api/getProviders';
 import { useLibrary } from '@/hooks/useLibrary';
+import { Image } from 'expo-image';
 import { ChevronRight } from 'lucide-react-native';
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   POSTER_GAP,
@@ -38,6 +39,17 @@ export const HorizontalSection = React.memo(function HorizontalSection({
 }: HorizontalSectionProps) {
   const { isInMyList, toggleMyList } = useLibrary();
   const itemStride = (showNumbers ? TOP10_ITEM_WIDTH : POSTER_WIDTH) + POSTER_GAP;
+
+  useEffect(() => {
+    if (!data || data.length === 0) return;
+    const urls = data
+      .slice(0, 5)
+      .map((item) => getImageUrl(item.thumb_path || item.poster_path, 'w185'))
+      .filter((u): u is string => Boolean(u));
+    if (urls.length > 0) {
+      Image.prefetch(urls, 'memory-disk').catch(() => {});
+    }
+  }, [data]);
 
   const getItemLayout = useCallback(
     (_: ArrayLike<ContentItem> | null | undefined, index: number) => ({
