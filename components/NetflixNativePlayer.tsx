@@ -4,7 +4,6 @@ import {
   OpenSubtitlesSearchParams,
   searchOpenSubtitles,
 } from '@/api/openSubtitles';
-import type { SkipSegment } from '@/api/skipSegments';
 import type { ResolvedAnimeSource } from '@/constants/videoSources';
 import {
   DEFAULT_SUBTITLE_APPEARANCE,
@@ -45,7 +44,7 @@ import {
   Unlock,
   X,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -112,7 +111,6 @@ export interface NetflixNativePlayerProps {
   sources: ResolvedAnimeSource[];
   activeSourceIndex: number;
   grabbedCount: number;
-  skipSegments?: SkipSegment[];
   openSubtitlesContext?: OpenSubtitlesSearchParams;
   initialPositionSec?: number;
   onSaveProgress?: (
@@ -155,7 +153,6 @@ export default function NetflixNativePlayer({
   sources,
   activeSourceIndex,
   grabbedCount,
-  skipSegments = [],
   openSubtitlesContext,
   initialPositionSec = 0,
   onSaveProgress,
@@ -181,7 +178,6 @@ export default function NetflixNativePlayer({
   const [isPlaying, setIsPlaying] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [seekBarWidth, setSeekBarWidth] = useState(1);
   const [scrubFraction, setScrubFraction] = useState<number | null>(null);
   const [seekFlash, setSeekFlash] = useState<{
     side: 'left' | 'right';
@@ -218,6 +214,13 @@ export default function NetflixNativePlayer({
   const onSaveProgressRef = useRef(onSaveProgress);
   const isHolding2xRef = useRef(false);
   const playbackSpeedRef = useRef(playbackSpeed);
+  const seekTrackRef = useRef<ComponentRef<typeof View>>(null);
+  const seekMetricsRef = useRef<{ pageX: number; width: number }>({
+    pageX: 0,
+    width: 1,
+  });
+  const scrubFractionRef = useRef<number | null>(null);
+  const seekGuardRef = useRef<{ targetSec: number; until: number } | null>(null);
 
   useEffect(() => {
     onSaveProgressRef.current = onSaveProgress;
@@ -444,6 +447,15 @@ export default function NetflixNativePlayer({
         typeof player.duration === 'number' && player.duration > 0
           ? player.duration
           : latestPosRef.current.duration;
+      const guard = seekGuardRef.current;
+      if (guard) {
+        if (Date.now() < guard.until) {
+          if (Math.abs(payload.currentTime - guard.targetSec) > 4) {
+            return;
+          }
+        }
+        seekGuardRef.current = null;
+      }
       setCurrentTime(payload.currentTime);
       if (dur > 0) {
         setDuration(dur);
@@ -497,8 +509,27 @@ export default function NetflixNativePlayer({
     };
   }, [player, onReady, onLoading, onStreamError]);
 
+  const seekToAbsolute = (rawTargetSec: number) => {
+    const dur =
+      latestPosRef.current.duration > 0 ? latestPosRef.current.duration : duration;
+    const targetSec = Math.max(
+      0,
+      dur > 0 ? Math.min(dur - 0.5, rawTargetSec) : rawTargetSec
+    );
+    seekGuardRef.current = { targetSec, until: Date.now() + 2600 };
+    Reflect.set(player, 'currentTime', targetSec);
+    setCurrentTime(targetSec);
+    latestPosRef.current.currentTime = targetSec;
+    return targetSec;
+  };
+
   const seekBy = (delta: number, flashSide?: 'left' | 'right') => {
-    player.seekBy(delta);
+    const guard = seekGuardRef.current;
+    const baseSec =
+      guard && Date.now() < guard.until
+        ? guard.targetSec
+        : latestPosRef.current.currentTime;
+    seekToAbsolute(baseSec + delta);
     if (flashSide) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       setSeekFlash({
@@ -563,33 +594,52 @@ export default function NetflixNativePlayer({
     }, 240);
   };
 
-  const clampFraction = (locationX: number) =>
-    Math.max(0, Math.min(1, locationX / Math.max(1, seekBarWidth)));
+  const measureSeekTrack = () => {
+    seekTrackRef.current?.measureInWindow((x, _y, width) => {
+      if (Number.isFinite(width) && width > 0) {
+        seekMetricsRef.current = { pageX: x, width };
+      }
+    });
+  };
 
-  const handleScrubStart = (locationX: number) => {
+  const clampPageX = (pageX?: number, fallbackLocationX?: number) => {
+    const { pageX: trackX, width } = seekMetricsRef.current;
+    if (width > 1 && typeof pageX === 'number' && Number.isFinite(pageX)) {
+      return Math.max(0, Math.min(1, (pageX - trackX) / width));
+    }
+    const loc = typeof fallbackLocationX === 'number' ? fallbackLocationX : 0;
+    return Math.max(0, Math.min(1, loc / Math.max(1, width)));
+  };
+
+  const handleScrubStart = (pageX?: number, locationX?: number) => {
+    measureSeekTrack();
     wasPlayingBeforeScrubRef.current = isPlaying;
     if (isPlaying) player.pause();
-    setScrubFraction(clampFraction(locationX));
+    const frac = clampPageX(pageX, locationX);
+    scrubFractionRef.current = frac;
+    setScrubFraction(frac);
   };
 
-  const handleScrubMove = (locationX: number) => {
-    setScrubFraction(clampFraction(locationX));
+  const handleScrubMove = (pageX?: number, locationX?: number) => {
+    const frac = clampPageX(pageX, locationX);
+    scrubFractionRef.current = frac;
+    setScrubFraction(frac);
   };
 
-  const handleScrubEnd = (locationX: number) => {
-    const frac = clampFraction(locationX);
-    if (duration > 0) {
-      const targetSec = frac * duration;
-      player.seekBy(targetSec - currentTime);
-      setCurrentTime(targetSec);
-      latestPosRef.current = { currentTime: targetSec, duration };
+  const handleScrubEnd = (pageX?: number, locationX?: number) => {
+    const frac = scrubFractionRef.current ?? clampPageX(pageX, locationX);
+    const dur =
+      latestPosRef.current.duration > 0 ? latestPosRef.current.duration : duration;
+    if (dur > 0) {
+      const targetSec = seekToAbsolute(frac * dur);
       if (hasBecomeReadyRef.current && didInitialSeekRef.current) {
-        onSaveProgressRef.current?.(targetSec, duration, {
+        onSaveProgressRef.current?.(targetSec, dur, {
           flush: true,
           forceReset: targetSec < 5,
         });
       }
     }
+    scrubFractionRef.current = null;
     setScrubFraction(null);
     if (wasPlayingBeforeScrubRef.current) {
       player.play();
@@ -611,26 +661,6 @@ export default function NetflixNativePlayer({
   const rightPad = Math.max(insets.right, 16);
   const episodeWindowStart = Math.max(1, currentEpisode - 5);
   const episodeNumbers = Array.from({ length: 18 }, (_, i) => episodeWindowStart + i);
-
-  const activeSkip =
-    skipSegments.find(
-      (seg) => displayTime >= seg.startSec && displayTime < seg.endSec - 1
-    ) ?? null;
-
-  const handleSkipSegment = () => {
-    if (!activeSkip) return;
-    Haptics.selectionAsync().catch(() => {});
-    const targetSec = Math.max(
-      0,
-      duration > 0 ? Math.min(duration - 1, activeSkip.endSec) : activeSkip.endSec
-    );
-    player.seekBy(targetSec - currentTime);
-    setCurrentTime(targetSec);
-    setScrubFraction(null);
-    if (controlsVisible) {
-      setControlsVisible(true);
-    }
-  };
 
   return (
     <View style={styles.nativeWrap}>
@@ -860,17 +890,26 @@ export default function NetflixNativePlayer({
             <View style={styles.seekRow}>
               <Text style={styles.timeText}>{formatClock(displayTime)}</Text>
               <View
+                ref={seekTrackRef}
                 style={styles.seekTrackWrap}
-                onLayout={(e) => setSeekBarWidth(e.nativeEvent.layout.width)}
+                onLayout={measureSeekTrack}
                 onStartShouldSetResponder={() => true}
                 onMoveShouldSetResponder={() => true}
-                onResponderGrant={(e) => handleScrubStart(e.nativeEvent.locationX)}
-                onResponderMove={(e) => handleScrubMove(e.nativeEvent.locationX)}
-                onResponderRelease={(e) => handleScrubEnd(e.nativeEvent.locationX)}
-                onResponderTerminate={(e) => handleScrubEnd(e.nativeEvent.locationX)}
+                onResponderTerminationRequest={() => false}
+                onResponderGrant={(e) =>
+                  handleScrubStart(e.nativeEvent.pageX, e.nativeEvent.locationX)
+                }
+                onResponderMove={(e) =>
+                  handleScrubMove(e.nativeEvent.pageX, e.nativeEvent.locationX)
+                }
+                onResponderRelease={(e) =>
+                  handleScrubEnd(e.nativeEvent.pageX, e.nativeEvent.locationX)
+                }
+                onResponderTerminate={() => handleScrubEnd()}
               >
                 {scrubFraction !== null && duration > 0 && (
                   <View
+                    pointerEvents="none"
                     style={[
                       styles.scrubPreviewPill,
                       { left: `${Math.min(88, Math.max(2, progressPct - 6))}%` },
@@ -881,10 +920,11 @@ export default function NetflixNativePlayer({
                     </Text>
                   </View>
                 )}
-                <View style={styles.seekTrackBg}>
+                <View pointerEvents="none" style={styles.seekTrackBg}>
                   <View style={[styles.seekTrackFill, { width: `${progressPct}%` }]} />
                 </View>
                 <View
+                  pointerEvents="none"
                   style={[
                     styles.seekThumb,
                     scrubFraction !== null && styles.seekThumbActive,
@@ -977,22 +1017,6 @@ export default function NetflixNativePlayer({
             </View>
           </LinearGradient>
         </View>
-      )}
-
-      {activeSkip && !isLocked && activeSheet === 'none' && (
-        <Pressable
-          onPress={handleSkipSegment}
-          hitSlop={8}
-          style={[
-            styles.skipFloatingBtn,
-            {
-              right: rightPad,
-              bottom: Math.max(insets.bottom, 10) + (showHud ? 80 : 14),
-            },
-          ]}
-        >
-          <Text style={styles.skipIntroText}>{activeSkip.label}</Text>
-        </Pressable>
       )}
 
       {activeSheet === 'audioSubs' && (
@@ -1118,11 +1142,23 @@ export default function NetflixNativePlayer({
           style={styles.sheetBackdrop}
           onPress={() => setActiveSheet('none')}
         >
-          <Pressable style={styles.subCustomizeCard} onPress={(e) => e.stopPropagation()}>
+          <View
+            style={styles.subCustomizeCard}
+            onStartShouldSetResponder={() => true}
+          >
             <View style={styles.sheetHeaderRow}>
-              <Text style={[styles.sheetHeading, { marginBottom: 0 }]}>
-                Customize Subtitles
-              </Text>
+              <View style={styles.subHeaderLeft}>
+                <Pressable
+                  onPress={() => setActiveSheet('audioSubs')}
+                  hitSlop={8}
+                  style={styles.subBackBtn}
+                >
+                  <ArrowLeft size={18} color="#FFFFFF" />
+                </Pressable>
+                <Text style={[styles.sheetHeading, { marginBottom: 0 }]}>
+                  Customize Subtitles
+                </Text>
+              </View>
               <View style={styles.subCustomizeHeaderRight}>
                 <Pressable
                   onPress={() => {
@@ -1133,8 +1169,11 @@ export default function NetflixNativePlayer({
                 >
                   <Text style={styles.subResetBtnText}>Reset</Text>
                 </Pressable>
-                <Pressable onPress={() => setActiveSheet('audioSubs')} hitSlop={8}>
-                  <X size={18} color="#A3A3A3" />
+                <Pressable
+                  onPress={() => setActiveSheet('none')}
+                  style={styles.subDoneBtn}
+                >
+                  <Text style={styles.subDoneBtnText}>Done</Text>
                 </Pressable>
               </View>
             </View>
@@ -1145,14 +1184,16 @@ export default function NetflixNativePlayer({
                   styles.subPreviewSample,
                   { color: subPrefs.color, fontSize: subPrefs.fontSize },
                 ]}
+                numberOfLines={1}
               >
-                Sample subtitle text ({subPrefs.fontSize}px)
+                Sample subtitle text ({subPrefs.fontSize}px • {subPrefs.position})
               </Text>
             </View>
 
             <ScrollView
               style={styles.subCustomizeScroll}
               contentContainerStyle={styles.subCustomizeContent}
+              showsVerticalScrollIndicator={false}
             >
               <View style={styles.subSettingRow}>
                 <Text style={styles.subSettingLabel}>Color</Text>
@@ -1262,7 +1303,7 @@ export default function NetflixNativePlayer({
                 </View>
               </View>
             </ScrollView>
-          </Pressable>
+          </View>
         </Pressable>
       )}
 
@@ -1271,12 +1312,24 @@ export default function NetflixNativePlayer({
           style={styles.sheetBackdrop}
           onPress={() => setActiveSheet('none')}
         >
-          <Pressable style={styles.openSubsSheet} onPress={(e) => e.stopPropagation()}>
+          <View
+            style={styles.openSubsSheet}
+            onStartShouldSetResponder={() => true}
+          >
             <View style={styles.sheetHeaderRow}>
-              <Text style={[styles.sheetHeading, { marginBottom: 0 }]}>
-                OpenSubtitles ({filteredOsResults.length})
-              </Text>
-              <Pressable onPress={() => setActiveSheet('audioSubs')} hitSlop={8}>
+              <View style={styles.subHeaderLeft}>
+                <Pressable
+                  onPress={() => setActiveSheet('audioSubs')}
+                  hitSlop={8}
+                  style={styles.subBackBtn}
+                >
+                  <ArrowLeft size={18} color="#FFFFFF" />
+                </Pressable>
+                <Text style={[styles.sheetHeading, { marginBottom: 0 }]}>
+                  OpenSubtitles ({filteredOsResults.length})
+                </Text>
+              </View>
+              <Pressable onPress={() => setActiveSheet('none')} hitSlop={8}>
                 <X size={18} color="#A3A3A3" />
               </Pressable>
             </View>
@@ -1369,7 +1422,7 @@ export default function NetflixNativePlayer({
                 })}
               </ScrollView>
             )}
-          </Pressable>
+          </View>
         </Pressable>
       )}
 
@@ -1696,20 +1749,6 @@ const styles = StyleSheet.create({
   hudBottomGradient: {
     paddingTop: 28,
     gap: 8,
-  },
-  skipFloatingBtn: {
-    position: 'absolute',
-    zIndex: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 4,
-    elevation: 4,
-  },
-  skipIntroText: {
-    color: '#000000',
-    fontSize: 12,
-    fontWeight: '800',
   },
   seekRow: {
     flexDirection: 'row',
@@ -2043,23 +2082,31 @@ const styles = StyleSheet.create({
   },
   subCustomizeCard: {
     width: '92%',
-    maxWidth: 620,
-    maxHeight: '90%',
+    maxWidth: 640,
+    maxHeight: '92%',
     backgroundColor: '#141414',
     borderRadius: 12,
-    padding: 16,
+    padding: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#333333',
-    gap: 10,
+    gap: 8,
+  },
+  subHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  subBackBtn: {
+    padding: 2,
   },
   subCustomizeHeaderRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 8,
   },
   subResetBtn: {
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 12,
     backgroundColor: '#262626',
   },
@@ -2068,10 +2115,21 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  subDoneBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: '#E50914',
+  },
+  subDoneBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
   subPreviewBanner: {
     backgroundColor: '#000000',
     borderRadius: 8,
-    paddingVertical: 10,
+    paddingVertical: 6,
     paddingHorizontal: 12,
     alignItems: 'center',
     borderWidth: StyleSheet.hairlineWidth,
@@ -2082,11 +2140,11 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   subCustomizeScroll: {
-    maxHeight: 205,
+    flexShrink: 1,
   },
   subCustomizeContent: {
-    gap: 12,
-    paddingBottom: 4,
+    gap: 9,
+    paddingBottom: 2,
   },
   subSettingRow: {
     gap: 6,
@@ -2166,13 +2224,13 @@ const styles = StyleSheet.create({
   openSubsSheet: {
     width: '94%',
     maxWidth: 660,
-    maxHeight: '90%',
+    maxHeight: '92%',
     backgroundColor: '#141414',
     borderRadius: 12,
-    padding: 16,
+    padding: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#333333',
-    gap: 10,
+    gap: 8,
   },
   osSearchBar: {
     flexDirection: 'row',
@@ -2205,15 +2263,18 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   osLangFilterScroll: {
-    maxHeight: 32,
+    flexGrow: 0,
+    flexShrink: 0,
+    minHeight: 34,
   },
   osLangFilterRow: {
     gap: 6,
     alignItems: 'center',
+    paddingVertical: 2,
   },
   osLangChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 14,
     backgroundColor: '#242424',
   },
@@ -2224,12 +2285,13 @@ const styles = StyleSheet.create({
     color: '#D4D4D4',
     fontSize: 11,
     fontWeight: '600',
+    lineHeight: 14,
   },
   osLangChipTextActive: {
     color: '#FFFFFF',
   },
   osCenterState: {
-    paddingVertical: 28,
+    paddingVertical: 24,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
@@ -2240,7 +2302,8 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   osResultList: {
-    maxHeight: 195,
+    flexShrink: 1,
+    maxHeight: 210,
   },
   osResultRow: {
     flexDirection: 'row',

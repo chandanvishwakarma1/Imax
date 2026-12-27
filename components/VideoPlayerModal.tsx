@@ -1,7 +1,6 @@
 import type { ImaxDirectStream, ImaxSubtitleTrack } from '@/api/anilist';
 import { ContentItem } from '@/api/getProviders';
 import type { OpenSubtitleResult } from '@/api/openSubtitles';
-import { fetchSkipSegments, SkipSegment } from '@/api/skipSegments';
 import { fetchImaxMediaStreams } from '@/api/vidlink';
 import NetflixNativePlayer, {
   NETFLIX_FIT_OPTIONS,
@@ -116,7 +115,6 @@ function VideoPlayerSession({
   const [directStreamIndex, setDirectStreamIndex] = useState(0);
   const [directError, setDirectError] = useState<string | null>(null);
   const [directRefreshNonce, setDirectRefreshNonce] = useState(0);
-  const [skipSegments, setSkipSegments] = useState<SkipSegment[]>([]);
 
   const webViewRef = useRef<WebView<object>>(null);
   const redirectBlockerEnabledRef = useRef(true);
@@ -534,32 +532,6 @@ function VideoPlayerSession({
   ]);
 
   useEffect(() => {
-    if (!isDirectImax || !contentId) return;
-    let cancelled = false;
-
-    fetchSkipSegments({
-      mediaType,
-      tmdbId: contentId,
-      season,
-      episode: effectiveEpisode,
-    })
-      .then((segments) => {
-        if (!cancelled) {
-          setSkipSegments(segments);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSkipSegments([]);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isDirectImax, contentId, mediaType, season, effectiveEpisode]);
-
-  useEffect(() => {
     if (!activeSubtitleTrack?.url) return;
     let cancelled = false;
     fetch(activeSubtitleTrack.url, {
@@ -591,7 +563,6 @@ function VideoPlayerSession({
     setDirectStreamIndex(0);
     setIsLoading(true);
     setGrabbedStreams([]);
-    setSkipSegments([]);
   };
 
   const handleSelectSubtitle = (idx: number | null) => {
@@ -800,7 +771,6 @@ function VideoPlayerSession({
               sources={sources}
               activeSourceIndex={activeSourceIndex}
               grabbedCount={grabbedStreams.length}
-              skipSegments={skipSegments}
               initialPositionSec={initialResumeSec}
               onSaveProgress={handleSaveProgress}
               openSubtitlesContext={{

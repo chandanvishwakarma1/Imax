@@ -7,7 +7,6 @@ import {
 } from '@/api/anilist';
 import { ContentItem } from '@/api/getProviders';
 import type { OpenSubtitleResult } from '@/api/openSubtitles';
-import { fetchSkipSegments, SkipSegment } from '@/api/skipSegments';
 import NetflixNativePlayer, {
   NETFLIX_FIT_OPTIONS,
 } from '@/components/NetflixNativePlayer';
@@ -247,7 +246,6 @@ function AnimeVideoPlayerSession({
   const [directStreamIndex, setDirectStreamIndex] = useState(0);
   const [directError, setDirectError] = useState<string | null>(null);
   const [directRefreshNonce, setDirectRefreshNonce] = useState(0);
-  const [skipSegments, setSkipSegments] = useState<SkipSegment[]>([]);
 
   const activeDirectStream = directStreams[directStreamIndex] ?? null;
   const activeSubtitleTrack = directSubtitles[subtitleIndex] ?? null;
@@ -653,45 +651,6 @@ function AnimeVideoPlayerSession({
   ]);
 
   useEffect(() => {
-    if (!isDirectImax || !idsReady) return;
-    const resolvedTmdbId = tmdbId ?? (!item?.anilist_id ? contentId : undefined);
-    if (!malId && !resolvedTmdbId) return;
-    let cancelled = false;
-
-    fetchSkipSegments({
-      mediaType,
-      malId,
-      tmdbId: resolvedTmdbId,
-      season,
-      episode: effectiveEpisode,
-    })
-      .then((segments) => {
-        if (!cancelled) {
-          setSkipSegments(segments);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSkipSegments([]);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    isDirectImax,
-    idsReady,
-    mediaType,
-    malId,
-    tmdbId,
-    item?.anilist_id,
-    contentId,
-    season,
-    effectiveEpisode,
-  ]);
-
-  useEffect(() => {
     if (!activeSubtitleTrack?.url) return;
     let cancelled = false;
     fetch(activeSubtitleTrack.url, {
@@ -723,7 +682,6 @@ function AnimeVideoPlayerSession({
     setDirectStreamIndex(0);
     setIsLoading(true);
     setGrabbedStreams([]);
-    setSkipSegments([]);
   };
 
   const handleSelectSubtitle = (idx: number | null) => {
@@ -949,7 +907,6 @@ function AnimeVideoPlayerSession({
               sources={sources}
               activeSourceIndex={activeSourceIndex}
               grabbedCount={grabbedStreams.length}
-              skipSegments={skipSegments}
               initialPositionSec={initialResumeSec}
               onSaveProgress={handleSaveProgress}
               openSubtitlesContext={{
