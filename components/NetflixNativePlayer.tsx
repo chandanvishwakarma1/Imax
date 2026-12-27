@@ -1,10 +1,18 @@
-import type { ImaxDirectStream, ImaxSubtitleTrack } from '@/api/anilist';
+import type {
+  ImaxDirectStream,
+  ImaxProviderStatus,
+  ImaxSubtitleTrack,
+} from '@/api/anilist';
 import {
   OpenSubtitleResult,
   OpenSubtitlesSearchParams,
   searchOpenSubtitles,
 } from '@/api/openSubtitles';
 import type { ResolvedAnimeSource } from '@/constants/videoSources';
+import {
+  evaluateStreamVerification,
+  PlaybackVerificationContext,
+} from '@/utils/streamVerification';
 import {
   DEFAULT_SUBTITLE_APPEARANCE,
   loadSubtitleAppearance,
@@ -19,8 +27,9 @@ import {
 import { findActiveCueText, VttCue } from '@/utils/vttParser';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useVideoPlayer, VideoView } from 'expo-video';
+import { useVideoPlayer, VideoView, type VideoTrack } from 'expo-video';
 import {
+  AlertCircle,
   ArrowLeft,
   Check,
   Download,
@@ -31,6 +40,7 @@ import {
   Lock,
   Maximize2,
   Minus,
+  Monitor,
   Pause,
   Play,
   Plus,
@@ -38,6 +48,8 @@ import {
   RotateCw,
   Search,
   Server,
+  ShieldAlert,
+  ShieldCheck,
   SkipForward,
   SlidersHorizontal,
   Subtitles,
@@ -53,6 +65,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -71,8 +84,87 @@ type ActiveSheet =
   | 'subCustomize'
   | 'openSubtitles'
   | 'speed'
+  | 'quality'
   | 'episodes'
-  | 'servers';
+  | 'servers'
+  | 'verification';
+
+function formatVideoTrackLabel(track: VideoTrack | null | undefined): string | null {
+  if (!track?.size?.height || track.size.height <= 0) return null;
+  return `${track.size.height}p`;
+}
+
+function formatBitrateMbps(track: VideoTrack | null | undefined): string | null {
+  const bps = track?.averageBitrate ?? track?.peakBitrate ?? track?.bitrate;
+  if (!bps || !Number.isFinite(bps) || bps <= 0) return null;
+  return `${(bps / 1_000_000).toFixed(1)} Mbps`;
+}
+
+interface ParsedPlaylistQualities {
+  labels: string[];
+  isSingleVariant: boolean;
+}
+
+function estimateQualityFromBandwidth(bps: number): { heightKey: number; label: string } | null {
+  if (!Number.isFinite(bps) || bps <= 0) return null;
+  if (bps >= 3_500_000) return { heightKey: 1080, label: '~1080p' };
+  if (bps >= 1_500_000) return { heightKey: 720, label: '~720p' };
+  if (bps >= 700_000) return { heightKey: 480, label: '~480p' };
+  return { heightKey: 360, label: '~360p' };
+}
+
+function parseHlsPlaylistQualities(m3u8Text: string): ParsedPlaylistQualities {
+  const byHeight = new Map<number, string>();
+  const lines = m3u8Text.split(/\r?\n/);
+  let hasStreamInf = false;
+
+  for (const line of lines) {
+    if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
+    hasStreamInf = true;
+    const resMatch = /RESOLUTION=\d+x(\d+)/i.exec(line);
+    if (resMatch) {
+      const h = Number(resMatch[1]);
+      if (Number.isFinite(h) && h > 0) {
+        byHeight.set(h, `${h}p`);
+        continue;
+      }
+    }
+    const bwMatch = /(?:AVERAGE-BANDWIDTH|BANDWIDTH)=(\d+)/i.exec(line);
+    if (bwMatch) {
+      const est = estimateQualityFromBandwidth(Number(bwMatch[1]));
+      if (est && !byHeight.has(est.heightKey)) {
+        byHeight.set(est.heightKey, est.label);
+      }
+    }
+  }
+
+  const labels = Array.from(byHeight.entries())
+    .sort((a, b) => b[0] - a[0])
+    .map(([, label]) => label);
+
+  return {
+    labels,
+    isSingleVariant: !hasStreamInf || labels.length <= 1,
+  };
+}
+
+function extractVideoTrackLabels(
+  tracks: VideoTrack[],
+  active: VideoTrack | null
+): string[] {
+  const heights = new Set<number>();
+  for (const t of tracks) {
+    if (typeof t.size?.height === 'number' && t.size.height > 0) {
+      heights.add(t.size.height);
+    }
+  }
+  if (typeof active?.size?.height === 'number' && active.size.height > 0) {
+    heights.add(active.size.height);
+  }
+  return Array.from(heights)
+    .sort((a, b) => b - a)
+    .map((h) => `${h}p`);
+}
 
 function formatClock(totalSeconds: number): string {
   if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return '0:00';
@@ -107,11 +199,13 @@ export interface NetflixNativePlayerProps {
   contentFit: VideoFitMode;
   fitLabel: string;
   streams: ImaxDirectStream[];
+  providerStatuses?: ImaxProviderStatus[];
   mirrorIndex: number;
   sources: ResolvedAnimeSource[];
   activeSourceIndex: number;
   grabbedCount: number;
   openSubtitlesContext?: OpenSubtitlesSearchParams;
+  verificationContext?: PlaybackVerificationContext;
   initialPositionSec?: number;
   onSaveProgress?: (
     positionSec: number,
@@ -149,11 +243,13 @@ export default function NetflixNativePlayer({
   contentFit,
   fitLabel,
   streams,
+  providerStatuses = [],
   mirrorIndex,
   sources,
   activeSourceIndex,
   grabbedCount,
   openSubtitlesContext,
+  verificationContext,
   initialPositionSec = 0,
   onSaveProgress,
   onClose,
@@ -171,6 +267,8 @@ export default function NetflixNativePlayer({
   onStreamError,
 }: NetflixNativePlayerProps) {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const maxVerifyScrollHeight = Math.max(160, Math.round(windowHeight * 0.72));
   const [controlsVisible, setControlsVisible] = useState(true);
   const [isLocked, setIsLocked] = useState(false);
   const [unlockNoticeVisible, setUnlockNoticeVisible] = useState(false);
@@ -197,6 +295,26 @@ export default function NetflixNativePlayer({
   const [osLoading, setOsLoading] = useState(false);
   const [osError, setOsError] = useState<string | null>(null);
   const [osLangFilter, setOsLangFilter] = useState<string>('All');
+  const [maxQualityHeight, setMaxQualityHeight] = useState<number | null>(null);
+  const [videoTrackState, setVideoTrackState] = useState<{
+    streamUrl: string;
+    tracks: VideoTrack[];
+    active: VideoTrack | null;
+  }>({ streamUrl: stream.url, tracks: [], active: null });
+  const [qualitySheetTab, setQualitySheetTab] = useState<'current' | 'servers'>('current');
+  const [serverQualitiesByUrl, setServerQualitiesByUrl] = useState<
+    Record<string, ParsedPlaylistQualities | null>
+  >({});
+  const [playedQualitiesByUrl, setPlayedQualitiesByUrl] = useState<
+    Record<string, string[]>
+  >({});
+
+  const availableVideoTracks = useMemo(
+    () => (videoTrackState.streamUrl === stream.url ? videoTrackState.tracks : []),
+    [videoTrackState, stream.url]
+  );
+  const activeVideoTrack =
+    videoTrackState.streamUrl === stream.url ? videoTrackState.active : null;
 
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' }>({
     time: 0,
@@ -221,10 +339,64 @@ export default function NetflixNativePlayer({
   });
   const scrubFractionRef = useRef<number | null>(null);
   const seekGuardRef = useRef<{ targetSec: number; until: number } | null>(null);
+  const streamUrlRef = useRef(stream.url);
+
+  useEffect(() => {
+    streamUrlRef.current = stream.url;
+  }, [stream.url]);
 
   useEffect(() => {
     onSaveProgressRef.current = onSaveProgress;
   }, [onSaveProgress]);
+
+  const effectiveVerificationContext = useMemo<PlaybackVerificationContext>(
+    () =>
+      verificationContext ?? {
+        displayTitle: title,
+        mediaType: isSeries ? 'tv' : 'movie',
+        episode: isSeries ? currentEpisode : undefined,
+        tmdbId: openSubtitlesContext?.tmdbId,
+        anilistId: openSubtitlesContext?.anilistId,
+        malId: openSubtitlesContext?.malId,
+        imdbId: openSubtitlesContext?.imdbId,
+        season: openSubtitlesContext?.season,
+      },
+    [
+      verificationContext,
+      title,
+      isSeries,
+      currentEpisode,
+      openSubtitlesContext?.tmdbId,
+      openSubtitlesContext?.anilistId,
+      openSubtitlesContext?.malId,
+      openSubtitlesContext?.imdbId,
+      openSubtitlesContext?.season,
+    ]
+  );
+
+  const activeVerification = useMemo(
+    () =>
+      evaluateStreamVerification(
+        stream.verification,
+        effectiveVerificationContext,
+        duration
+      ),
+    [stream.verification, effectiveVerificationContext, duration]
+  );
+
+  const mirrorEvaluations = useMemo(
+    () =>
+      streams.map((s, idx) => ({
+        idx,
+        stream: s,
+        evaluation: evaluateStreamVerification(
+          s.verification,
+          effectiveVerificationContext,
+          idx === mirrorIndex ? duration : 0
+        ),
+      })),
+    [streams, effectiveVerificationContext, mirrorIndex, duration]
+  );
 
   const activeSubtitle =
     !ccEnabled || cues.length === 0
@@ -339,6 +511,128 @@ export default function NetflixNativePlayer({
   }, [player, playbackSpeed, isHolding2x]);
 
   useEffect(() => {
+    if (maxQualityHeight === null) {
+      Reflect.set(player, 'maxResolution', null);
+      return;
+    }
+    const matchingTrack = availableVideoTracks.find(
+      (t) => t.size?.height === maxQualityHeight && t.size?.width > 0
+    );
+    const width = matchingTrack?.size?.width
+      ? matchingTrack.size.width
+      : Math.round((maxQualityHeight * 16) / 9);
+    Reflect.set(player, 'maxResolution', { width, height: maxQualityHeight });
+  }, [player, maxQualityHeight, availableVideoTracks]);
+
+  const qualityChoices = useMemo(() => {
+    const byHeight = new Map<number, VideoTrack>();
+    for (const track of availableVideoTracks) {
+      const h = track.size?.height;
+      if (typeof h === 'number' && h > 0 && !byHeight.has(h)) {
+        byHeight.set(h, track);
+      }
+    }
+    const detectedHeights = Array.from(byHeight.keys()).sort((a, b) => b - a);
+    if (detectedHeights.length <= 1) {
+      return [];
+    }
+
+    return detectedHeights.map((height) => {
+      const track = byHeight.get(height) ?? null;
+      return {
+        height,
+        label: `${height}p`,
+        bitrate: formatBitrateMbps(track),
+      };
+    });
+  }, [availableVideoTracks]);
+
+  const singleStreamQualityLabel = useMemo(() => {
+    const fromActive = formatVideoTrackLabel(activeVideoTrack);
+    if (fromActive) return fromActive;
+    const fromTracks = formatVideoTrackLabel(availableVideoTracks[0]);
+    if (fromTracks) return fromTracks;
+    const reported = stream.quality?.trim();
+    return reported ? reported : null;
+  }, [activeVideoTrack, availableVideoTracks, stream.quality]);
+
+  const activeQualityLabel = useMemo(() => {
+    if (qualityChoices.length > 0 && maxQualityHeight !== null) {
+      return `${maxQualityHeight}p`;
+    }
+    return singleStreamQualityLabel ? `Auto (${singleStreamQualityLabel})` : 'Auto';
+  }, [qualityChoices.length, maxQualityHeight, singleStreamQualityLabel]);
+
+  useEffect(() => {
+    if (activeSheet !== 'quality' || qualitySheetTab !== 'servers') return;
+
+    const pending = streams.filter(
+      (s) => !(s.url in serverQualitiesByUrl)
+    );
+    if (pending.length === 0) return;
+
+    let cancelled = false;
+    const controller = new AbortController();
+
+    Promise.all(
+      pending.map(async (s) => {
+        const played = playedQualitiesByUrl[s.url];
+        if (played && played.length > 0) {
+          return [
+            s.url,
+            { labels: played, isSingleVariant: played.length <= 1 } satisfies ParsedPlaylistQualities,
+          ] as const;
+        }
+
+        const isHls =
+          (s.format || '').toLowerCase() === 'hls' ||
+          s.url.toLowerCase().includes('.m3u8');
+        if (!isHls || s.probeOk === false) {
+          return [
+            s.url,
+            { labels: [], isSingleVariant: true } satisfies ParsedPlaylistQualities,
+          ] as const;
+        }
+
+        const timeoutId = setTimeout(() => controller.abort(), 4000);
+        try {
+          const res = await fetch(s.url, {
+            headers: s.headers,
+            signal: controller.signal,
+          });
+          if (!res.ok) return [s.url, null] as const;
+          const text = await res.text();
+          return [s.url, parseHlsPlaylistQualities(text)] as const;
+        } catch {
+          return [s.url, null] as const;
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      })
+    ).then((entries) => {
+      if (cancelled) return;
+      setServerQualitiesByUrl((prev) => {
+        const next = { ...prev };
+        for (const [url, parsed] of entries) {
+          next[url] = parsed;
+        }
+        return next;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    activeSheet,
+    qualitySheetTab,
+    streams,
+    playedQualitiesByUrl,
+    serverQualitiesByUrl,
+  ]);
+
+  useEffect(() => {
     if (isLocked && isHolding2xRef.current) {
       isHolding2xRef.current = false;
       setIsHolding2x(false);
@@ -405,6 +699,24 @@ export default function NetflixNativePlayer({
           latestPosRef.current.duration = dur;
         }
         hasBecomeReadyRef.current = true;
+        const readyTracks = Array.isArray(player.availableVideoTracks)
+          ? player.availableVideoTracks
+          : [];
+        const readyActive = player.videoTrack ?? null;
+        setVideoTrackState({
+          streamUrl: streamUrlRef.current,
+          tracks: readyTracks,
+          active: readyActive,
+        });
+        const readyLabels = extractVideoTrackLabels(readyTracks, readyActive);
+        if (readyLabels.length > 0) {
+          const urlKey = streamUrlRef.current;
+          setPlayedQualitiesByUrl((prev) => {
+            const existing = prev[urlKey];
+            if (existing && existing.join(',') === readyLabels.join(',')) return prev;
+            return { ...prev, [urlKey]: readyLabels };
+          });
+        }
 
         const targetResume = resumeAtSecRef.current;
         if (!didInitialSeekRef.current && targetResume > 5) {
@@ -428,6 +740,27 @@ export default function NetflixNativePlayer({
         onLoading();
       } else if (payload.status === 'error') {
         onStreamError(payload.error?.message || 'Direct stream playback failed.');
+      }
+    });
+
+    const videoTrackSub = player.addListener('videoTrackChange', (payload) => {
+      const nextTracks = Array.isArray(player.availableVideoTracks)
+        ? player.availableVideoTracks
+        : [];
+      const nextActive = payload.videoTrack ?? null;
+      setVideoTrackState({
+        streamUrl: streamUrlRef.current,
+        tracks: nextTracks,
+        active: nextActive,
+      });
+      const nextLabels = extractVideoTrackLabels(nextTracks, nextActive);
+      if (nextLabels.length > 0) {
+        const urlKey = streamUrlRef.current;
+        setPlayedQualitiesByUrl((prev) => {
+          const existing = prev[urlKey];
+          if (existing && existing.join(',') === nextLabels.join(',')) return prev;
+          return { ...prev, [urlKey]: nextLabels };
+        });
       }
     });
 
@@ -502,6 +835,7 @@ export default function NetflixNativePlayer({
         );
       }
       statusSub.remove();
+      videoTrackSub.remove();
       playSub.remove();
       timeSub.remove();
       endSub.remove();
@@ -873,6 +1207,42 @@ export default function NetflixNativePlayer({
                   {streams.length > 1 ? ` • ${mirrorIndex + 1}/${streams.length}` : ''} ▾
                 </Text>
               </Pressable>
+
+              <Pressable
+                onPress={() => setActiveSheet('verification')}
+                hitSlop={8}
+                style={[
+                  styles.hudPill,
+                  styles.verifyHudPill,
+                  activeVerification.status === 'verified'
+                    ? styles.verifyBadgeVerified
+                    : activeVerification.status === 'mismatch'
+                      ? styles.verifyBadgeMismatch
+                      : styles.verifyBadgePartial,
+                ]}
+                accessibilityLabel="Inspect stream match verification"
+              >
+                {activeVerification.status === 'verified' ? (
+                  <ShieldCheck size={13} color="#4ADE80" />
+                ) : activeVerification.status === 'mismatch' ? (
+                  <ShieldAlert size={13} color="#EF4444" />
+                ) : (
+                  <AlertCircle size={13} color="#FBBF24" />
+                )}
+                <Text
+                  style={[
+                    styles.hudPillText,
+                    activeVerification.status === 'verified'
+                      ? styles.verifyTextVerified
+                      : activeVerification.status === 'mismatch'
+                        ? styles.verifyTextMismatch
+                        : styles.verifyTextPartial,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {activeVerification.badgeLabel}
+                </Text>
+              </Pressable>
             </View>
           </LinearGradient>
 
@@ -937,13 +1307,30 @@ export default function NetflixNativePlayer({
               </Text>
             </View>
 
-            <View style={styles.nfActionRow}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.nfActionRow}
+            >
               <Pressable
                 onPress={() => setActiveSheet('speed')}
                 style={styles.nfActionItem}
               >
                 <Gauge size={18} color="#FFFFFF" />
                 <Text style={styles.nfActionLabel}>Speed ({playbackSpeed}x)</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  setQualitySheetTab('current');
+                  setActiveSheet('quality');
+                }}
+                style={styles.nfActionItem}
+              >
+                <Monitor size={18} color="#FFFFFF" />
+                <Text style={styles.nfActionLabel}>
+                  Quality ({qualityChoices.length > 0 && maxQualityHeight ? `${maxQualityHeight}p` : 'Auto'})
+                </Text>
               </Pressable>
 
               <Pressable
@@ -1014,7 +1401,7 @@ export default function NetflixNativePlayer({
                   </Text>
                 </Pressable>
               )}
-            </View>
+            </ScrollView>
           </LinearGradient>
         </View>
       )}
@@ -1498,12 +1885,209 @@ export default function NetflixNativePlayer({
         </Pressable>
       )}
 
+      {activeSheet === 'quality' && (
+        <View style={styles.sheetBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setActiveSheet('none')}
+          />
+          <View style={styles.serversSheet}>
+            <View style={styles.sheetHeaderRow}>
+              <View style={styles.verifyHeaderTitleWrap}>
+                {qualitySheetTab === 'servers' && (
+                  <Pressable
+                    onPress={() => setQualitySheetTab('current')}
+                    hitSlop={8}
+                    style={{ marginRight: 4 }}
+                  >
+                    <ArrowLeft size={18} color="#FFFFFF" />
+                  </Pressable>
+                )}
+                <Text style={styles.sheetHeading}>
+                  {qualitySheetTab === 'current'
+                    ? 'Video Quality'
+                    : 'All Server Qualities'}
+                </Text>
+              </View>
+              <Pressable onPress={() => setActiveSheet('none')} hitSlop={8}>
+                <X size={18} color="#A3A3A3" />
+              </Pressable>
+            </View>
+
+            {qualitySheetTab === 'current' ? (
+              <>
+                <Text style={styles.mirrorHint}>
+                  Current stream: {activeQualityLabel}
+                </Text>
+                <ScrollView
+                  style={styles.serversScroll}
+                  nestedScrollEnabled
+                  showsVerticalScrollIndicator
+                >
+                  <Pressable
+                    onPress={() => {
+                      setMaxQualityHeight(null);
+                      setActiveSheet('none');
+                    }}
+                    style={[
+                      styles.sheetOptionRow,
+                      { justifyContent: 'space-between' },
+                      (maxQualityHeight === null || qualityChoices.length === 0) &&
+                        styles.sheetOptionRowActive,
+                    ]}
+                  >
+                    <View>
+                      <Text style={styles.sheetOptionText}>
+                        {qualityChoices.length === 0 && singleStreamQualityLabel
+                          ? `Auto (${singleStreamQualityLabel})`
+                          : 'Auto'}
+                      </Text>
+                      <Text style={styles.qualitySubText}>
+                        {qualityChoices.length > 0
+                          ? singleStreamQualityLabel
+                            ? `Adapts automatically (currently ${singleStreamQualityLabel})`
+                            : 'Best quality for your connection'
+                          : singleStreamQualityLabel
+                            ? `${singleStreamQualityLabel} • Single-quality stream`
+                            : 'Single-quality stream'}
+                      </Text>
+                    </View>
+                    {(maxQualityHeight === null || qualityChoices.length === 0) && (
+                      <Check size={16} color="#E50914" />
+                    )}
+                  </Pressable>
+
+                  {qualityChoices.map((opt) => {
+                    const selected = maxQualityHeight === opt.height;
+                    return (
+                      <Pressable
+                        key={`q-${opt.height}`}
+                        onPress={() => {
+                          setMaxQualityHeight(opt.height);
+                          setActiveSheet('none');
+                        }}
+                        style={[
+                          styles.sheetOptionRow,
+                          { justifyContent: 'space-between' },
+                          selected && styles.sheetOptionRowActive,
+                        ]}
+                      >
+                        <View>
+                          <Text style={styles.sheetOptionText}>{opt.label}</Text>
+                          {opt.bitrate && (
+                            <Text style={styles.qualitySubText}>{opt.bitrate}</Text>
+                          )}
+                        </View>
+                        {selected && <Check size={16} color="#E50914" />}
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                {streams.length > 0 && (
+                  <Pressable
+                    onPress={() => setQualitySheetTab('servers')}
+                    style={styles.allServersQualityBtn}
+                  >
+                    <Server size={15} color="#FFFFFF" />
+                    <Text style={styles.allServersQualityBtnText}>
+                      View Qualities from All Servers ({streams.length})
+                    </Text>
+                  </Pressable>
+                )}
+              </>
+            ) : (
+              <>
+                <Text style={styles.mirrorHint}>
+                  Tap any server below to switch to its stream quality.
+                </Text>
+                <ScrollView
+                  style={styles.serversScroll}
+                  nestedScrollEnabled
+                  showsVerticalScrollIndicator
+                >
+                  {mirrorEvaluations.map(({ idx, stream: s, evaluation }) => {
+                    const active = mirrorIndex === idx;
+                    const isOffline = s.probeOk === false;
+                    const dotColor = isOffline
+                      ? '#EF4444'
+                      : evaluation.status === 'verified'
+                        ? '#22C55E'
+                        : evaluation.status === 'mismatch'
+                          ? '#EF4444'
+                          : '#F59E0B';
+                    const serverName = s.server || s.provider || 'CDN';
+                    const remembered = playedQualitiesByUrl[s.url];
+                    const probed = serverQualitiesByUrl[s.url];
+                    const hasChecked = s.url in serverQualitiesByUrl;
+                    const baseReported = s.quality?.trim() || 'HD';
+                    const qualityText =
+                      remembered && remembered.length > 0
+                        ? remembered.join(', ')
+                        : probed && probed.labels.length > 0
+                          ? probed.labels.join(', ')
+                          : probed?.isSingleVariant
+                            ? baseReported.toLowerCase().includes('single')
+                              ? baseReported
+                              : `${baseReported} (Single)`
+                            : hasChecked
+                              ? baseReported
+                              : s.quality || 'Checking...';
+                    const formatText = (s.format || 'hls').toUpperCase();
+
+                    return (
+                      <Pressable
+                        key={`qs-${s.url}-${idx}`}
+                        onPress={() => {
+                          onSelectMirror(idx);
+                          setActiveSheet('none');
+                        }}
+                        style={[
+                          styles.sheetOptionRow,
+                          { justifyContent: 'space-between' },
+                          active && styles.sheetOptionRowActive,
+                          isOffline && !active && { opacity: 0.6 },
+                        ]}
+                      >
+                        <View style={styles.qualityServerRowLeft}>
+                          <View
+                            style={[
+                              styles.serverStatusDot,
+                              { backgroundColor: active ? '#FFFFFF' : dotColor },
+                            ]}
+                          />
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.sheetOptionText}>
+                              M{idx + 1}: {serverName}
+                            </Text>
+                            <Text style={styles.qualitySubText}>
+                              {formatText} •{' '}
+                              {isOffline ? 'Offline' : evaluation.badgeLabel}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.qualityBadgePill}>
+                          <Text style={styles.qualityBadgeText}>
+                            {qualityText}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            )}
+          </View>
+        </View>
+      )}
+
       {activeSheet === 'servers' && (
-        <Pressable
-          style={styles.sheetBackdrop}
-          onPress={() => setActiveSheet('none')}
-        >
-          <Pressable style={styles.serversSheet} onPress={(e) => e.stopPropagation()}>
+        <View style={styles.sheetBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setActiveSheet('none')}
+          />
+          <View style={styles.serversSheet}>
             <View style={styles.sheetHeaderRow}>
               <Text style={styles.sheetHeading}>Mirrors & Servers</Text>
               <Pressable onPress={() => setActiveSheet('none')} hitSlop={8}>
@@ -1513,15 +2097,63 @@ export default function NetflixNativePlayer({
             <Text style={styles.mirrorHint}>
               Mirrors switch between backup CDN streams for the same episode if one buffers.
             </Text>
-            <ScrollView style={styles.serversScroll}>
+            <ScrollView
+              style={styles.serversScroll}
+              nestedScrollEnabled
+              showsVerticalScrollIndicator
+            >
+              {providerStatuses.length > 0 && (
+                <>
+                  <Text style={styles.sectionSubLabel}>Queried Servers Status</Text>
+                  <View style={styles.chipWrap}>
+                    {providerStatuses.map((ps) => {
+                      const dotColor =
+                        ps.status === 'ready' && ps.healthyCount > 0
+                          ? '#22C55E'
+                          : ps.status === 'ready'
+                            ? '#F59E0B'
+                            : ps.status === 'error'
+                              ? '#EF4444'
+                              : '#737373';
+                      return (
+                        <View key={`ps-${ps.provider}`} style={styles.providerStatusPill}>
+                          <View style={[styles.serverStatusDot, { backgroundColor: dotColor }]} />
+                          <Text style={styles.providerStatusText}>
+                            {ps.provider} •{' '}
+                            {ps.mirrorCount > 0
+                              ? `${ps.healthyCount}/${ps.mirrorCount} online`
+                              : ps.status === 'error'
+                                ? 'Error'
+                                : '0 mirrors'}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+
               {streams.length > 0 && (
                 <>
                   <Text style={styles.sectionSubLabel}>
                     imax Direct Mirrors (Native Player)
                   </Text>
                   <View style={styles.chipWrap}>
-                    {streams.map((s, idx) => {
+                    {mirrorEvaluations.map(({ idx, stream: s, evaluation }) => {
                       const active = mirrorIndex === idx;
+                      const isOffline = s.probeOk === false;
+                      const dotColor = isOffline
+                        ? '#EF4444'
+                        : evaluation.status === 'verified'
+                          ? '#22C55E'
+                          : evaluation.status === 'mismatch'
+                            ? '#EF4444'
+                            : '#F59E0B';
+                      const healthTag = isOffline
+                        ? 'Offline'
+                        : s.probeOk === true
+                          ? 'Online'
+                          : 'Unchecked';
                       return (
                         <Pressable
                           key={`${s.url}-${idx}`}
@@ -1529,15 +2161,28 @@ export default function NetflixNativePlayer({
                             onSelectMirror(idx);
                             setActiveSheet('none');
                           }}
-                          style={[styles.serverChip, active && styles.serverChipActive]}
+                          style={[
+                            styles.serverChip,
+                            styles.serverChipWithDot,
+                            isOffline && !active && styles.serverChipOffline,
+                            active && styles.serverChipActive,
+                          ]}
                         >
+                          <View
+                            style={[
+                              styles.serverStatusDot,
+                              { backgroundColor: active ? '#FFFFFF' : dotColor },
+                            ]}
+                          />
                           <Text
                             style={[
                               styles.serverChipText,
+                              isOffline && !active && styles.serverChipTextOffline,
                               active && styles.serverChipTextActive,
                             ]}
                           >
-                            Mirror {idx + 1} ({s.server || s.quality || s.provider || 'CDN'})
+                            M{idx + 1}: {s.server || s.quality || s.provider || 'CDN'} • {healthTag} •{' '}
+                            {evaluation.badgeLabel}
                           </Text>
                         </Pressable>
                       );
@@ -1572,8 +2217,310 @@ export default function NetflixNativePlayer({
                 })}
               </View>
             </ScrollView>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
+      )}
+
+      {activeSheet === 'verification' && (
+        <View style={[styles.sheetBackdrop, styles.verifyBackdrop]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setActiveSheet('none')}
+          />
+          <View style={styles.verifySheetCard}>
+            <View style={styles.sheetHeaderRow}>
+              <View style={styles.verifyHeaderTitleWrap}>
+                {activeVerification.status === 'verified' ? (
+                  <ShieldCheck size={17} color="#4ADE80" />
+                ) : activeVerification.status === 'mismatch' ? (
+                  <ShieldAlert size={17} color="#EF4444" />
+                ) : (
+                  <AlertCircle size={17} color="#FBBF24" />
+                )}
+                <Text style={styles.verifyHeaderTitle}>Match & Verification</Text>
+              </View>
+              <Pressable onPress={() => setActiveSheet('none')} hitSlop={10}>
+                <X size={18} color="#A3A3A3" />
+              </Pressable>
+            </View>
+
+            <ScrollView
+              style={[styles.verifyScroll, { maxHeight: maxVerifyScrollHeight }]}
+              contentContainerStyle={styles.verifyScrollContent}
+              nestedScrollEnabled
+              showsVerticalScrollIndicator
+              keyboardShouldPersistTaps="handled"
+            >
+              <View
+                style={[
+                  styles.verifyVerdictBanner,
+                  activeVerification.status === 'verified'
+                    ? styles.verifyVerdictVerified
+                    : activeVerification.status === 'mismatch'
+                      ? styles.verifyVerdictMismatch
+                      : styles.verifyVerdictPartial,
+                ]}
+              >
+                <View style={styles.verifyVerdictLeft}>
+                  <Text style={styles.verifyVerdictTitle}>{activeVerification.headline}</Text>
+                  <Text style={styles.verifyVerdictSummary} numberOfLines={2}>
+                    {activeVerification.summary}
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.verifyRuntimePill,
+                    activeVerification.durationStatus === 'ok'
+                      ? styles.verifyBadgeVerified
+                      : activeVerification.durationStatus === 'mismatch'
+                        ? styles.verifyBadgeMismatch
+                        : styles.verifyBadgePartial,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.verifyRuntimePillText,
+                      activeVerification.durationStatus === 'ok'
+                        ? styles.verifyTextVerified
+                        : activeVerification.durationStatus === 'mismatch'
+                          ? styles.verifyTextMismatch
+                          : styles.verifyTextPartial,
+                    ]}
+                  >
+                    {activeVerification.durationStatus === 'ok'
+                      ? 'Runtime OK'
+                      : activeVerification.durationStatus === 'mismatch'
+                        ? 'Runtime Differs'
+                        : activeVerification.durationStatus === 'pending'
+                          ? 'Checking...'
+                          : 'No Runtime'}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.verifyColumnsRow}>
+                <View style={styles.verifyColCard}>
+                  <Text style={styles.verifyCardLabel}>INTENDED</Text>
+                  <View style={styles.verifyKVRow}>
+                    <Text style={styles.verifyK}>Title</Text>
+                    <Text style={styles.verifyV} numberOfLines={2}>
+                      {effectiveVerificationContext.displayTitle}
+                    </Text>
+                  </View>
+                  {effectiveVerificationContext.englishTitle &&
+                    effectiveVerificationContext.englishTitle !==
+                      effectiveVerificationContext.displayTitle && (
+                      <View style={styles.verifyKVRow}>
+                        <Text style={styles.verifyK}>English</Text>
+                        <Text style={styles.verifyV} numberOfLines={1}>
+                          {effectiveVerificationContext.englishTitle}
+                        </Text>
+                      </View>
+                    )}
+                  {(effectiveVerificationContext.romajiTitle ||
+                    effectiveVerificationContext.nativeTitle) && (
+                    <View style={styles.verifyKVRow}>
+                      <Text style={styles.verifyK}>JP / Native</Text>
+                      <Text style={styles.verifyV} numberOfLines={2}>
+                        {[
+                          effectiveVerificationContext.romajiTitle,
+                          effectiveVerificationContext.nativeTitle &&
+                          effectiveVerificationContext.nativeTitle !==
+                            effectiveVerificationContext.romajiTitle
+                            ? effectiveVerificationContext.nativeTitle
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' / ')}
+                      </Text>
+                    </View>
+                  )}
+                  <View style={styles.verifyKVRow}>
+                    <Text style={styles.verifyK}>Expected</Text>
+                    <Text style={styles.verifyVMuted} numberOfLines={1}>
+                      {[
+                        effectiveVerificationContext.mediaType === 'tv'
+                          ? effectiveVerificationContext.season &&
+                            !effectiveVerificationContext.anilistId
+                            ? `S${effectiveVerificationContext.season} • E${effectiveVerificationContext.episode ?? 1}`
+                            : `Episode ${effectiveVerificationContext.episode ?? 1}`
+                          : 'Movie',
+                        activeVerification.expectedDurationLabel,
+                        effectiveVerificationContext.anilistId
+                          ? `AL #${effectiveVerificationContext.anilistId}`
+                          : effectiveVerificationContext.tmdbId
+                            ? `TMDB #${effectiveVerificationContext.tmdbId}`
+                            : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.verifyColCard}>
+                  <Text style={styles.verifyCardLabel}>SERVER MATCHED</Text>
+                  <View style={styles.verifyKVRow}>
+                    <Text style={styles.verifyK}>Mirror</Text>
+                    <Text style={styles.verifyV} numberOfLines={1}>
+                      {stream.server || stream.provider || 'imax'} (
+                      {String(stream.format || 'hls').toUpperCase()}
+                      {stream.quality ? ` • ${stream.quality}` : ''})
+                    </Text>
+                  </View>
+                  <View style={styles.verifyKVRow}>
+                    <Text style={styles.verifyK}>Matched</Text>
+                    <Text style={styles.verifyV} numberOfLines={2}>
+                      {activeVerification.upstreamTitleLabel}
+                    </Text>
+                  </View>
+                  <View style={styles.verifyKVRow}>
+                    <Text style={styles.verifyK}>Method</Text>
+                    <Text style={styles.verifyV} numberOfLines={1}>
+                      {activeVerification.matchBasisLabel}
+                    </Text>
+                  </View>
+                  <View style={styles.verifyKVRow}>
+                    <Text style={styles.verifyK}>Playing</Text>
+                    <Text
+                      style={[
+                        styles.verifyV,
+                        (activeVerification.episodeMismatch ||
+                          activeVerification.durationStatus === 'mismatch') && {
+                          color: '#FCA5A5',
+                        },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {activeVerification.actualDurationLabel} •{' '}
+                      {activeVerification.episodeCheckLabel}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              {providerStatuses.length > 0 && (
+                <View style={styles.verifyQuickRow}>
+                  <Text style={styles.verifyCardLabel}>SERVERS QUERIED</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.verifyQuickScroll}
+                  >
+                    {providerStatuses.map((ps) => {
+                      const dotColor =
+                        ps.status === 'ready' && ps.healthyCount > 0
+                          ? '#22C55E'
+                          : ps.status === 'ready'
+                            ? '#F59E0B'
+                            : ps.status === 'error'
+                              ? '#EF4444'
+                              : '#737373';
+                      return (
+                        <View key={`v-ps-${ps.provider}`} style={styles.providerStatusPill}>
+                          <View style={[styles.serverStatusDot, { backgroundColor: dotColor }]} />
+                          <Text style={styles.providerStatusText}>
+                            {ps.provider}:{' '}
+                            {ps.mirrorCount > 0
+                              ? `${ps.healthyCount}/${ps.mirrorCount} online`
+                              : ps.status === 'error'
+                                ? 'Error'
+                                : '0 mirrors'}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              )}
+
+              {mirrorEvaluations.length > 0 && (
+                <View style={styles.verifyQuickRow}>
+                  <Text style={styles.verifyCardLabel}>QUICK MIRROR SWITCH</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.verifyQuickScroll}
+                  >
+                    {mirrorEvaluations.map(({ idx, stream: mStream, evaluation }) => {
+                      const active = idx === mirrorIndex;
+                      const dotColor =
+                        evaluation.status === 'verified'
+                          ? '#22C55E'
+                          : evaluation.status === 'mismatch'
+                            ? '#EF4444'
+                            : '#F59E0B';
+                      return (
+                        <Pressable
+                          key={`${mStream.url}-v-${idx}`}
+                          onPress={() => {
+                            onSelectMirror(idx);
+                            setActiveSheet('none');
+                          }}
+                          style={[
+                            styles.verifyMirrorChip,
+                            active && styles.verifyMirrorChipActive,
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.serverStatusDot,
+                              { backgroundColor: active ? '#FFFFFF' : dotColor },
+                            ]}
+                          />
+                          <Text
+                            style={[
+                              styles.serverChipText,
+                              active && styles.serverChipTextActive,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            M{idx + 1}: {mStream.provider || mStream.server || 'CDN'} •{' '}
+                            {evaluation.badgeLabel}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              )}
+
+              {sources.length > 1 && (
+                <View style={styles.verifyQuickRow}>
+                  <Text style={styles.verifyCardLabel}>FALLBACK SERVERS</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.verifyQuickScroll}
+                  >
+                    {sources.map((src, idx) => {
+                      const active = activeSourceIndex === idx;
+                      return (
+                        <Pressable
+                          key={`v-src-${src.id}`}
+                          onPress={() => {
+                            onSelectSource(idx);
+                            setActiveSheet('none');
+                          }}
+                          style={[styles.serverChip, active && styles.serverChipActive]}
+                        >
+                          <Text
+                            style={[
+                              styles.serverChipText,
+                              active && styles.serverChipTextActive,
+                            ]}
+                          >
+                            {src.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              )}
+            </ScrollView>
+          </View>
+        </View>
       )}
     </View>
   );
@@ -1658,19 +2605,45 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    marginRight: 12,
+    gap: 10,
+    marginRight: 10,
+    minWidth: 0,
   },
   hudIconBtn: {
     padding: 4,
   },
   hudTitleWrap: {
     flex: 1,
+    minWidth: 0,
   },
   hudTitle: {
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '700',
+  },
+  verifyHudPill: {
+    borderWidth: 1,
+  },
+  verifyBadgeVerified: {
+    backgroundColor: 'rgba(34, 197, 94, 0.16)',
+    borderColor: 'rgba(34, 197, 94, 0.5)',
+  },
+  verifyBadgePartial: {
+    backgroundColor: 'rgba(245, 158, 11, 0.16)',
+    borderColor: 'rgba(245, 158, 11, 0.5)',
+  },
+  verifyBadgeMismatch: {
+    backgroundColor: 'rgba(229, 9, 20, 0.24)',
+    borderColor: 'rgba(239, 68, 68, 0.72)',
+  },
+  verifyTextVerified: {
+    color: '#4ADE80',
+  },
+  verifyTextPartial: {
+    color: '#FBBF24',
+  },
+  verifyTextMismatch: {
+    color: '#FCA5A5',
   },
   hudSubtitle: {
     color: '#D4D4D4',
@@ -1681,7 +2654,8 @@ const styles = StyleSheet.create({
   hudTopRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
+    flexShrink: 0,
   },
   hudPill: {
     flexDirection: 'row',
@@ -1817,7 +2791,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
+    flexGrow: 1,
     paddingTop: 2,
+    gap: 4,
   },
   nfActionItem: {
     flexDirection: 'row',
@@ -1911,6 +2887,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 8,
     gap: 8,
+  },
+  sheetOptionRowActive: {
+    backgroundColor: 'rgba(229, 9, 20, 0.16)',
+    borderRadius: 8,
+    paddingHorizontal: 10,
   },
   sheetCheckSlot: {
     width: 18,
@@ -2030,16 +3011,93 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: '#242424',
   },
+  serverChipWithDot: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  serverStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
   serverChipActive: {
     backgroundColor: '#E50914',
+  },
+  serverChipOffline: {
+    opacity: 0.65,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(239, 68, 68, 0.45)',
   },
   serverChipText: {
     color: '#D4D4D4',
     fontSize: 12,
     fontWeight: '600',
   },
+  serverChipTextOffline: {
+    color: '#FCA5A5',
+  },
   serverChipTextActive: {
     color: '#FFFFFF',
+  },
+  providerStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: '#1E1E1E',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#333333',
+  },
+  providerStatusText: {
+    color: '#E5E5E5',
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  qualitySubText: {
+    color: '#A3A3A3',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  allServersQualityBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: '#242424',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#3A3A3A',
+  },
+  allServersQualityBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  qualityServerRowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+    paddingRight: 8,
+  },
+  qualityBadgePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: '#2A2A2A',
+    maxWidth: '48%',
+    alignItems: 'flex-end',
+  },
+  qualityBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
   },
   sheetHeadingRow: {
     flexDirection: 'row',
@@ -2367,5 +3425,151 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.3,
+  },
+  verifyBackdrop: {
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+  },
+  verifySheetCard: {
+    width: '94%',
+    maxWidth: 700,
+    maxHeight: '94%',
+    backgroundColor: '#141414',
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#303030',
+    gap: 8,
+  },
+  verifyHeaderTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  verifyHeaderTitle: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  verifyScroll: {
+    flexShrink: 1,
+  },
+  verifyScrollContent: {
+    gap: 8,
+    paddingBottom: 2,
+  },
+  verifyVerdictBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#1B1B1B',
+    borderLeftWidth: 3,
+  },
+  verifyVerdictVerified: {
+    borderLeftColor: '#22C55E',
+    backgroundColor: 'rgba(34, 197, 94, 0.08)',
+  },
+  verifyVerdictPartial: {
+    borderLeftColor: '#F59E0B',
+    backgroundColor: 'rgba(245, 158, 11, 0.08)',
+  },
+  verifyVerdictMismatch: {
+    borderLeftColor: '#E50914',
+    backgroundColor: 'rgba(229, 9, 20, 0.12)',
+  },
+  verifyVerdictLeft: {
+    flex: 1,
+    gap: 1,
+  },
+  verifyVerdictTitle: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  verifyVerdictSummary: {
+    color: '#D4D4D4',
+    fontSize: 11.5,
+    lineHeight: 15,
+  },
+  verifyRuntimePill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexShrink: 0,
+  },
+  verifyRuntimePillText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  verifyColumnsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  verifyColCard: {
+    flex: 1,
+    minWidth: 0,
+    backgroundColor: '#1A1A1A',
+    borderRadius: 8,
+    padding: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#2B2B2B',
+    gap: 5,
+  },
+  verifyCardLabel: {
+    color: '#8C8C8C',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+    marginBottom: 1,
+  },
+  verifyKVRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  verifyK: {
+    color: '#9CA3AF',
+    fontSize: 11,
+    fontWeight: '600',
+    width: 62,
+  },
+  verifyV: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '600',
+    flex: 1,
+  },
+  verifyVMuted: {
+    color: '#D4D4D4',
+    fontSize: 11.5,
+    fontWeight: '500',
+    flex: 1,
+  },
+  verifyQuickRow: {
+    gap: 5,
+  },
+  verifyQuickScroll: {
+    gap: 7,
+    alignItems: 'center',
+  },
+  verifyMirrorChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 16,
+    backgroundColor: '#202020',
+    borderWidth: 1,
+    borderColor: '#2E2E2E',
+  },
+  verifyMirrorChipActive: {
+    backgroundColor: '#E50914',
+    borderColor: '#E50914',
   },
 });
