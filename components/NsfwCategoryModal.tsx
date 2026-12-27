@@ -67,6 +67,10 @@ const HOME_MODAL_LIST: NsfwCategoryOption[] = [
   ...NSFW_HOME_CATEGORIES.slice(0, 15).map((c) => ({ id: c.id, label: c.label })),
 ];
 
+const ANIME_BASE_GENRE_LIST: NsfwCategoryOption[] = NSFW_ANIME_CATEGORIES.filter(
+  (c) => c.group === 'anime-base-genre'
+).map((c) => ({ id: c.id, label: c.label }));
+
 const ANIME_GENRE_LIST: NsfwCategoryOption[] = NSFW_ANIME_CATEGORIES.filter(
   (c) => c.group === 'anime-genre'
 ).map((c) => ({ id: c.id, label: c.label }));
@@ -91,6 +95,7 @@ const SECTIONS_BY_SCOPE: Record<
   all: [{ heading: 'Home & Global Adult', items: HOME_MODAL_LIST }],
   anime: [
     { heading: 'All Adult Anime', items: [{ id: 'all', label: 'All NSFW Anime' }] },
+    { heading: 'Anime Genre', items: ANIME_BASE_GENRE_LIST },
     { heading: 'Anime Adult Genres', items: ANIME_GENRE_LIST },
     { heading: 'Anime Relationship Themes', items: ANIME_THEME_LIST },
     { heading: 'Anime Fantasy & Settings', items: ANIME_FANTASY_LIST },

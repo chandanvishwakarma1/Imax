@@ -1,4 +1,5 @@
 import { ContentItem } from '@/api/getProviders';
+import AnimeVideoPlayerModal from '@/components/AnimeVideoPlayerModal';
 import { CategoryModal, CategoryOption, HOME_CATEGORIES } from '@/components/CategoryModal';
 import HeroBanner from '@/components/HeroBanner';
 import { HorizontalSection } from '@/components/HorizontalSection';
@@ -16,6 +17,7 @@ import {
 } from '@/constants/nsfwCatalog';
 import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { ContinueWatchingEntry, useLibrary } from '@/hooks/useLibrary';
+import { isAnimeContentItem } from '@/utils/contentFilter';
 import {
   useAnchorRecommendations,
   useContentByGenre,
@@ -1327,7 +1329,12 @@ export default function Index() {
           </View>
 
           <Pressable
-            onPress={() => router.navigate('/(tabs)/search')}
+            onPress={() =>
+              router.navigate({
+                pathname: '/(tabs)/search',
+                params: { scope: 'all', ts: String(Date.now()) },
+              })
+            }
             style={({ pressed }) => [styles.searchBtn, pressed && { opacity: 0.7 }]}
             hitSlop={10}
             accessibilityRole="button"
@@ -1441,22 +1448,38 @@ export default function Index() {
         onClose={() => setCategoryModalVisible(false)}
       />
 
-      {playerState.item && (
-        <VideoPlayerModal
-          visible={playerState.visible}
-          onClose={() => setPlayerState((prev) => ({ ...prev, visible: false }))}
-          mediaType={playerState.item.media_type}
-          contentId={playerState.item.id}
-          season={playerState.season}
-          episode={playerState.episode}
-          title={
-            playerState.item.media_type === 'movie'
-              ? playerState.item.title
-              : playerState.item.name || playerState.item.title
-          }
-          item={playerState.item}
-        />
-      )}
+      {playerState.item &&
+        (isAnimeContentItem(playerState.item) ? (
+          <AnimeVideoPlayerModal
+            visible={playerState.visible}
+            onClose={() => setPlayerState((prev) => ({ ...prev, visible: false }))}
+            mediaType={playerState.item.media_type}
+            contentId={playerState.item.id}
+            season={playerState.season}
+            episode={playerState.episode}
+            title={
+              playerState.item.media_type === 'movie'
+                ? playerState.item.title
+                : playerState.item.name || playerState.item.title
+            }
+            item={playerState.item}
+          />
+        ) : (
+          <VideoPlayerModal
+            visible={playerState.visible}
+            onClose={() => setPlayerState((prev) => ({ ...prev, visible: false }))}
+            mediaType={playerState.item.media_type}
+            contentId={playerState.item.id}
+            season={playerState.season}
+            episode={playerState.episode}
+            title={
+              playerState.item.media_type === 'movie'
+                ? playerState.item.title
+                : playerState.item.name || playerState.item.title
+            }
+            item={playerState.item}
+          />
+        ))}
     </View>
   );
 }

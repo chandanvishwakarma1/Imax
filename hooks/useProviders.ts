@@ -7,6 +7,7 @@ import {
   NsfwCatalogSection,
   PersonCreditItem,
   PersonDetails,
+  SearchScope,
   TVSeriesDetails,
   VideoInfo,
   getAllProviderContent,
@@ -62,7 +63,12 @@ import {
   resolveTmdbMatchForAnime,
   searchContent,
 } from '@/api/getProviders';
-import { isNsfwFilterEnabled, isNsfwOnlyMode } from '@/utils/contentFilter';
+import {
+  resolveAniListIdsByTitle,
+  resolveAniListMetaById,
+  ResolvedAniListMeta,
+} from '@/api/anilist';
+import { isAnimeContentItem, isNsfwFilterEnabled, isNsfwOnlyMode } from '@/utils/contentFilter';
 import { ImpressionEntry } from '@/utils/feedRotation';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 
@@ -88,7 +94,8 @@ export const contentKeys = {
     return ['content', getNsfwCacheScope()] as const;
   },
   provider: (providerId: number) => [...contentKeys.all, 'provider', providerId] as const,
-  search: (query: string) => [...contentKeys.all, 'search', query] as const,
+  search: (query: string, scope: SearchScope = 'all') =>
+    [...contentKeys.all, 'search', scope, query] as const,
   trending: () => [...contentKeys.all, 'trending'] as const,
   movieDetails: (movieId: number) => [...contentKeys.all, 'movieDetails', movieId] as const,
   tvSeries: (seriesId: number) => [...contentKeys.all, 'tvSeries', seriesId] as const,
@@ -139,12 +146,12 @@ export function useProviderContent(providerId: number) {
   });
 }
 
-export function useSearchContent(query: string) {
+export function useSearchContent(query: string, scope: SearchScope = 'all') {
   return useInfiniteQuery({
-    queryKey: contentKeys.search(query),
+    queryKey: contentKeys.search(query, scope),
     queryFn: async ({ pageParam = 1 }) => {
       if (pageParam === 1) {
-        const result = await searchContent(query, 1);
+        const result = await searchContent(query, 1, scope);
         return {
           items: result.items,
           currentPage: 1,
@@ -152,7 +159,7 @@ export function useSearchContent(query: string) {
           totalResults: result.totalResults,
         };
       }
-      const result = await getMoreSearchResults(query, pageParam - 1);
+      const result = await getMoreSearchResults(query, pageParam - 1, scope);
       return {
         items: result.items,
         currentPage: pageParam,
@@ -378,6 +385,31 @@ export function useResolveTmdbForAnime(content: ContentItem | null) {
       ),
     staleTime: 1000 * 60 * 60 * 12,
     enabled: Boolean(content?.anilist_id && title),
+  });
+}
+
+export function useAnimeMeta(content: ContentItem | null) {
+  const title =
+    content?.media_type === 'movie'
+      ? content?.title
+      : content?.name || content?.title || '';
+  const isAnime = isAnimeContentItem(content);
+  const needsEnrichment =
+    isAnime && (!content?.genre_names || content.genre_names.length < 2);
+
+  return useQuery<ResolvedAniListMeta>({
+    queryKey: [
+      ...contentKeys.all,
+      'anilist-meta',
+      content?.anilist_id ?? 0,
+      title,
+    ],
+    queryFn: () =>
+      content?.anilist_id
+        ? resolveAniListMetaById(content.anilist_id)
+        : resolveAniListIdsByTitle(content?.native_title || title),
+    staleTime: 1000 * 60 * 60 * 12,
+    enabled: Boolean(needsEnrichment && (content?.anilist_id || title)),
   });
 }
 

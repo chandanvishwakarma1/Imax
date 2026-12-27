@@ -1,4 +1,4 @@
-import { ContentItem, getImageUrl } from '@/api/getProviders';
+import { ContentItem, SearchScope, getImageUrl } from '@/api/getProviders';
 import { NetflixRibbon } from '@/components/NetflixBrand';
 import { NsfwFilterBadge } from '@/components/NsfwFilterBadge';
 import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
@@ -13,7 +13,7 @@ import {
   useTrending,
 } from '@/hooks/useProviders';
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Check, Plus, Search, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -38,9 +38,9 @@ const GRID_ITEM_HEIGHT = Math.round(GRID_ITEM_WIDTH * 1.5);
 type BrowseFilter = 'trending' | 'movies' | 'tv' | 'kdrama' | 'anime';
 
 const BROWSE_FILTERS: { key: BrowseFilter; label: string }[] = [
-  { key: 'trending', label: 'Trending' },
+  { key: 'trending', label: 'All' },
   { key: 'movies', label: 'Movies' },
-  { key: 'tv', label: 'TV Shows' },
+  { key: 'tv', label: 'TV' },
   { key: 'kdrama', label: 'K-Drama' },
   { key: 'anime', label: 'Anime' },
 ];
@@ -58,7 +58,7 @@ const PosterGridCard = React.memo(function PosterGridCard({
   onToggleMyList: (item: ContentItem) => void;
   onPress: (item: ContentItem) => void;
 }) {
-  const posterUri = getImageUrl(item.poster_path, 'w342');
+  const posterUri = getImageUrl(item.thumb_path || item.poster_path, 'w185');
   const title = item.media_type === 'movie' ? item.title : item.name || item.title;
 
   return (
@@ -70,6 +70,7 @@ const PosterGridCard = React.memo(function PosterGridCard({
         {posterUri ? (
           <Image
             source={{ uri: posterUri }}
+            recyclingKey={posterUri}
             style={styles.gridPoster}
             contentFit="cover"
             transition={120}
@@ -116,13 +117,39 @@ export default function SearchScreen() {
     toggleMyList,
     recordView,
   } = useLibrary();
+  const { scope, ts } = useLocalSearchParams<{ scope?: string; ts?: string }>();
   const { isDeveloper, nsfwOnly } = useDeveloperAccess();
-  const nsfwBrowseQuery = useNsfwCatalog('all', 1, isDeveloper && nsfwOnly);
 
+  const paramToken = `${scope ?? ''}:${ts ?? ''}`;
   const [inputText, setInputText] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [browseFilter, setBrowseFilter] = useState<BrowseFilter>('trending');
+  const [filterOverride, setFilterOverride] = useState<{
+    token: string;
+    filter: BrowseFilter;
+  } | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const filterScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  const browseFilter: BrowseFilter = useMemo(() => {
+    if (filterOverride && filterOverride.token === paramToken) {
+      return filterOverride.filter;
+    }
+    if (scope === 'kdrama') return 'kdrama';
+    if (scope === 'anime') return 'anime';
+    return 'trending';
+  }, [filterOverride, paramToken, scope]);
+
+  const setBrowseFilter = useCallback(
+    (next: BrowseFilter) => {
+      setFilterOverride({ token: paramToken, filter: next });
+    },
+    [paramToken]
+  );
+
+  const nsfwCatalogScope: 'all' | 'kdrama' | 'anime' =
+    browseFilter === 'anime' ? 'anime' : browseFilter === 'kdrama' ? 'kdrama' : 'all';
+  const nsfwBrowseQuery = useNsfwCatalog(nsfwCatalogScope, 1, isDeveloper && nsfwOnly);
+  const searchScope: SearchScope = browseFilter === 'trending' ? 'all' : browseFilter;
 
   useEffect(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -148,7 +175,7 @@ export default function SearchScreen() {
     hasNextPage,
     isFetchingNextPage,
     refetch,
-  } = useSearchContent(debouncedQuery);
+  } = useSearchContent(debouncedQuery, searchScope);
 
   const trendingQuery = useTrending('week');
   const moviesQuery = usePopularMovies();
@@ -158,9 +185,46 @@ export default function SearchScreen() {
 
   const browseData = useMemo(() => {
     if (isDeveloper && nsfwOnly) {
+      const nsfwItems = nsfwBrowseQuery.data ?? [];
+      if (browseFilter === 'anime') {
+        return {
+          title: 'Anime 18+ Catalog',
+          items: nsfwItems,
+          isLoading: nsfwBrowseQuery.isLoading,
+          isError: nsfwBrowseQuery.isError,
+          refetch: nsfwBrowseQuery.refetch,
+        };
+      }
+      if (browseFilter === 'kdrama') {
+        return {
+          title: 'K-Drama 18+ Catalog',
+          items: nsfwItems,
+          isLoading: nsfwBrowseQuery.isLoading,
+          isError: nsfwBrowseQuery.isError,
+          refetch: nsfwBrowseQuery.refetch,
+        };
+      }
+      if (browseFilter === 'movies') {
+        return {
+          title: 'NSFW Movies Catalog',
+          items: nsfwItems.filter((item) => item.media_type === 'movie'),
+          isLoading: nsfwBrowseQuery.isLoading,
+          isError: nsfwBrowseQuery.isError,
+          refetch: nsfwBrowseQuery.refetch,
+        };
+      }
+      if (browseFilter === 'tv') {
+        return {
+          title: 'NSFW TV Catalog',
+          items: nsfwItems.filter((item) => item.media_type === 'tv'),
+          isLoading: nsfwBrowseQuery.isLoading,
+          isError: nsfwBrowseQuery.isError,
+          refetch: nsfwBrowseQuery.refetch,
+        };
+      }
       return {
         title: 'NSFW Only Catalog',
-        items: nsfwBrowseQuery.data ?? [],
+        items: nsfwItems,
         isLoading: nsfwBrowseQuery.isLoading,
         isError: nsfwBrowseQuery.isError,
         refetch: nsfwBrowseQuery.refetch,
@@ -264,6 +328,75 @@ export default function SearchScreen() {
 
   const showSearchResults = debouncedQuery.length > 0;
 
+  const searchPlaceholder = useMemo(() => {
+    switch (browseFilter) {
+      case 'anime':
+        return 'Search anime...';
+      case 'kdrama':
+        return 'Search K-Dramas...';
+      case 'movies':
+        return 'Search movies...';
+      case 'tv':
+        return 'Search TV shows...';
+      default:
+        return 'Search shows, movies...';
+    }
+  }, [browseFilter]);
+
+  const searchHeaderTitle = useMemo(() => {
+    switch (browseFilter) {
+      case 'anime':
+        return 'Anime Results';
+      case 'kdrama':
+        return 'K-Drama Results';
+      case 'movies':
+        return 'Movie Results';
+      case 'tv':
+        return 'TV Show Results';
+      default:
+        return 'Top Results';
+    }
+  }, [browseFilter]);
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      if (browseFilter === 'anime' || browseFilter === 'kdrama') {
+        filterScrollRef.current?.scrollToEnd({ animated: false });
+      } else if (browseFilter === 'trending') {
+        filterScrollRef.current?.scrollTo({ x: 0, animated: false });
+      }
+    }, 30);
+    return () => clearTimeout(id);
+  }, [browseFilter, showSearchResults, isDeveloper, nsfwOnly]);
+
+  const renderFilterPills = useCallback(
+    () => (
+      <ScrollView
+        ref={filterScrollRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filterPillsRow}
+      >
+        <NsfwFilterBadge />
+        {BROWSE_FILTERS.map((f) => {
+          const active = f.key === browseFilter;
+          return (
+            <Pressable
+              key={f.key}
+              onPress={() => setBrowseFilter(f.key)}
+              style={[styles.filterPill, active && styles.filterPillActive]}
+            >
+              <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
+                {f.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    ),
+    [browseFilter, setBrowseFilter]
+  );
+
   return (
     <View style={[styles.container, { paddingTop: insets.top + 6 }]}>
       {/* Netflix Search Header */}
@@ -276,7 +409,7 @@ export default function SearchScreen() {
           <Search size={18} color="#9CA3AF" />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search shows, movies..."
+            placeholder={searchPlaceholder}
             placeholderTextColor="#8C8C8C"
             value={inputText}
             onChangeText={setInputText}
@@ -299,30 +432,43 @@ export default function SearchScreen() {
 
       {showSearchResults ? (
         searchLoading && results.length === 0 ? (
-          <View style={styles.centerState}>
-            <ActivityIndicator size="large" color="#E50914" />
+          <View style={{ flex: 1 }}>
+            <View style={{ paddingHorizontal: 12 }}>{renderFilterPills()}</View>
+            <View style={styles.centerState}>
+              <ActivityIndicator size="large" color="#E50914" />
+            </View>
           </View>
         ) : searchError ? (
-          <View style={styles.centerState}>
-            <Text style={styles.errorText}>
-              {searchErrorMsg instanceof Error ? searchErrorMsg.message : 'Search failed'}
-            </Text>
-            <Pressable onPress={() => refetch()} style={styles.retryBtn}>
-              <Text style={styles.retryText}>Try Again</Text>
-            </Pressable>
+          <View style={{ flex: 1 }}>
+            <View style={{ paddingHorizontal: 12 }}>{renderFilterPills()}</View>
+            <View style={styles.centerState}>
+              <Text style={styles.errorText}>
+                {searchErrorMsg instanceof Error ? searchErrorMsg.message : 'Search failed'}
+              </Text>
+              <Pressable onPress={() => refetch()} style={styles.retryBtn}>
+                <Text style={styles.retryText}>Try Again</Text>
+              </Pressable>
+            </View>
           </View>
         ) : results.length === 0 ? (
-          <View style={styles.centerState}>
-            <Text style={styles.emptyTitle}>Oh darn. We don&apos;t have that.</Text>
-            <Text style={styles.emptySubtitle}>
-              Try searching for another movie, show, or actor.
-            </Text>
+          <View style={{ flex: 1 }}>
+            <View style={{ paddingHorizontal: 12 }}>{renderFilterPills()}</View>
+            <View style={styles.centerState}>
+              <Text style={styles.emptyTitle}>Oh darn. We don&apos;t have that.</Text>
+              <Text style={styles.emptySubtitle}>
+                {browseFilter === 'anime'
+                  ? 'Try searching for another anime title.'
+                  : browseFilter === 'kdrama'
+                    ? 'Try searching for another K-Drama or Korean film.'
+                    : 'Try searching for another movie, show, or actor.'}
+              </Text>
+            </View>
           </View>
         ) : (
           <FlatList
             data={results}
             numColumns={3}
-            keyExtractor={(item) => `search-${item.media_type}-${item.id}`}
+            keyExtractor={(item) => `search-${searchScope}-${item.media_type}-${item.id}`}
             renderItem={({ item }) => (
               <PosterGridCard
                 item={item}
@@ -331,7 +477,12 @@ export default function SearchScreen() {
                 onPress={handleContentPress}
               />
             )}
-            ListHeaderComponent={<Text style={styles.resultsHeader}>Top Results</Text>}
+            ListHeaderComponent={
+              <View>
+                {renderFilterPills()}
+                <Text style={styles.resultsHeader}>{searchHeaderTitle}</Text>
+              </View>
+            }
             columnWrapperStyle={styles.gridColumnWrap}
             contentContainerStyle={styles.gridList}
             showsVerticalScrollIndicator={false}
@@ -398,27 +549,7 @@ export default function SearchScreen() {
                 </View>
               )}
 
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.filterPillsRow}
-              >
-                {BROWSE_FILTERS.map((f) => {
-                  const active = f.key === browseFilter;
-                  return (
-                    <Pressable
-                      key={f.key}
-                      onPress={() => setBrowseFilter(f.key)}
-                      style={[styles.filterPill, active && styles.filterPillActive]}
-                    >
-                      <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
-                        {f.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-                <NsfwFilterBadge />
-              </ScrollView>
+              {renderFilterPills()}
 
               <Text style={styles.resultsHeader}>{browseData.title}</Text>
             </View>
@@ -506,12 +637,12 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   filterPillsRow: {
-    gap: 8,
+    gap: 6,
     paddingBottom: 14,
   },
   filterPill: {
     height: 32,
-    paddingHorizontal: 14,
+    paddingHorizontal: 11,
     borderRadius: 16,
     backgroundColor: '#1A1A1A',
     borderWidth: 1,
@@ -525,7 +656,7 @@ const styles = StyleSheet.create({
   },
   filterPillText: {
     color: '#D4D4D4',
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '600',
   },
   filterPillTextActive: {

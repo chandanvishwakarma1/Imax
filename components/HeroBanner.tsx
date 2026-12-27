@@ -42,7 +42,10 @@ export default React.memo(function HeroBanner({
 
   const title = item.media_type === 'movie' ? item.title : item.name || item.title;
   const posterUrl = getImageUrl(item.poster_path, 'w500');
-  const genres = getGenreTags(item.genre_ids, 3);
+  const genres =
+    item.genre_names && item.genre_names.length > 0
+      ? item.genre_names.slice(0, 3)
+      : getGenreTags(item.genre_ids, 3);
   const inList = isInMyList(item.id, item.media_type);
 
   return (

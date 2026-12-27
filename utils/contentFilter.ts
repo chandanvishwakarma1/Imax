@@ -130,3 +130,21 @@ export function isValidAnimeMetadata(
 
   return true;
 }
+
+/**
+ * Returns true when an item represents Anime (AniList/MAL IDs or Japanese Animation metadata)
+ * so Continue Watching and detail views route to `AnimeVideoPlayerModal`.
+ */
+export function isAnimeContentItem(
+  raw: (FilterableRawItem & { anilist_id?: number; mal_id?: number }) | null | undefined
+): boolean {
+  if (!raw) return false;
+  if (Boolean(raw.anilist_id) || Boolean(raw.mal_id)) return true;
+  const genres = raw.genre_ids || [];
+  if (!genres.includes(16)) return false;
+  if (genres.some((g) => EXCLUDED_ANIME_TV_GENRES.has(g))) return false;
+  return (
+    raw.original_language === 'ja' ||
+    (Array.isArray(raw.origin_country) && raw.origin_country.includes('JP'))
+  );
+}

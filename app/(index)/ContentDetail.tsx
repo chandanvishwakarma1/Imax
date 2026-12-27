@@ -13,7 +13,9 @@ import AnimeVideoPlayerModal from '@/components/AnimeVideoPlayerModal';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { GENRE_NAMES } from '@/constants/Genres';
 import { useLibrary } from '@/hooks/useLibrary';
+import { isAnimeContentItem } from '@/utils/contentFilter';
 import {
+  useAnimeMeta,
   useContentCredits,
   useContentVideos,
   useMovieDetails,
@@ -650,6 +652,7 @@ export default function ContentDetail() {
 
   const isAniListItem = Boolean(content?.anilist_id);
   const { data: resolvedTmdb } = useResolveTmdbForAnime(content);
+  const { data: animeMeta } = useAnimeMeta(content);
   const tmdbId = isAniListItem ? (resolvedTmdb?.id ?? 0) : (content?.id ?? 0);
   const isSeries = (isAniListItem ? (resolvedTmdb?.media_type ?? content?.media_type) : content?.media_type) === 'tv';
   const [selectedSeason, setSelectedSeason] = useState(1);
@@ -757,17 +760,45 @@ export default function ContentDetail() {
     }
   }, [content]);
 
+  const contentGenreNames = content?.genre_names;
+  const contentGenreIds = content?.genre_ids;
+  const animeMetaGenres = animeMeta?.genres;
+
   const genreLine = useMemo(() => {
+    if (animeMetaGenres && animeMetaGenres.length > 0) {
+      return animeMetaGenres.slice(0, 4).join(' • ');
+    }
+    if (contentGenreNames && contentGenreNames.length > 0) {
+      return contentGenreNames.slice(0, 4).join(' • ');
+    }
     const detailed = isSeries ? seriesDetails?.genres : movieDetails?.genres;
     if (detailed && detailed.length > 0) {
       return detailed.map((g) => g.name).slice(0, 4).join(' • ');
     }
-    return (content?.genre_ids || [])
+    return (contentGenreIds || [])
       .map((id) => GENRE_NAMES[id])
       .filter(Boolean)
       .slice(0, 4)
       .join(' • ');
-  }, [isSeries, seriesDetails, movieDetails, content?.genre_ids]);
+  }, [animeMetaGenres, contentGenreNames, isSeries, seriesDetails, movieDetails, contentGenreIds]);
+
+  const enrichedContent = useMemo(() => {
+    if (!content) return null;
+    if (!animeMeta) return content;
+    return {
+      ...content,
+      anilist_id: content.anilist_id ?? animeMeta.anilistId,
+      mal_id: content.mal_id ?? animeMeta.malId,
+      english_title: content.english_title ?? animeMeta.englishTitle,
+      romaji_title: content.romaji_title ?? animeMeta.romajiTitle,
+      native_title: content.native_title ?? animeMeta.nativeTitle,
+      title_synonyms: content.title_synonyms ?? animeMeta.synonyms,
+      genre_names: content.genre_names ?? animeMeta.genres,
+      runtime_minutes: content.runtime_minutes ?? animeMeta.durationMin,
+      episode_runtime_minutes:
+        content.episode_runtime_minutes ?? animeMeta.durationMin,
+    };
+  }, [content, animeMeta]);
 
   if (!content) {
     return (
@@ -792,8 +823,13 @@ export default function ContentDetail() {
   const runtimeLabel = isSeries
     ? seriesDetails?.number_of_seasons
       ? `${seriesDetails.number_of_seasons} Season${seriesDetails.number_of_seasons > 1 ? 's' : ''}`
-      : formatRuntime(seriesDetails?.episode_run_time?.[0])
-    : formatRuntime(movieDetails?.runtime);
+      : formatRuntime(
+          seriesDetails?.episode_run_time?.[0] ??
+            content.episode_runtime_minutes ??
+            content.runtime_minutes ??
+            animeMeta?.durationMin
+        )
+    : formatRuntime(movieDetails?.runtime ?? content.runtime_minutes ?? animeMeta?.durationMin);
 
   const inMyList = isInMyList(content.id, content.media_type);
   const liked = isLiked(content.id, content.media_type);
@@ -1038,9 +1074,7 @@ export default function ContentDetail() {
         />
       )}
 
-      {isAniListItem ||
-      Boolean(content.mal_id) ||
-      (content.original_language === 'ja' && content.genre_ids?.includes(16)) ? (
+      {isAnimeContentItem(enrichedContent ?? content) ? (
         <AnimeVideoPlayerModal
           visible={playerVisible}
           onClose={() => setPlayerVisible(false)}
@@ -1049,9 +1083,17 @@ export default function ContentDetail() {
           season={activeEpisode.season}
           episode={activeEpisode.episode}
           title={title}
-          item={content}
+          item={enrichedContent ?? content}
           tmdbId={resolvedTmdb?.id}
           tmdbMediaType={resolvedTmdb?.media_type}
+          expectedDurationMin={
+            isSeries
+              ? (content.episode_runtime_minutes ??
+                content.runtime_minutes ??
+                animeMeta?.durationMin ??
+                seriesDetails?.episode_run_time?.[0])
+              : (content.runtime_minutes ?? animeMeta?.durationMin ?? movieDetails?.runtime)
+          }
         />
       ) : (
         <VideoPlayerModal
@@ -1063,6 +1105,12 @@ export default function ContentDetail() {
           episode={activeEpisode.episode}
           title={title}
           item={content}
+          imdbId={isSeries ? seriesDetails?.imdb_id : movieDetails?.imdb_id}
+          expectedDurationMin={
+            isSeries
+              ? (content.episode_runtime_minutes ?? seriesDetails?.episode_run_time?.[0])
+              : (content.runtime_minutes ?? movieDetails?.runtime)
+          }
         />
       )}
 

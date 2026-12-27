@@ -3,7 +3,7 @@ export type NsfwTabScope = 'all' | 'kdrama' | 'anime';
 export interface NsfwCategoryDef {
   id: string;
   label: string;
-  group: 'home' | 'anime-genre' | 'anime-theme' | 'anime-fantasy' | 'kdrama';
+  group: 'home' | 'anime-base-genre' | 'anime-genre' | 'anime-theme' | 'anime-fantasy' | 'kdrama';
   /** Optional TMDB search terms queried with include_adult=true */
   queries?: string[];
   /** Optional /discover endpoint spec */
@@ -210,6 +210,62 @@ export const NSFW_HOME_CATEGORIES: NsfwCategoryDef[] = [
 ];
 
 export const NSFW_ANIME_CATEGORIES: NsfwCategoryDef[] = [
+  // Standard + 18+ AniList Genres
+  { id: 'anime-genre-action', label: 'Action', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-adventure', label: 'Adventure', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-comedy', label: 'Comedy', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-drama', label: 'Drama', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-ecchi', label: 'Ecchi', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-fantasy', label: 'Fantasy', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-hentai', label: 'Hentai (18+)', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-horror', label: 'Horror', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-mahou-shoujo', label: 'Mahou Shoujo', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-mecha', label: 'Mecha', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-music', label: 'Music', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-mystery', label: 'Mystery', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-psychological', label: 'Psychological', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-romance', label: 'Romance', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-scifi', label: 'Sci-Fi', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-slice-of-life', label: 'Slice of Life', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-sports', label: 'Sports', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-supernatural', label: 'Supernatural', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-thriller', label: 'Thriller', group: 'anime-base-genre', strictScope: 'anime' },
+  // 18+ NSFW AniList Genres & Themes
+  { id: 'anime-genre-rape', label: 'Rape', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-bondage', label: 'Bondage', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-sex-toys', label: 'Sex Toys', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-female-harem', label: 'Female Harem', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-harem', label: 'Harem', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-large-breasts', label: 'Large Breasts', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-flat-chest', label: 'Flat Chest', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-nudity', label: 'Nudity', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-ahegao', label: 'Ahegao', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-anal-sex', label: 'Anal Sex', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-boobjob', label: 'Boobjob', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-fellatio', label: 'Fellatio', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-handjob', label: 'Handjob', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-nakadashi', label: 'Nakadashi', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-group-sex', label: 'Group Sex', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-threesome', label: 'Threesome', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-netorare', label: 'Netorare', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-defloration', label: 'Defloration', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-lactation', label: 'Lactation', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-public-sex', label: 'Public Sex', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-exhibitionism', label: 'Exhibitionism', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-femdom', label: 'Femdom', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-swapping', label: 'Swapping', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-tentacles', label: 'Tentacles', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-futanari', label: 'Futanari', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-masturbation', label: 'Masturbation', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-prostitution', label: 'Prostitution', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-virginity', label: 'Virginity', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-milf', label: 'MILF', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-succubus', label: 'Succubus', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-monster-girl', label: 'Monster Girl', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-maids', label: 'Maids', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-office-lady', label: 'Office Lady', group: 'anime-base-genre', strictScope: 'anime' },
+  { id: 'anime-genre-yuri', label: 'Yuri', group: 'anime-base-genre', strictScope: 'anime' },
+
   { id: 'hentai', label: 'Hentai', group: 'anime-genre', queries: ['hentai', 'ecchi'], discover: { media: 'movie', language: 'ja', genres: '16', certCountry: 'JP', cert: 'R18+' }, strictScope: 'anime' },
   { id: 'uncensored-hentai', label: 'Uncensored Hentai', group: 'anime-genre', queries: ['uncensored', 'hentai'], discover: { media: 'movie', language: 'ja', genres: '16', certCountry: 'JP', cert: 'R18+', sortBy: 'vote_count.desc' }, strictScope: 'anime' },
   { id: 'ecchi', label: 'Ecchi', group: 'anime-genre', queries: ['ecchi', 'harem'], discover: { media: 'tv', language: 'ja', genres: '16', sortBy: 'popularity.desc' }, strictScope: 'anime' },

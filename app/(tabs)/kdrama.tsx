@@ -903,7 +903,12 @@ export default function KDramaScreen() {
             <Text style={styles.headerTitle}>K-Drama</Text>
           </View>
           <Pressable
-            onPress={() => router.navigate('/(tabs)/search')}
+            onPress={() =>
+              router.navigate({
+                pathname: '/(tabs)/search',
+                params: { scope: 'kdrama', ts: String(Date.now()) },
+              })
+            }
             hitSlop={10}
             style={styles.searchBtn}
           >

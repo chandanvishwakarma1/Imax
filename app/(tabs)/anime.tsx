@@ -935,7 +935,12 @@ export default function AnimeScreen() {
             <Text style={styles.headerTitle}>Anime</Text>
           </View>
           <Pressable
-            onPress={() => router.navigate('/(tabs)/search')}
+            onPress={() =>
+              router.navigate({
+                pathname: '/(tabs)/search',
+                params: { scope: 'anime', ts: String(Date.now()) },
+              })
+            }
             hitSlop={10}
             style={styles.searchBtn}
           >

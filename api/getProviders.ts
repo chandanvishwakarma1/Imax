@@ -2,6 +2,7 @@ import {
   fetchAniListAnimeFeed,
   fetchAniListNsfwCategory,
   isAniListCategorySupported,
+  searchAniListAnime,
 } from '@/api/anilist';
 import { NSFW_CATEGORY_BY_ID } from '@/constants/nsfwCatalog';
 import {
@@ -64,6 +65,7 @@ export interface ContentItem {
   vote_average: number;
   vote_count: number;
   genre_ids: number[];
+  genre_names?: string[];
   media_type: 'movie' | 'tv';
   first_air_date?: string;
   name?: string;
@@ -73,6 +75,11 @@ export interface ContentItem {
   anilist_id?: number;
   mal_id?: number;
   native_title?: string;
+  english_title?: string;
+  romaji_title?: string;
+  title_synonyms?: string[];
+  runtime_minutes?: number;
+  episode_runtime_minutes?: number;
 }
 
 export interface SeasonInfo {
@@ -255,6 +262,8 @@ function mapContentItem(item: any, explicitType?: 'movie' | 'tv'): ContentItem {
     first_air_date: item.first_air_date,
     name: item.name,
     original_language: item.original_language,
+    native_title: item.original_title || item.original_name || undefined,
+    english_title: item.title || item.name || undefined,
     popularity: typeof item.popularity === 'number' ? item.popularity : undefined,
     adult: typeof item.adult === 'boolean' ? item.adult : undefined,
   };
@@ -357,17 +366,94 @@ export const getMoreProviderContent = async (
   };
 };
 
-/** Search for movies and TV shows by query */
+export type SearchScope = 'all' | 'movies' | 'tv' | 'kdrama' | 'anime';
+
+/** Search content across the active tab scope (All, Movies, TV, K-Drama, or Anime) */
 export const searchContent = async (
   query: string,
-  page = 1
+  page = 1,
+  scope: SearchScope = 'all'
 ): Promise<{ items: ContentItem[]; totalPages: number; totalResults: number }> => {
-  if (!query.trim()) {
+  const trimmed = query.trim();
+  if (!trimmed) {
     return { items: [], totalPages: 0, totalResults: 0 };
   }
 
+  if (scope === 'anime') {
+    const res = await searchAniListAnime(trimmed, page);
+    return {
+      items: res.items,
+      totalPages: res.hasMore ? page + 1 : page,
+      totalResults: res.items.length,
+    };
+  }
+
+  if (scope === 'kdrama') {
+    const tvPageA = (page - 1) * 2 + 1;
+    const tvPageB = tvPageA + 1;
+    const encoded = encodeURIComponent(trimmed);
+    const adultParam = getTmdbIncludeAdultParam();
+
+    const [tvA, tvB, movieRes] = await Promise.all([
+      tmdbFetch<any>(`/search/tv?query=${encoded}&${adultParam}&language=en-US&page=${tvPageA}`),
+      tmdbFetch<any>(`/search/tv?query=${encoded}&${adultParam}&language=en-US&page=${tvPageB}`),
+      tmdbFetch<any>(`/search/movie?query=${encoded}&${adultParam}&language=en-US&page=${page}`),
+    ]);
+
+    const rawCandidates: { raw: any; mediaType: 'tv' | 'movie' }[] = [
+      ...(tvA?.results || []).map((raw: any) => ({ raw, mediaType: 'tv' as const })),
+      ...(tvB?.results || []).map((raw: any) => ({ raw, mediaType: 'tv' as const })),
+      ...(movieRes?.results || []).map((raw: any) => ({ raw, mediaType: 'movie' as const })),
+    ];
+
+    const seen = new Set<string>();
+    const items: ContentItem[] = [];
+    for (const entry of rawCandidates) {
+      if (!entry.raw?.id) continue;
+      const key = `${entry.mediaType}:${entry.raw.id}`;
+      if (seen.has(key)) continue;
+      if (
+        !isKoreanContentMetadata(entry.raw) ||
+        (isNsfwOnlyMode() && !isExplicitAdultMetadata(entry.raw))
+      ) {
+        continue;
+      }
+      seen.add(key);
+      items.push(mapContentItem(entry.raw, entry.mediaType));
+    }
+
+    const totalPages = Math.max(
+      Math.ceil((tvA?.total_pages || 1) / 2),
+      movieRes?.total_pages || 1
+    );
+    return {
+      items,
+      totalPages,
+      totalResults: items.length,
+    };
+  }
+
+  if (scope === 'movies' || scope === 'tv') {
+    const mediaType: 'movie' | 'tv' = scope === 'movies' ? 'movie' : 'tv';
+    const data = await tmdbFetch<any>(
+      `/search/${mediaType}?query=${encodeURIComponent(trimmed)}&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+    );
+    const items: ContentItem[] = (data.results || [])
+      .filter(
+        (item: any) =>
+          isAllowedFeedItem(item) && (!isNsfwOnlyMode() || isExplicitAdultMetadata(item))
+      )
+      .map((item: any) => mapContentItem(item, mediaType));
+
+    return {
+      items,
+      totalPages: data.total_pages || 1,
+      totalResults: data.total_results || 0,
+    };
+  }
+
   const data = await tmdbFetch<any>(
-    `/search/multi?query=${encodeURIComponent(query)}&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
+    `/search/multi?query=${encodeURIComponent(trimmed)}&${getTmdbIncludeAdultParam()}&language=en-US&page=${page}`
   );
 
   const items: ContentItem[] = (data.results || [])
@@ -389,9 +475,10 @@ export const searchContent = async (
 /** Get more search results (for pagination) */
 export const getMoreSearchResults = async (
   query: string,
-  currentPage: number
+  currentPage: number,
+  scope: SearchScope = 'all'
 ): Promise<{ items: ContentItem[]; hasMore: boolean }> => {
-  const result = await searchContent(query, currentPage + 1);
+  const result = await searchContent(query, currentPage + 1, scope);
   return {
     items: result.items,
     hasMore: result.totalPages > currentPage + 1,

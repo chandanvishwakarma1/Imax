@@ -8,6 +8,7 @@ import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { useAppUpdates } from '@/hooks/useAppUpdates';
 import { useDownloadManager } from '@/hooks/useDownloadManager';
 import { ContinueWatchingEntry, useLibrary } from '@/hooks/useLibrary';
+import { isAnimeContentItem } from '@/utils/contentFilter';
 import { formatSpeed } from '@/utils/hlsDownloader';
 import { formatPublicFolderLabel, isPublicDirectoryAccessible } from '@/utils/publicStorage';
 import { useRouter } from 'expo-router';
@@ -112,7 +113,12 @@ export default function ImaxProfileScreen() {
           <Text style={styles.headerTitle}>IMAX</Text>
         </View>
         <Pressable
-          onPress={() => router.navigate('/(tabs)/search')}
+          onPress={() =>
+            router.navigate({
+              pathname: '/(tabs)/search',
+              params: { scope: 'all', ts: String(Date.now()) },
+            })
+          }
           hitSlop={10}
           style={styles.searchBtn}
         >
@@ -294,7 +300,7 @@ export default function ImaxProfileScreen() {
       </ScrollView>
 
       {playerState.item &&
-        (playerState.item.anilist_id || playerState.item.mal_id ? (
+        (isAnimeContentItem(playerState.item) ? (
           <AnimeVideoPlayerModal
             visible={playerState.visible}
             onClose={() => setPlayerState((prev) => ({ ...prev, visible: false }))}

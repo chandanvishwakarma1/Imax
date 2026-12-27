@@ -67,3 +67,35 @@ export function getGenreTags(genreIds?: number[], limit = 3): string[] {
   }
   return tags;
 }
+
+const ANILIST_TO_TMDB_GENRE_ID: Record<string, number> = {
+  action: 28,
+  adventure: 12,
+  comedy: 35,
+  drama: 18,
+  fantasy: 14,
+  horror: 27,
+  music: 10402,
+  mystery: 9648,
+  romance: 10749,
+  'sci-fi': 878,
+  thriller: 53,
+};
+
+/**
+ * Maps string genre names (e.g. from AniList) to closest TMDB genre IDs while
+ * preserving Animation (16) for anime metadata guards when requested.
+ */
+export function mapGenreNamesToIds(names?: string[], includeAnimation = false): number[] {
+  const ids: number[] = [];
+  for (const name of names || []) {
+    const id = ANILIST_TO_TMDB_GENRE_ID[name.trim().toLowerCase()];
+    if (id && !ids.includes(id)) {
+      ids.push(id);
+    }
+  }
+  if (includeAnimation && !ids.includes(16)) {
+    ids.push(16);
+  }
+  return ids;
+}
