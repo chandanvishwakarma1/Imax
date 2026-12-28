@@ -283,7 +283,7 @@ function mapAniListMediaToContent(m: any): ContentItem {
     id: m.id,
     anilist_id: m.id,
     mal_id: typeof m.idMal === 'number' ? m.idMal : undefined,
-    native_title: m.title?.romaji || m.title?.native,
+    native_title: m.title?.native || m.title?.romaji || undefined,
     english_title: m.title?.english || undefined,
     romaji_title: m.title?.romaji || undefined,
     title_synonyms: synonyms?.length ? synonyms : undefined,

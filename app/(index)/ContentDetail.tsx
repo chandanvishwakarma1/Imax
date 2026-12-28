@@ -31,6 +31,7 @@ import {
   ArrowLeft,
   Check,
   ChevronDown,
+  ChevronRight,
   Download,
   Play,
   Plus,
@@ -547,6 +548,45 @@ const TrailersTab = React.memo(function TrailersTab({
   );
 });
 
+const ENGLISH_SIGNAL_RE =
+  /\b(the|and|of|with|my|your|his|her|their|this|that|from|about|into|over|under|when|where|what|why|how|not|but|for|are|was|were|will|would|could|should|she|he|they|you|our|is|it|its|by|as|all|new|life|world|love|girl|boy|story|wedding|firefly|amazing|chemistry|type|episode|season|part|special|movie)\b/i;
+
+const ROMAJI_WORD_RE =
+  /\b(no|wa|ga|wo|ni|de|kara|made|kedo|janai|nai|ane|imouto|otouto|oniichan|oneechan|sensei|senpai|kouhai|desu|masu|suru|naru|iru|aru|boku|ore|watashi|kimi|anata|suki|ecchi|hentai|isekai|mahou|shoujo|shounen|kanojo|kareshi|tsuma|haha|musume|tensei|maou|yuusha|sekai|monogatari|nikki|yomeiri|hotaru|aishou|batsugun|mukatsuku)\b/i;
+
+function isLikelyRomajiWord(word: string): boolean {
+  const w = word.toLowerCase().replace(/[^a-zāīūēō]/g, '');
+  if (!w) return false;
+  if (/[lvqx]/i.test(w)) return false;
+  if (/(?:th|wh|sh$|ch$|ck|gh|ph|qu|str|spr|spl)/i.test(w)) return false;
+  if (!/[aiueonāīūēō]$/i.test(w)) return false;
+  return /^(?:[kstnhmyrwgzdbpjfy]?[aiueoāīūēō]|sh[aiueoāīūēō]|ch[aiueoāīūēō]|ts[uū]|n(?![aiueoāīūēō])|kk|ss|tt|pp|cc)+$/.test(
+    w
+  );
+}
+
+function detectAliasLabel(text: string): string {
+  if (/[\uAC00-\uD7AF\u1100-\u11FF]/.test(text)) return 'Korean';
+  if (/[\u3040-\u30FF\u4E00-\u9FFF]/.test(text)) return 'Japanese';
+  if (/[\u0400-\u04FF]/.test(text)) return 'Russian';
+  if (/[\u0600-\u06FF]/.test(text)) return 'Arabic';
+  if (/[\u0E00-\u0E7F]/.test(text)) return 'Thai';
+
+  if (/[āīūēōĀĪŪĒŌ]/.test(text)) return 'Romaji';
+
+  const romajiHits = (text.match(new RegExp(ROMAJI_WORD_RE.source, 'gi')) ?? []).length;
+  const englishHits = (text.match(new RegExp(ENGLISH_SIGNAL_RE.source, 'gi')) ?? []).length;
+  if (romajiHits > englishHits) return 'Romaji';
+  if (englishHits > romajiHits) return 'English';
+
+  const words = text.split(/\s+/).filter((w) => /[a-z]/i.test(w));
+  if (words.length > 0) {
+    const romajiWordCount = words.filter(isLikelyRomajiWord).length;
+    if (romajiWordCount / words.length >= 0.7) return 'Romaji';
+  }
+  return 'English';
+}
+
 const SeasonPickerModal = React.memo(function SeasonPickerModal({
   visible,
   seasons,
@@ -659,6 +699,7 @@ export default function ContentDetail() {
   const [seasonPickerVisible, setSeasonPickerVisible] = useState(false);
   const [activeTab, setActiveTab] = useState<DetailTab>(isSeries ? 'episodes' : 'similar');
   const [overviewExpanded, setOverviewExpanded] = useState(false);
+  const [aliasesModalVisible, setAliasesModalVisible] = useState(false);
   const [inlineTrailerActive, setInlineTrailerActive] = useState(false);
 
   const [activeEpisode, setActiveEpisode] = useState({ season: 1, episode: 1 });
@@ -799,6 +840,37 @@ export default function ContentDetail() {
         content.episode_runtime_minutes ?? animeMeta.durationMin,
     };
   }, [content, animeMeta]);
+
+  const displayTitle = content
+    ? content.media_type === 'movie'
+      ? content.title
+      : content.name || content.title
+    : '';
+
+  const animeAliases = useMemo(() => {
+    if (!content) return [] as { label: string; value: string }[];
+    const mainKey = (displayTitle || '').trim().toLowerCase();
+    const candidates: { label: string; value?: string }[] = [
+      { label: 'English', value: enrichedContent?.english_title },
+      { label: 'Romaji', value: enrichedContent?.romaji_title },
+      { label: 'Japanese', value: enrichedContent?.native_title },
+      ...(enrichedContent?.title_synonyms ?? []).map((s) => ({
+        label: detectAliasLabel(s),
+        value: s,
+      })),
+    ];
+    const seen = new Set<string>();
+    const result: { label: string; value: string }[] = [];
+    for (const entry of candidates) {
+      const cleaned = typeof entry.value === 'string' ? entry.value.trim() : '';
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (key === mainKey || seen.has(key)) continue;
+      seen.add(key);
+      result.push({ label: entry.label, value: cleaned });
+    }
+    return result;
+  }, [content, displayTitle, enrichedContent]);
 
   if (!content) {
     return (
@@ -977,6 +1049,16 @@ export default function ContentDetail() {
             </Pressable>
           )}
 
+          {animeAliases.length > 0 && (
+            <Pressable
+              onPress={() => setAliasesModalVisible(true)}
+              style={({ pressed }) => [styles.aliasesTriggerRow, pressed && { opacity: 0.72 }]}
+            >
+              <Text style={styles.aliasesTriggerText}>Aliases</Text>
+              <ChevronRight size={16} color="#B3B3B3" />
+            </Pressable>
+          )}
+
           {!!genreLine && (
             <Text style={styles.creditLine} numberOfLines={1}>
               {genreLine}
@@ -1073,6 +1155,55 @@ export default function ContentDetail() {
           onClose={() => setSeasonPickerVisible(false)}
         />
       )}
+
+        <Modal
+          visible={aliasesModalVisible}
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+          onRequestClose={() => setAliasesModalVisible(false)}
+        >
+          <View style={styles.aliasesModalBackdrop}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setAliasesModalVisible(false)}
+            />
+            <View style={[styles.aliasesModalCard, { marginBottom: Math.max(16, insets.bottom) }]}>
+              <View style={styles.aliasesModalHeader}>
+                <View style={{ flex: 1, paddingRight: 12 }}>
+                  <Text style={styles.aliasesModalTitle} numberOfLines={2}>
+                    {displayTitle}
+                  </Text>
+                  <Text style={styles.aliasesModalSubtitle}>
+                    All Aliases ({animeAliases.length})
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => setAliasesModalVisible(false)}
+                  hitSlop={10}
+                  style={styles.aliasesCloseBtn}
+                >
+                  <X size={18} color="#FFFFFF" />
+                </Pressable>
+              </View>
+
+              <ScrollView
+                style={styles.aliasesScroll}
+                contentContainerStyle={styles.aliasesScrollContent}
+                showsVerticalScrollIndicator={false}
+              >
+                {animeAliases.map((alias, idx) => (
+                  <View key={`${alias.label}-${idx}`} style={styles.aliasItemCard}>
+                    <Text style={styles.aliasItemLabel}>{alias.label}</Text>
+                    <Text style={styles.aliasItemValue} selectable>
+                      {alias.value}
+                    </Text>
+                  </View>
+                ))}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
 
       {isAnimeContentItem(enrichedContent ?? content) ? (
         <AnimeVideoPlayerModal
@@ -1278,6 +1409,91 @@ const styles = StyleSheet.create({
   creditLabel: {
     color: '#A3A3A3',
     fontWeight: '600',
+  },
+  aliasesTriggerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    marginTop: 2,
+    marginBottom: 4,
+    paddingVertical: 2,
+  },
+  aliasesTriggerText: {
+    color: '#D4D4D4',
+    fontSize: 13,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  aliasesModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.84)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+  },
+  aliasesModalCard: {
+    width: '100%',
+    maxWidth: 420,
+    maxHeight: '72%',
+    backgroundColor: '#141414',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#2A2A2A',
+    padding: 18,
+  },
+  aliasesModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  aliasesModalTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  aliasesModalSubtitle: {
+    color: '#9CA3AF',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 3,
+  },
+  aliasesCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#242424',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  aliasesScroll: {
+    flexGrow: 0,
+  },
+  aliasesScrollContent: {
+    gap: 8,
+  },
+  aliasItemCard: {
+    backgroundColor: '#1C1C1C',
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#2E2E2E',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  aliasItemLabel: {
+    color: '#E50914',
+    fontSize: 10.5,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.7,
+    marginBottom: 3,
+  },
+  aliasItemValue: {
+    color: '#F5F5F5',
+    fontSize: 13.5,
+    fontWeight: '500',
+    lineHeight: 19,
   },
   iconActionsRow: {
     flexDirection: 'row',
