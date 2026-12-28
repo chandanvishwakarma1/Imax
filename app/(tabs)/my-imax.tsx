@@ -239,7 +239,18 @@ export default function ImaxProfileScreen() {
 
         {continueWatching.length > 0 && (
           <View style={styles.cwSection}>
-            <Text style={styles.sectionTitle}>Continue Watching</Text>
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/ViewAll',
+                  params: { section: 'continue-watching', title: 'Continue Watching' },
+                })
+              }
+              style={styles.cwHeaderRow}
+            >
+              <Text style={styles.sectionTitle}>Continue Watching</Text>
+              <ChevronRight size={18} color="#B3B3B3" />
+            </Pressable>
             <FlatList
               horizontal
               data={continueWatching}
@@ -265,6 +276,12 @@ export default function ImaxProfileScreen() {
             data={myList}
             isLoading={false}
             isError={false}
+            onViewAll={() =>
+              router.push({
+                pathname: '/ViewAll',
+                params: { section: 'my-list', title: 'My List' },
+              })
+            }
             onContentPress={handleContentPress}
           />
         )}
@@ -275,6 +292,12 @@ export default function ImaxProfileScreen() {
             data={likedItems}
             isLoading={false}
             isError={false}
+            onViewAll={() =>
+              router.push({
+                pathname: '/ViewAll',
+                params: { section: 'liked-list', title: "Titles You've Liked" },
+              })
+            }
             onContentPress={handleContentPress}
           />
         )}
@@ -477,12 +500,17 @@ const styles = StyleSheet.create({
   cwSection: {
     marginBottom: 24,
   },
+  cwHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    marginBottom: 10,
+  },
   sectionTitle: {
     fontSize: 18,
     fontWeight: '700',
     color: '#FFFFFF',
-    paddingHorizontal: 14,
-    marginBottom: 10,
   },
   cwList: {
     paddingHorizontal: 14,

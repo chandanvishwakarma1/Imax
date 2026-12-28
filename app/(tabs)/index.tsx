@@ -48,7 +48,7 @@ import {
 } from '@/utils/feedRotation';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { ChevronDown, Search, X } from 'lucide-react-native';
+import { ChevronDown, ChevronRight, Search, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
@@ -1159,7 +1159,13 @@ export default function Index() {
 
         {filteredContinueWatching.length > 0 && (
           <View style={styles.cwSection}>
-            <Text style={styles.cwHeaderTitle}>Continue Watching for You</Text>
+            <Pressable
+              onPress={() => handleViewAll('continue-watching', 'Continue Watching')}
+              style={styles.cwHeaderRow}
+            >
+              <Text style={styles.cwHeaderTitle}>Continue Watching for You</Text>
+              <ChevronRight size={18} color="#B3B3B3" />
+            </Pressable>
             <FlatList
               horizontal
               data={filteredContinueWatching}
@@ -1188,6 +1194,7 @@ export default function Index() {
       onRefresh,
       handleContentPress,
       handlePlayItem,
+      handleViewAll,
       heroTopPadding,
       filteredContinueWatching,
       handleContinuePlay,
@@ -1568,12 +1575,17 @@ const styles = StyleSheet.create({
   cwSection: {
     marginBottom: 24,
   },
+  cwHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    marginBottom: 10,
+  },
   cwHeaderTitle: {
     fontSize: 18,
     fontWeight: '700',
     color: '#FFFFFF',
-    paddingHorizontal: 14,
-    marginBottom: 10,
   },
   cwList: {
     paddingHorizontal: 14,

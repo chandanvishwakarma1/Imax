@@ -1,12 +1,16 @@
 import { ContentItem, getImageUrl } from '@/api/getProviders';
+import AnimeVideoPlayerModal from '@/components/AnimeVideoPlayerModal';
+import { ContinueWatchingCard } from '@/components/NetflixCard';
+import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
-import { useLibrary } from '@/hooks/useLibrary';
+import { ContinueWatchingEntry, useLibrary } from '@/hooks/useLibrary';
 import { useInfiniteSectionContent } from '@/hooks/useProviders';
+import { isAnimeContentItem } from '@/utils/contentFilter';
 import { deduplicateItems } from '@/utils/feedRotation';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Check, Plus } from 'lucide-react-native';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
@@ -92,15 +96,62 @@ const SECTION_TITLES: Record<string, string> = {
   'popular-series': 'Popular TV Shows',
   'popular-movies': 'Popular Movies',
   'top-india': 'Top 10 in India',
+  'my-list': 'My List',
+  'liked-list': "Titles You've Liked",
+  'continue-watching': 'Continue Watching',
 };
 
 export default function ViewAll() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { isInMyList, toggleMyList, recordView } = useLibrary();
+  const {
+    myList,
+    likedItems,
+    continueWatching,
+    isInMyList,
+    toggleMyList,
+    recordView,
+    recordWatch,
+    removeContinueWatching,
+  } = useLibrary();
+  const [playerState, setPlayerState] = useState<{
+    visible: boolean;
+    item: ContentItem | null;
+    season: number;
+    episode: number;
+  }>({ visible: false, item: null, season: 1, episode: 1 });
+
+  const handleContinuePlay = useCallback(
+    (entry: ContinueWatchingEntry) => {
+      recordWatch(entry.item, entry.season ?? 1, entry.episode ?? 1);
+      setPlayerState({
+        visible: true,
+        item: entry.item,
+        season: entry.season ?? 1,
+        episode: entry.episode ?? 1,
+      });
+    },
+    [recordWatch]
+  );
+
+  const handleContentPress = useCallback(
+    (item: ContentItem) => {
+      recordView(item);
+      router.push({
+        pathname: '/ContentDetail',
+        params: { content: JSON.stringify(item) },
+      });
+    },
+    [recordView, router]
+  );
   useDeveloperAccess();
   const { section, title: customTitle } = useLocalSearchParams();
   const sectionType = (section as string) || 'trending-week';
+  const isMyListSection = sectionType === 'my-list';
+  const isLikedListSection = sectionType === 'liked-list';
+  const isContinueWatchingSection = sectionType === 'continue-watching';
+  const isLocalLibrarySection =
+    isMyListSection || isLikedListSection || isContinueWatchingSection;
   const title =
     (typeof customTitle === 'string' && customTitle.trim()) ||
     SECTION_TITLES[sectionType] ||
@@ -108,24 +159,38 @@ export default function ViewAll() {
 
   const {
     data: pagesData,
-    isLoading,
-    isError,
+    isLoading: remoteLoading,
+    isError: remoteError,
     hasNextPage,
     isFetchingNextPage,
     fetchNextPage,
     refetch,
   } = useInfiniteSectionContent(sectionType);
 
+  const isLoading = isLocalLibrarySection ? false : remoteLoading;
+  const isError = isLocalLibrarySection ? false : remoteError;
+
   const data = useMemo(() => {
+    if (isMyListSection) return myList;
+    if (isLikedListSection) return likedItems;
+    if (isContinueWatchingSection) return continueWatching.map((entry) => entry.item);
     const flattened = pagesData?.pages.flatMap((page) => page.items) ?? [];
     return deduplicateItems(flattened);
-  }, [pagesData]);
+  }, [
+    isMyListSection,
+    isLikedListSection,
+    isContinueWatchingSection,
+    myList,
+    likedItems,
+    continueWatching,
+    pagesData,
+  ]);
 
   const handleLoadMore = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage) {
+    if (!isLocalLibrarySection && hasNextPage && !isFetchingNextPage) {
       void fetchNextPage();
     }
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [isLocalLibrarySection, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   if (isLoading) {
     return (
@@ -163,43 +228,95 @@ export default function ViewAll() {
         <View style={styles.placeholder} />
       </View>
 
-      <FlatList
-        data={data}
-        renderItem={({ item }) => (
-          <ContentCard
-            item={item}
-            inMyList={isInMyList(item.id, item.media_type)}
-            onToggleMyList={toggleMyList}
-            onPress={() => {
-              recordView(item);
-              router.push({
-                pathname: '/ContentDetail',
-                params: { content: JSON.stringify(item) },
-              });
-            }}
-          />
-        )}
-        keyExtractor={(item) => `viewall-${item.media_type}-${item.id}`}
-        numColumns={3}
-        contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 28 }]}
-        columnWrapperStyle={styles.columnWrapper}
-        showsVerticalScrollIndicator={false}
-        onEndReached={handleLoadMore}
-        onEndReachedThreshold={0.5}
-        removeClippedSubviews
-        ListFooterComponent={
-          isFetchingNextPage ? (
-            <View style={{ paddingVertical: 18 }}>
-              <ActivityIndicator size="small" color="#E50914" />
+      {isContinueWatchingSection ? (
+        <FlatList
+          data={continueWatching}
+          renderItem={({ item: entry }) => (
+            <ContinueWatchingCard
+              entry={entry}
+              onPlay={handleContinuePlay}
+              onInfo={handleContentPress}
+              onRemove={removeContinueWatching}
+            />
+          )}
+          keyExtractor={(entry) => `viewall-cw-${entry.item.media_type}-${entry.item.id}`}
+          numColumns={3}
+          contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 28 }]}
+          columnWrapperStyle={styles.columnWrapper}
+          showsVerticalScrollIndicator={false}
+          removeClippedSubviews
+          ListEmptyComponent={
+            <View style={styles.centerContainer}>
+              <Text style={styles.emptyText}>No content found</Text>
             </View>
-          ) : undefined
-        }
-        ListEmptyComponent={
-          <View style={styles.centerContainer}>
-            <Text style={styles.emptyText}>No content found</Text>
-          </View>
-        }
-      />
+          }
+        />
+      ) : (
+        <FlatList
+          data={data}
+          renderItem={({ item }) => (
+            <ContentCard
+              item={item}
+              inMyList={isInMyList(item.id, item.media_type)}
+              onToggleMyList={toggleMyList}
+              onPress={() => handleContentPress(item)}
+            />
+          )}
+          keyExtractor={(item) => `viewall-${item.media_type}-${item.id}`}
+          numColumns={3}
+          contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 28 }]}
+          columnWrapperStyle={styles.columnWrapper}
+          showsVerticalScrollIndicator={false}
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.5}
+          removeClippedSubviews
+          ListFooterComponent={
+            isFetchingNextPage ? (
+              <View style={{ paddingVertical: 18 }}>
+                <ActivityIndicator size="small" color="#E50914" />
+              </View>
+            ) : undefined
+          }
+          ListEmptyComponent={
+            <View style={styles.centerContainer}>
+              <Text style={styles.emptyText}>No content found</Text>
+            </View>
+          }
+        />
+      )}
+
+      {playerState.item &&
+        (isAnimeContentItem(playerState.item) ? (
+          <AnimeVideoPlayerModal
+            visible={playerState.visible}
+            onClose={() => setPlayerState((prev) => ({ ...prev, visible: false }))}
+            mediaType={playerState.item.media_type}
+            contentId={playerState.item.id}
+            season={playerState.season}
+            episode={playerState.episode}
+            title={
+              playerState.item.media_type === 'movie'
+                ? playerState.item.title
+                : playerState.item.name || playerState.item.title
+            }
+            item={playerState.item}
+          />
+        ) : (
+          <VideoPlayerModal
+            visible={playerState.visible}
+            onClose={() => setPlayerState((prev) => ({ ...prev, visible: false }))}
+            mediaType={playerState.item.media_type}
+            contentId={playerState.item.id}
+            season={playerState.season}
+            episode={playerState.episode}
+            title={
+              playerState.item.media_type === 'movie'
+                ? playerState.item.title
+                : playerState.item.name || playerState.item.title
+            }
+            item={playerState.item}
+          />
+        ))}
     </View>
   );
 }

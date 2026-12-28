@@ -612,7 +612,11 @@ export function useInfiniteSectionContent(sectionType: string) {
     getNextPageParam: (lastPage) =>
       lastPage.hasMore ? lastPage.currentPage + 1 : undefined,
     initialPageParam: 1,
-    enabled: sectionType.trim().length > 0,
+    enabled:
+      sectionType.trim().length > 0 &&
+      sectionType !== 'my-list' &&
+      sectionType !== 'liked-list' &&
+      sectionType !== 'continue-watching',
     staleTime: THIRTY_MIN,
   });
 }
