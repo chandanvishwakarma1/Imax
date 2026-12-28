@@ -1,5 +1,6 @@
 import { ApkUpdateInfo } from '@/utils/apkUpdater';
 import { formatBytes } from '@/utils/hlsDownloader';
+import { LinearGradient } from 'expo-linear-gradient';
 import { ArrowDownToLine, RefreshCw, Sparkles, X } from 'lucide-react-native';
 import React from 'react';
 import {
@@ -22,6 +23,8 @@ export type ActiveUpdatePrompt =
       kind: 'ota';
       channel: string;
       updateId?: string;
+      downloadedAt?: string;
+      message?: string;
       isPreview?: boolean;
     };
 
@@ -40,19 +43,36 @@ export default function AppUpdateModal({
   const visible = Boolean(prompt);
   const isApk = prompt?.kind === 'apk';
 
+  const formattedOtaTime =
+    prompt?.kind === 'ota' && prompt.downloadedAt
+      ? (() => {
+          const d = new Date(prompt.downloadedAt);
+          return Number.isNaN(d.getTime())
+            ? null
+            : d.toLocaleString(undefined, {
+                month: 'short',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit',
+              });
+        })()
+      : null;
+
   const versionBadge = isApk
-    ? `v${prompt.info.appVersion} • Build ${prompt.info.remoteVersionCode}${
+    ? `Installed Build ${prompt.info.installedVersionCode} → New Build ${prompt.info.remoteVersionCode}${
         prompt.info.assetSizeBytes ? ` • ${formatBytes(prompt.info.assetSizeBytes)}` : ''
       }`
     : prompt?.kind === 'ota'
-      ? `OTA Patch • ${prompt.channel}${
+      ? `${prompt.channel}${
           prompt.updateId ? ` • #${prompt.updateId.slice(0, 8)}` : ''
-        }`
+        }\n${formattedOtaTime ? `Downloaded ${formattedOtaTime}` : 'Downloaded & Ready'}`
       : '';
 
   const notesText = isApk
     ? prompt.info.releaseNotes
-    : 'A lighter JavaScript & UI update has finished downloading in the background and is ready to apply.';
+    : prompt?.kind === 'ota' && prompt.message?.trim()
+      ? prompt.message.trim()
+      : 'An over-the-air JavaScript & UI update has finished downloading and is ready to apply.';
 
   return (
     <Modal
@@ -65,72 +85,81 @@ export default function AppUpdateModal({
       {prompt ? (
         <View style={[styles.backdrop, { paddingBottom: Math.max(20, insets.bottom) }]}>
           <View style={styles.card}>
-            <View style={styles.header}>
-              <View style={styles.headerLeft}>
-                <View style={styles.iconBadge}>
-                  {isApk ? (
-                    <ArrowDownToLine size={18} color="#FFFFFF" />
-                  ) : (
-                    <RefreshCw size={17} color="#FFFFFF" />
-                  )}
-                </View>
-                <View style={styles.titleWrap}>
-                  <Text style={styles.title}>
-                    {isApk ? 'Update Available' : 'App Update Ready'}
-                  </Text>
-                  <Text style={styles.subtitle}>
-                    {prompt.isPreview
-                      ? 'Preview Mode'
-                      : isApk
-                        ? `Installed Build ${prompt.info.installedVersionCode}`
-                        : 'Restart required to apply'}
-                  </Text>
-                </View>
-              </View>
-              <Pressable onPress={onLater} hitSlop={10} style={styles.closeBtn}>
-                <X size={18} color="#A3A3A3" />
-              </Pressable>
-            </View>
-
-            <View style={styles.versionPill}>
-              <Sparkles size={13} color="#E50914" />
-              <Text style={styles.versionPillText} numberOfLines={1}>
-                {versionBadge}
-              </Text>
-            </View>
-
-            <Text style={styles.notesLabel}>
-              {isApk ? 'Release Notes' : 'Update Details'}
-            </Text>
-            <ScrollView
-              style={styles.notesScroll}
-              contentContainerStyle={styles.notesScrollContent}
-              showsVerticalScrollIndicator={false}
+            <LinearGradient
+              colors={['rgba(229, 9, 20, 0.24)', 'rgba(20, 20, 20, 0)']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 0, y: 1 }}
+              style={styles.headerGradient}
             >
-              <Text style={styles.notesText}>{notesText}</Text>
-            </ScrollView>
+              <View style={styles.header}>
+                <View style={styles.headerLeft}>
+                  <View style={styles.iconBadge}>
+                    {isApk ? (
+                      <ArrowDownToLine size={18} color="#FFFFFF" />
+                    ) : (
+                      <RefreshCw size={17} color="#FFFFFF" />
+                    )}
+                  </View>
+                  <View style={styles.titleWrap}>
+                    <Text style={styles.title}>
+                      {isApk ? 'Update Available' : 'App Update Ready'}
+                    </Text>
+                    <Text style={styles.subtitle}>
+                      {prompt.isPreview
+                        ? 'Preview Mode'
+                        : isApk
+                          ? `IMAX v${prompt.info.appVersion}`
+                          : 'Restart required to apply'}
+                    </Text>
+                  </View>
+                </View>
+                <Pressable onPress={onLater} hitSlop={10} style={styles.closeBtn}>
+                  <X size={18} color="#A3A3A3" />
+                </Pressable>
+              </View>
+            </LinearGradient>
 
-            {isApk && (
-              <Text style={styles.helperHint}>
-                Android will download {prompt.info.assetName} and ask for your confirmation before installing.
-              </Text>
-            )}
-
-            <View style={styles.actions}>
-              <Pressable
-                onPress={onLater}
-                style={({ pressed }) => [styles.laterBtn, pressed && { opacity: 0.82 }]}
-              >
-                <Text style={styles.laterText}>Later</Text>
-              </Pressable>
-              <Pressable
-                onPress={onUpdateNow}
-                style={({ pressed }) => [styles.updateBtn, pressed && { opacity: 0.88 }]}
-              >
-                <Text style={styles.updateText}>
-                  {isApk ? 'Update Now' : 'Restart Now'}
+            <View style={styles.body}>
+              <View style={styles.versionPill}>
+                <Sparkles size={13} color="#E50914" />
+                <Text style={styles.versionPillText} numberOfLines={2}>
+                  {versionBadge}
                 </Text>
-              </Pressable>
+              </View>
+
+              <Text style={styles.notesLabel}>
+                {isApk ? 'Release Notes' : 'Update Details'}
+              </Text>
+              <ScrollView
+                style={styles.notesScroll}
+                contentContainerStyle={styles.notesScrollContent}
+                showsVerticalScrollIndicator={false}
+              >
+                <Text style={styles.notesText}>{notesText}</Text>
+              </ScrollView>
+
+              {isApk && (
+                <Text style={styles.helperHint}>
+                  Android will download {prompt.info.assetName} and ask for your confirmation before installing.
+                </Text>
+              )}
+
+              <View style={styles.actions}>
+                <Pressable
+                  onPress={onLater}
+                  style={({ pressed }) => [styles.laterBtn, pressed && { opacity: 0.82 }]}
+                >
+                  <Text style={styles.laterText}>Later</Text>
+                </Pressable>
+                <Pressable
+                  onPress={onUpdateNow}
+                  style={({ pressed }) => [styles.updateBtn, pressed && { opacity: 0.88 }]}
+                >
+                  <Text style={styles.updateText}>
+                    {isApk ? 'Update Now' : 'Restart Now'}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
           </View>
         </View>
@@ -151,16 +180,24 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 400,
     backgroundColor: '#141414',
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#262626',
-    padding: 18,
+    borderColor: '#2A2A2A',
+    overflow: 'hidden',
+  },
+  headerGradient: {
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 14,
+  },
+  body: {
+    paddingHorizontal: 18,
+    paddingBottom: 18,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 14,
   },
   headerLeft: {
     flexDirection: 'row',

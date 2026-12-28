@@ -64,6 +64,7 @@
     },
     "extra": {
       "router": {},
+      "otaMessage": "• Show OTA version in App Updates alert and add otaMessage config field\n• Show all anime title aliases and synonyms on ContentDetail\n• Place Aliases > row between description and genres on ContentDetail\n• Add accurate script and Romaji/English alias labels in ContentDetail",
       "devAuthUrl": "https://imax-dev-auth.vercel.app",
       "eas": {
         "projectId": "d7834859-8c89-497d-a2aa-0de08d243027"

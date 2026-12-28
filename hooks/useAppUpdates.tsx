@@ -24,6 +24,47 @@ const APK_CHECK_COOLDOWN_MS = 30 * 60 * 1000;
 const STARTUP_OTA_DELAY_MS = 3_500;
 const STARTUP_APK_DELAY_MS = 2_500;
 
+function extractOtaUpdateMessage(manifest: unknown): string | undefined {
+  if (!manifest || typeof manifest !== 'object') return undefined;
+  const m = manifest as Record<string, unknown>;
+  const metadata =
+    m.metadata && typeof m.metadata === 'object'
+      ? (m.metadata as Record<string, unknown>)
+      : undefined;
+  const extra =
+    m.extra && typeof m.extra === 'object'
+      ? (m.extra as Record<string, unknown>)
+      : undefined;
+  const eas =
+    extra?.eas && typeof extra.eas === 'object'
+      ? (extra.eas as Record<string, unknown>)
+      : undefined;
+  const expoClient =
+    extra?.expoClient && typeof extra.expoClient === 'object'
+      ? (extra.expoClient as Record<string, unknown>)
+      : undefined;
+  const expoClientExtra =
+    expoClient?.extra && typeof expoClient.extra === 'object'
+      ? (expoClient.extra as Record<string, unknown>)
+      : undefined;
+
+  const candidates = [
+    metadata?.message,
+    metadata?.updateMessage,
+    metadata?.releaseNotes,
+    eas?.message,
+    eas?.updateMessage,
+    extra?.message,
+    expoClientExtra?.otaMessage,
+  ];
+  for (const val of candidates) {
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return undefined;
+}
+
 interface AppUpdatesContextValue {
   isOtaSupported: boolean;
   isApkSupported: boolean;
@@ -139,10 +180,17 @@ export function AppUpdatesProvider({ children }: { children: React.ReactNode }) 
       return { kind: 'apk', info: pendingApkUpdate };
     }
     if (shouldShowOta) {
+      const createdAt = updates.downloadedUpdate?.createdAt;
+      const manifest =
+        'manifest' in (updates.downloadedUpdate ?? {})
+          ? (updates.downloadedUpdate as { manifest?: unknown }).manifest
+          : undefined;
       return {
         kind: 'ota',
         channel: updates.currentlyRunning.channel || 'production',
         updateId: updates.downloadedUpdate?.updateId,
+        downloadedAt: createdAt ? new Date(createdAt).toISOString() : undefined,
+        message: extractOtaUpdateMessage(manifest),
       };
     }
     return null;
@@ -152,7 +200,7 @@ export function AppUpdatesProvider({ children }: { children: React.ReactNode }) 
     shouldShowApk,
     shouldShowOta,
     updates.currentlyRunning.channel,
-    updates.downloadedUpdate?.updateId,
+    updates.downloadedUpdate,
   ]);
 
   const handleLater = useCallback(() => {
@@ -204,6 +252,7 @@ export function AppUpdatesProvider({ children }: { children: React.ReactNode }) 
           kind: 'ota',
           channel: updates.currentlyRunning.channel || 'production',
           updateId: 'preview01',
+          downloadedAt: new Date().toISOString(),
           isPreview: true,
         });
         return;
@@ -269,11 +318,16 @@ export function AppUpdatesProvider({ children }: { children: React.ReactNode }) 
         }
       }
 
+      const otaVersionText =
+        updates.currentlyRunning.isEmbeddedLaunch || !updates.currentlyRunning.updateId
+          ? 'Embedded'
+          : `#${updates.currentlyRunning.updateId.slice(0, 8)}`;
+      const activeChannel = updates.currentlyRunning.channel || 'production';
       Alert.alert(
         'Up to Date',
-        `You are running the latest version (v${appVersion}${
-          installedVersionCode ? ` • Build ${installedVersionCode}` : ''
-        }).`
+        `You are running the latest version.\n\nVersion: v${appVersion}${
+          installedVersionCode ? ` (Build ${installedVersionCode})` : ''
+        }\nOTA: ${activeChannel} • ${otaVersionText}`
       );
     } catch (err) {
       Alert.alert(
@@ -290,6 +344,9 @@ export function AppUpdatesProvider({ children }: { children: React.ReactNode }) 
     isOtaSupported,
     manualBusy,
     previewUpdateModal,
+    updates.currentlyRunning.channel,
+    updates.currentlyRunning.isEmbeddedLaunch,
+    updates.currentlyRunning.updateId,
     updates.isChecking,
     updates.isDownloading,
     updates.isUpdatePending,
