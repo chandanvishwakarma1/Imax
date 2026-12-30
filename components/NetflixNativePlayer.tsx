@@ -25,6 +25,7 @@ import {
   SubtitleAppearance,
 } from '@/utils/subtitlePreferences';
 import { findActiveCueText, VttCue } from '@/utils/vttParser';
+import * as Brightness from 'expo-brightness';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useVideoPlayer, VideoView, type VideoTrack } from 'expo-video';
@@ -53,7 +54,10 @@ import {
   SkipForward,
   SlidersHorizontal,
   Subtitles,
+  Sun,
   Unlock,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react-native';
 import { ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
@@ -339,11 +343,52 @@ export default function NetflixNativePlayer({
   });
   const scrubFractionRef = useRef<number | null>(null);
   const seekGuardRef = useRef<{ targetSec: number; until: number } | null>(null);
+  const { width: screenWidth } = useWindowDimensions();
   const streamUrlRef = useRef(stream.url);
+  const brightnessRef = useRef(0.75);
+  const didAdjustBrightnessRef = useRef(false);
+  const volumeRef = useRef(1);
+  const swipeHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const swipeStartYRef = useRef<number | null>(null);
+  const swipeStartXRef = useRef<number | null>(null);
+  const activeSwipeRef = useRef<{
+    kind: 'brightness' | 'volume';
+    startValue: number;
+    startY: number;
+  } | null>(null);
+  const [swipeHud, setSwipeHud] = useState<{
+    kind: 'brightness' | 'volume';
+    value: number;
+  } | null>(null);
 
   useEffect(() => {
     streamUrlRef.current = stream.url;
   }, [stream.url]);
+
+  useEffect(() => {
+    let mounted = true;
+    const syncBrightness = () => {
+      Brightness.getBrightnessAsync()
+        .then((val) => {
+          if (mounted && typeof val === 'number' && Number.isFinite(val)) {
+            brightnessRef.current = Math.max(0.05, Math.min(1, val));
+          }
+        })
+        .catch(() => {});
+    };
+    syncBrightness();
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') syncBrightness();
+    });
+    return () => {
+      mounted = false;
+      appSub.remove();
+      if (swipeHudTimerRef.current) clearTimeout(swipeHudTimerRef.current);
+      if (didAdjustBrightnessRef.current) {
+        Brightness.restoreSystemBrightnessAsync().catch(() => {});
+      }
+    };
+  }, []);
 
   useEffect(() => {
     onSaveProgressRef.current = onSaveProgress;
@@ -480,19 +525,24 @@ export default function NetflixNativePlayer({
     return osResults.filter((r) => r.language === osLangFilter);
   }, [osResults, osLangFilter]);
 
-  const playerContentType =
+  const playerContentType: 'dash' | 'hls' | 'auto' =
     stream.format === 'dash'
       ? 'dash'
       : stream.format === 'hls'
         ? 'hls'
         : 'auto';
 
-  const player = useVideoPlayer(
-    {
+  const videoSource = useMemo(
+    () => ({
       uri: stream.url,
       headers: stream.headers,
       contentType: playerContentType,
-    },
+    }),
+    [stream.url, stream.headers, playerContentType]
+  );
+
+  const player = useVideoPlayer(
+    videoSource,
     (instance) => {
       instance.loop = false;
       instance.timeUpdateEventInterval = 0.25;
@@ -874,6 +924,15 @@ export default function NetflixNativePlayer({
     }
   };
 
+  const endSwipeGesture = () => {
+    activeSwipeRef.current = null;
+    swipeStartXRef.current = null;
+    swipeStartYRef.current = null;
+    swipeHudTimerRef.current = setTimeout(() => {
+      setSwipeHud(null);
+    }, 700);
+  };
+
   const togglePlayPause = () => {
     setControlsVisible(true);
     Haptics.selectionAsync().catch(() => {});
@@ -999,6 +1058,7 @@ export default function NetflixNativePlayer({
   return (
     <View style={styles.nativeWrap}>
       <VideoView
+        key={stream.url}
         player={player}
         style={styles.videoView}
         nativeControls={false}
@@ -1008,7 +1068,73 @@ export default function NetflixNativePlayer({
         allowsPictureInPicture
       />
 
-      <View style={styles.gestureRow}>
+      <View
+        style={styles.gestureRow}
+        onTouchStart={(evt) => {
+          swipeStartXRef.current = evt.nativeEvent.pageX;
+          swipeStartYRef.current = evt.nativeEvent.pageY;
+          if (evt.nativeEvent.pageX < screenWidth / 2) {
+            Brightness.getBrightnessAsync()
+              .then((val) => {
+                if (typeof val === 'number' && Number.isFinite(val) && !activeSwipeRef.current) {
+                  brightnessRef.current = Math.max(0.05, Math.min(1, val));
+                }
+              })
+              .catch(() => {});
+          }
+        }}
+        onStartShouldSetResponder={() => false}
+        onMoveShouldSetResponder={(evt) => {
+          if (isLocked || isHolding2xRef.current) return false;
+          const { pageX, pageY } = evt.nativeEvent;
+          if (swipeStartXRef.current === null || swipeStartYRef.current === null) {
+            swipeStartXRef.current = pageX;
+            swipeStartYRef.current = pageY;
+            return false;
+          }
+          const dx = Math.abs(pageX - swipeStartXRef.current);
+          const dy = Math.abs(pageY - swipeStartYRef.current);
+          return dy > 14 && dy > dx * 1.35;
+        }}
+        onResponderGrant={(evt) => {
+          if (swipeHudTimerRef.current) {
+            clearTimeout(swipeHudTimerRef.current);
+            swipeHudTimerRef.current = null;
+          }
+          const { pageX, pageY } = evt.nativeEvent;
+          const kind: 'brightness' | 'volume' =
+            pageX < screenWidth / 2 ? 'brightness' : 'volume';
+          const startValue =
+            kind === 'brightness' ? brightnessRef.current : volumeRef.current;
+          activeSwipeRef.current = {
+            kind,
+            startValue,
+            startY: swipeStartYRef.current ?? pageY,
+          };
+          setSwipeHud({ kind, value: startValue });
+        }}
+        onResponderMove={(evt) => {
+          const active = activeSwipeRef.current;
+          if (!active) return;
+          const dy = evt.nativeEvent.pageY - active.startY;
+          const delta = -dy / 220;
+          if (active.kind === 'brightness') {
+            const next = Math.max(0.05, Math.min(1, active.startValue + delta));
+            brightnessRef.current = next;
+            didAdjustBrightnessRef.current = true;
+            setSwipeHud({ kind: 'brightness', value: next });
+            Brightness.setBrightnessAsync(next).catch(() => {});
+          } else {
+            const next = Math.max(0, Math.min(1, active.startValue + delta));
+            volumeRef.current = next;
+            setSwipeHud({ kind: 'volume', value: next });
+            Reflect.set(player, 'volume', next);
+            Reflect.set(player, 'muted', next <= 0.01);
+          }
+        }}
+        onResponderRelease={endSwipeGesture}
+        onResponderTerminate={endSwipeGesture}
+      >
         <Pressable
           style={styles.gestureHalf}
           delayLongPress={320}
@@ -1024,6 +1150,39 @@ export default function NetflixNativePlayer({
           onPressOut={handleHold2xEnd}
         />
       </View>
+
+      {swipeHud && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.swipeHudWrap,
+            swipeHud.kind === 'brightness'
+              ? styles.swipeHudRightSide
+              : styles.swipeHudLeftSide,
+          ]}
+        >
+          <View style={styles.swipeHudCard}>
+            {swipeHud.kind === 'brightness' ? (
+              <Sun size={18} color="#FFFFFF" />
+            ) : swipeHud.value <= 0.01 ? (
+              <VolumeX size={18} color="#E50914" />
+            ) : (
+              <Volume2 size={18} color="#FFFFFF" />
+            )}
+            <View style={styles.swipeBarTrack}>
+              <View
+                style={[
+                  styles.swipeBarFill,
+                  { height: `${Math.round(swipeHud.value * 100)}%` },
+                ]}
+              />
+            </View>
+            <Text style={styles.swipeHudPercent}>
+              {Math.round(swipeHud.value * 100)}%
+            </Text>
+          </View>
+        </View>
+      )}
 
       {isHolding2x && (
         <View
@@ -3425,6 +3584,50 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.3,
+  },
+  swipeHudWrap: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
+    zIndex: 12,
+  },
+  swipeHudLeftSide: {
+    left: 28,
+  },
+  swipeHudRightSide: {
+    right: 28,
+  },
+  swipeHudCard: {
+    minWidth: 54,
+    backgroundColor: 'rgba(18, 18, 18, 0.86)',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    gap: 8,
+  },
+  swipeBarTrack: {
+    width: 6,
+    height: 110,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    overflow: 'hidden',
+    justifyContent: 'flex-end',
+  },
+  swipeBarFill: {
+    width: '100%',
+    borderRadius: 3,
+    backgroundColor: '#E50914',
+  },
+  swipeHudPercent: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    textAlign: 'center',
   },
   verifyBackdrop: {
     paddingVertical: 10,
