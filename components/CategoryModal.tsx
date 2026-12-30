@@ -1,5 +1,5 @@
 import { GENRES } from '@/constants/Genres';
-import { Cat, Check, Heart, Home, Search, X } from 'lucide-react-native';
+import { Cat, Check, Film, Heart, Home, Search, X } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import {
   Dimensions,
@@ -22,6 +22,9 @@ export interface CategoryOption {
   id: string;
   label: string;
   genreId?: number;
+  tmdbKeywords?: string;
+  anilistGenre?: string;
+  anilistTag?: string;
   isSports?: boolean;
   isAnime?: boolean;
   isKDrama?: boolean;
@@ -42,9 +45,138 @@ export const GENRE_CATEGORIES: CategoryOption[] = GENRES.map((g) => ({
 
 export const HOME_CATEGORIES: CategoryOption[] = [...QUICK_CATEGORIES, ...GENRE_CATEGORIES];
 
+export const KDRAMA_QUICK_CATEGORIES: CategoryOption[] = [
+  { id: 'kdrama-all', label: 'All K-Drama' },
+  { id: 'kdrama-films', label: 'Korean Films' },
+];
+
+export const KDRAMA_GENRE_CATEGORIES: CategoryOption[] = [
+  { id: 'kdrama-genre-action', label: 'Action & Adventure', genreId: 10759 },
+  { id: 'kdrama-genre-comedy', label: 'Comedy', genreId: 35 },
+  { id: 'kdrama-genre-crime', label: 'Crime', genreId: 80 },
+  { id: 'kdrama-genre-drama', label: 'Drama', genreId: 18 },
+  { id: 'kdrama-genre-family', label: 'Family', genreId: 10751 },
+  { id: 'kdrama-genre-history', label: 'History', genreId: 36 },
+  { id: 'kdrama-genre-horror', label: 'Horror', genreId: 27 },
+  { id: 'kdrama-genre-mystery', label: 'Mystery', genreId: 9648 },
+  { id: 'kdrama-genre-romance', label: 'Romance', genreId: 10749 },
+  { id: 'kdrama-genre-scifi', label: 'Sci-Fi & Fantasy', genreId: 10765 },
+  { id: 'kdrama-genre-thriller', label: 'Thriller', genreId: 53 },
+  { id: 'kdrama-genre-war-politics', label: 'War & Politics', genreId: 10768 },
+  { id: 'kdrama-genre-documentary', label: 'Documentary', genreId: 99 },
+  { id: 'kdrama-genre-music', label: 'Music', genreId: 10402 },
+
+  // Verified SFW K-Drama Thematic Filters (TMDB Korean keywords)
+  { id: 'kdrama-kw-revenge', label: 'Revenge', tmdbKeywords: '9748' },
+  { id: 'kdrama-kw-love-triangle', label: 'Love Triangle', tmdbKeywords: '128' },
+  { id: 'kdrama-kw-high-school', label: 'High School', tmdbKeywords: '6270' },
+  { id: 'kdrama-kw-supernatural', label: 'Supernatural', tmdbKeywords: '6152' },
+  { id: 'kdrama-kw-time-travel', label: 'Time Travel', tmdbKeywords: '4379' },
+  { id: 'kdrama-kw-murder', label: 'Murder', tmdbKeywords: '9826' },
+  { id: 'kdrama-kw-detective', label: 'Detective', tmdbKeywords: '703' },
+  { id: 'kdrama-kw-corruption', label: 'Corruption', tmdbKeywords: '417' },
+  { id: 'kdrama-kw-politics', label: 'Politics', tmdbKeywords: '6078' },
+  { id: 'kdrama-kw-lawyer', label: 'Lawyer / Legal', tmdbKeywords: '10909' },
+  { id: 'kdrama-kw-serial-killer', label: 'Serial Killer', tmdbKeywords: '10714' },
+  { id: 'kdrama-kw-workplace', label: 'Workplace / Office', tmdbKeywords: '6282|1438' },
+  { id: 'kdrama-kw-medical', label: 'Medical / Hospital', tmdbKeywords: '258786|11612' },
+  { id: 'kdrama-kw-marriage', label: 'Marriage', tmdbKeywords: '6038' },
+  { id: 'kdrama-kw-survival', label: 'Survival', tmdbKeywords: '10349' },
+  { id: 'kdrama-kw-divorce', label: 'Divorce', tmdbKeywords: '15160' },
+  { id: 'kdrama-kw-mafia', label: 'Gangster / Mafia', tmdbKeywords: '3149|10391' },
+  { id: 'kdrama-kw-tragedy', label: 'Tragedy', tmdbKeywords: '10614' },
+  { id: 'kdrama-kw-conspiracy', label: 'Conspiracy', tmdbKeywords: '10410' },
+  { id: 'kdrama-kw-psych-thriller', label: 'Psychological Thriller', tmdbKeywords: '12565' },
+  { id: 'kdrama-kw-military', label: 'Military / War', tmdbKeywords: '162365|273967' },
+  { id: 'kdrama-kw-gore-violence', label: 'Gore / Violence', tmdbKeywords: '10292|312898' },
+  { id: 'kdrama-kw-college', label: 'College / University', tmdbKeywords: '3616' },
+  { id: 'kdrama-kw-zombie', label: 'Zombie', tmdbKeywords: '12377' },
+  { id: 'kdrama-kw-dystopian', label: 'Dystopian', tmdbKeywords: '4565' },
+];
+
+export const KDRAMA_CATEGORIES: CategoryOption[] = [
+  ...KDRAMA_QUICK_CATEGORIES,
+  ...KDRAMA_GENRE_CATEGORIES,
+];
+
+export const ANIME_QUICK_CATEGORIES: CategoryOption[] = [
+  { id: 'anime-all', label: 'All Anime' },
+  { id: 'anime-films', label: 'Anime Films' },
+];
+
+export const ANIME_GENRE_CATEGORIES: CategoryOption[] = [
+  // Official AniList SFW Genres (excluding Hentai / Ecchi)
+  { id: 'anime-sfw-action', label: 'Action', anilistGenre: 'Action' },
+  { id: 'anime-sfw-adventure', label: 'Adventure', anilistGenre: 'Adventure' },
+  { id: 'anime-sfw-comedy', label: 'Comedy', anilistGenre: 'Comedy' },
+  { id: 'anime-sfw-drama', label: 'Drama', anilistGenre: 'Drama' },
+  { id: 'anime-sfw-fantasy', label: 'Fantasy', anilistGenre: 'Fantasy' },
+  { id: 'anime-sfw-horror', label: 'Horror', anilistGenre: 'Horror' },
+  { id: 'anime-sfw-mahou-shoujo', label: 'Mahou Shoujo', anilistGenre: 'Mahou Shoujo' },
+  { id: 'anime-sfw-mecha', label: 'Mecha', anilistGenre: 'Mecha' },
+  { id: 'anime-sfw-music', label: 'Music', anilistGenre: 'Music' },
+  { id: 'anime-sfw-mystery', label: 'Mystery', anilistGenre: 'Mystery' },
+  { id: 'anime-sfw-psychological', label: 'Psychological', anilistGenre: 'Psychological' },
+  { id: 'anime-sfw-romance', label: 'Romance', anilistGenre: 'Romance' },
+  { id: 'anime-sfw-scifi', label: 'Sci-Fi', anilistGenre: 'Sci-Fi' },
+  { id: 'anime-sfw-slice-of-life', label: 'Slice of Life', anilistGenre: 'Slice of Life' },
+  { id: 'anime-sfw-sports', label: 'Sports', anilistGenre: 'Sports' },
+  { id: 'anime-sfw-supernatural', label: 'Supernatural', anilistGenre: 'Supernatural' },
+  { id: 'anime-sfw-thriller', label: 'Thriller', anilistGenre: 'Thriller' },
+
+  // Mature & Thematic SFW AniList Tags (isAdult: false)
+  { id: 'anime-tag-gore', label: 'Gore / Violence', anilistTag: 'Gore' },
+  { id: 'anime-tag-revenge', label: 'Revenge', anilistTag: 'Revenge' },
+  { id: 'anime-tag-tragedy', label: 'Tragedy', anilistTag: 'Tragedy' },
+  { id: 'anime-tag-survival', label: 'Survival', anilistTag: 'Survival' },
+  { id: 'anime-tag-crime', label: 'Crime', anilistTag: 'Crime' },
+  { id: 'anime-tag-yakuza', label: 'Yakuza', anilistTag: 'Yakuza' },
+  { id: 'anime-tag-mafia', label: 'Mafia', anilistTag: 'Mafia' },
+  { id: 'anime-tag-delinquents', label: 'Delinquents', anilistTag: 'Delinquents' },
+  { id: 'anime-tag-gambling', label: 'Gambling', anilistTag: 'Gambling' },
+  { id: 'anime-tag-noir', label: 'Noir', anilistTag: 'Noir' },
+  { id: 'anime-tag-anti-hero', label: 'Anti-Hero', anilistTag: 'Anti-Hero' },
+  { id: 'anime-tag-body-horror', label: 'Body Horror', anilistTag: 'Body Horror' },
+  { id: 'anime-tag-cosmic-horror', label: 'Cosmic Horror', anilistTag: 'Cosmic Horror' },
+  { id: 'anime-tag-conspiracy', label: 'Conspiracy', anilistTag: 'Conspiracy' },
+  { id: 'anime-tag-cyberpunk', label: 'Cyberpunk', anilistTag: 'Cyberpunk' },
+  { id: 'anime-tag-dystopian', label: 'Dystopian', anilistTag: 'Dystopian' },
+  { id: 'anime-tag-post-apocalyptic', label: 'Post-Apocalyptic', anilistTag: 'Post-Apocalyptic' },
+  { id: 'anime-tag-death-game', label: 'Death Game', anilistTag: 'Death Game' },
+  { id: 'anime-tag-philosophy', label: 'Philosophy', anilistTag: 'Philosophy' },
+  { id: 'anime-tag-politics', label: 'Politics', anilistTag: 'Politics' },
+  { id: 'anime-tag-torture', label: 'Torture', anilistTag: 'Torture' },
+  { id: 'anime-tag-urban-fantasy', label: 'Urban Fantasy', anilistTag: 'Urban Fantasy' },
+  { id: 'anime-tag-war', label: 'War', anilistTag: 'War' },
+  { id: 'anime-tag-military', label: 'Military', anilistTag: 'Military' },
+  { id: 'anime-tag-detective', label: 'Detective', anilistTag: 'Detective' },
+  { id: 'anime-tag-medicine', label: 'Medical / Medicine', anilistTag: 'Medicine' },
+  { id: 'anime-tag-college', label: 'College / University', anilistTag: 'College' },
+  { id: 'anime-tag-office', label: 'Workplace / Office', anilistTag: 'Office' },
+  { id: 'anime-tag-acting', label: 'Showbiz / Acting', anilistTag: 'Acting' },
+  { id: 'anime-tag-idol', label: 'Idol', anilistTag: 'Idol' },
+  { id: 'anime-tag-parenthood', label: 'Parenthood / Childcare', anilistTag: 'Parenthood' },
+  { id: 'anime-tag-family-life', label: 'Family Life', anilistTag: 'Family Life' },
+  { id: 'anime-tag-love-triangle', label: 'Love Triangle', anilistTag: 'Love Triangle' },
+  { id: 'anime-tag-age-gap', label: 'Age Gap', anilistTag: 'Age Gap' },
+  { id: 'anime-tag-cohabitation', label: 'Cohabitation', anilistTag: 'Cohabitation' },
+  { id: 'anime-tag-marriage', label: 'Marriage', anilistTag: 'Marriage' },
+  { id: 'anime-tag-arranged-marriage', label: 'Arranged Marriage', anilistTag: 'Arranged Marriage' },
+  { id: 'anime-tag-unrequited-love', label: 'Unrequited Love', anilistTag: 'Unrequited Love' },
+  { id: 'anime-tag-fake-relationship', label: 'Fake Relationship', anilistTag: 'Fake Relationship' },
+  { id: 'anime-tag-josei', label: 'Josei (Adult Women)', anilistTag: 'Josei' },
+  { id: 'anime-tag-seinen', label: 'Seinen (Adult Men)', anilistTag: 'Seinen' },
+];
+
+export const ANIME_CATEGORIES: CategoryOption[] = [
+  ...ANIME_QUICK_CATEGORIES,
+  ...ANIME_GENRE_CATEGORIES,
+];
+
 interface CategoryModalProps {
   visible: boolean;
   selectedId: string;
+  scope?: 'home' | 'kdrama' | 'anime';
   onSelect: (category: CategoryOption) => void;
   onClose: () => void;
 }
@@ -52,17 +184,35 @@ interface CategoryModalProps {
 export function CategoryModal({
   visible,
   selectedId,
+  scope = 'home',
   onSelect,
   onClose,
 }: CategoryModalProps) {
   const insets = useSafeAreaInsets();
   const [filterText, setFilterText] = useState('');
 
+  const quickList =
+    scope === 'kdrama'
+      ? KDRAMA_QUICK_CATEGORIES
+      : scope === 'anime'
+        ? ANIME_QUICK_CATEGORIES
+        : QUICK_CATEGORIES;
+
+  const genreList = useMemo(
+    () =>
+      scope === 'kdrama'
+        ? KDRAMA_GENRE_CATEGORIES
+        : scope === 'anime'
+          ? ANIME_GENRE_CATEGORIES
+          : GENRE_CATEGORIES,
+    [scope]
+  );
+
   const filteredGenres = useMemo(() => {
     const q = filterText.trim().toLowerCase();
-    if (!q) return GENRE_CATEGORIES;
-    return GENRE_CATEGORIES.filter((c) => c.label.toLowerCase().includes(q));
-  }, [filterText]);
+    if (!q) return genreList;
+    return genreList.filter((c) => c.label.toLowerCase().includes(q));
+  }, [filterText, genreList]);
 
   const handleChoose = (category: CategoryOption) => {
     onSelect(category);
@@ -76,9 +226,14 @@ export function CategoryModal({
       case 'home':
         return <Home size={15} color={color} />;
       case 'kdrama':
+      case 'kdrama-all':
         return <Heart size={15} color={color} />;
       case 'anime':
+      case 'anime-all':
         return <Cat size={15} color={color} />;
+      case 'kdrama-films':
+      case 'anime-films':
+        return <Film size={15} color={color} />;
       default:
         return null;
     }
@@ -137,7 +292,7 @@ export function CategoryModal({
             <View style={styles.sectionBlock}>
               <Text style={styles.sectionHeading}>Quick Collections</Text>
               <View style={styles.quickGrid}>
-                {QUICK_CATEGORIES.map((category) => {
+                {quickList.map((category) => {
                   const active = category.id === selectedId;
                   return (
                     <Pressable

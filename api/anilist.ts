@@ -15,6 +15,188 @@ import {
 } from '@/utils/contentFilter';
 
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
+const MAX_CONCURRENT_ANILIST = 3;
+const MAX_STALE_CACHE_ENTRIES = 120;
+
+let activeAniListRequests = 0;
+const aniListWaitQueue: (() => void)[] = [];
+let aniListRateLimitedUntil = 0;
+const ANILIST_INFLIGHT = new Map<string, Promise<unknown>>();
+const ANILIST_STALE_CACHE = new Map<string, unknown>();
+
+function acquireAniListSlot(): Promise<void> {
+  if (activeAniListRequests < MAX_CONCURRENT_ANILIST) {
+    activeAniListRequests += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    aniListWaitQueue.push(() => {
+      activeAniListRequests += 1;
+      resolve();
+    });
+  });
+}
+
+function releaseAniListSlot(): void {
+  activeAniListRequests = Math.max(0, activeAniListRequests - 1);
+  const next = aniListWaitQueue.shift();
+  if (next) next();
+}
+
+function parseRetryAfterMs(headerVal: string | null): number {
+  if (!headerVal) return 0;
+  const numericSec = Number(headerVal.trim());
+  if (Number.isFinite(numericSec) && numericSec > 0) {
+    return numericSec * 1000;
+  }
+  const dateMs = Date.parse(headerVal);
+  if (Number.isFinite(dateMs)) {
+    return Math.max(0, dateMs - Date.now());
+  }
+  return 0;
+}
+
+function setStaleCache(key: string, value: unknown): void {
+  if (ANILIST_STALE_CACHE.size >= MAX_STALE_CACHE_ENTRIES) {
+    const oldestKey = ANILIST_STALE_CACHE.keys().next().value;
+    if (oldestKey !== undefined) {
+      ANILIST_STALE_CACHE.delete(oldestKey);
+    }
+  }
+  ANILIST_STALE_CACHE.set(key, value);
+}
+
+async function postAniListGraphQL<T = any>(
+  query: string,
+  variables: Record<string, unknown>,
+  options?: { throwOnError?: boolean; dedupeKey?: string }
+): Promise<T | null> {
+  const throwOnError = options?.throwOnError === true;
+  const key = options?.dedupeKey ?? `${query}::${JSON.stringify(variables)}`;
+
+  const existing = ANILIST_INFLIGHT.get(key) as Promise<T | null> | undefined;
+  if (existing) {
+    return existing;
+  }
+
+  const run = (async (): Promise<T | null> => {
+    if (Date.now() < aniListRateLimitedUntil) {
+      if (ANILIST_STALE_CACHE.has(key)) {
+        return ANILIST_STALE_CACHE.get(key) as T;
+      }
+      if (throwOnError) {
+        throw new Error('AniList request failed (429)');
+      }
+      return null;
+    }
+
+    const execute = async (): Promise<Response> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8500);
+      try {
+        return await fetch(ANILIST_ENDPOINT, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ query, variables }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    await acquireAniListSlot();
+    try {
+      let res = await execute();
+      if (res.status === 429) {
+        const retryAfterMs = parseRetryAfterMs(res.headers.get('Retry-After'));
+        if (retryAfterMs > 2500) {
+          aniListRateLimitedUntil = Date.now() + Math.min(retryAfterMs, 45_000);
+        } else {
+          await new Promise((resolve) =>
+            setTimeout(resolve, Math.min(2500, Math.max(600, retryAfterMs || 900)))
+          );
+          res = await execute();
+          if (res.status === 429) {
+            const secondRetryMs = parseRetryAfterMs(res.headers.get('Retry-After'));
+            aniListRateLimitedUntil =
+              Date.now() + Math.min(Math.max(secondRetryMs, 8000), 45_000);
+          }
+        }
+      } else if (res.status >= 500) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        res = await execute();
+      }
+
+      if (!res.ok) {
+        if (ANILIST_STALE_CACHE.has(key)) {
+          return ANILIST_STALE_CACHE.get(key) as T;
+        }
+        if (throwOnError) {
+          throw new Error(`AniList request failed (${res.status})`);
+        }
+        return null;
+      }
+
+      const json = (await res.json()) as T;
+      setStaleCache(key, json);
+      return json;
+    } catch (err) {
+      if (ANILIST_STALE_CACHE.has(key)) {
+        return ANILIST_STALE_CACHE.get(key) as T;
+      }
+      if (throwOnError) {
+        throw err instanceof Error ? err : new Error('AniList request failed');
+      }
+      return null;
+    } finally {
+      releaseAniListSlot();
+    }
+  })();
+
+  ANILIST_INFLIGHT.set(key, run);
+  try {
+    return await run;
+  } finally {
+    ANILIST_INFLIGHT.delete(key);
+  }
+}
+
+const ANILIST_MEDIA_FIELDS = `
+  id
+  idMal
+  isAdult
+  format
+  episodes
+  duration
+  genres
+  tags {
+    name
+    isMediaSpoiler
+  }
+  synonyms
+  averageScore
+  popularity
+  description(asHtml: false)
+  startDate {
+    year
+    month
+    day
+  }
+  title {
+    english
+    romaji
+    native
+  }
+  coverImage {
+    extraLarge
+    large
+  }
+  bannerImage
+`;
 
 const ANILIST_MEDIA_QUERY = `
 query (
@@ -45,36 +227,7 @@ query (
       popularity_lesser: $popularityLesser,
       search: $search
     ) {
-      id
-      idMal
-      isAdult
-      format
-      episodes
-      duration
-      genres
-      tags {
-        name
-        isMediaSpoiler
-      }
-      synonyms
-      averageScore
-      popularity
-      description(asHtml: false)
-      startDate {
-        year
-        month
-        day
-      }
-      title {
-        english
-        romaji
-        native
-      }
-      coverImage {
-        extraLarge
-        large
-      }
-      bannerImage
+      ${ANILIST_MEDIA_FIELDS}
     }
   }
 }
@@ -312,52 +465,15 @@ async function queryAniListMedia(
   variables: Record<string, unknown>,
   options?: { throwOnError?: boolean }
 ): Promise<ContentItem[]> {
-  const throwOnError = options?.throwOnError === true;
-
-  const execute = async (): Promise<Response> => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8500);
-    try {
-      return await fetch(ANILIST_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          query: ANILIST_MEDIA_QUERY,
-          variables,
-        }),
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  try {
-    let res = await execute();
-    if (res.status === 429 || res.status >= 500) {
-      await new Promise((resolve) => setTimeout(resolve, 450));
-      res = await execute();
-    }
-    if (!res.ok) {
-      if (throwOnError) {
-        throw new Error(`AniList request failed (${res.status})`);
-      }
-      return [];
-    }
-    const json = await res.json();
-    const rawList: any[] = json?.data?.Page?.media ?? [];
-    return rawList
-      .filter((m) => m?.id && (m?.coverImage?.extraLarge || m?.coverImage?.large))
-      .map(mapAniListMediaToContent);
-  } catch (err) {
-    if (throwOnError) {
-      throw err instanceof Error ? err : new Error('AniList search failed');
-    }
-    return [];
-  }
+  const json = await postAniListGraphQL<{ data?: { Page?: { media?: any[] } } }>(
+    ANILIST_MEDIA_QUERY,
+    variables,
+    { throwOnError: options?.throwOnError }
+  );
+  const rawList: any[] = json?.data?.Page?.media ?? [];
+  return rawList
+    .filter((m) => m?.id && (m?.coverImage?.extraLarge || m?.coverImage?.large))
+    .map(mapAniListMediaToContent);
 }
 
 export type AniListFeedKind =
@@ -452,6 +568,192 @@ export async function fetchAniListAnimeFeed(
 
   const items = await queryAniListMedia(baseVars);
   return filterSafeContent(items, { requirePoster: true });
+}
+
+const DISALLOWED_SFW_TAGS = new Set(['hentai', 'ecchi', 'smut', 'nudity']);
+
+/**
+ * Fetches strictly SFW anime by exact AniList genre or non-adult thematic tag.
+ * Always forces isAdult=false and excludes Hentai/Ecchi regardless of dev mode.
+ */
+export async function fetchAniListSfwCategory(options: {
+  genre?: string;
+  tag?: string;
+  page?: number;
+  perPage?: number;
+}): Promise<ContentItem[]> {
+  const cleanGenre = options.genre?.trim();
+  const cleanTag = options.tag?.trim();
+  if (
+    (cleanGenre && DISALLOWED_SFW_TAGS.has(cleanGenre.toLowerCase())) ||
+    (cleanTag && DISALLOWED_SFW_TAGS.has(cleanTag.toLowerCase()))
+  ) {
+    return [];
+  }
+  const items = await queryAniListMedia({
+    page: options.page ?? 1,
+    perPage: options.perPage ?? 20,
+    isAdult: false,
+    genresNot: ['Hentai', 'Ecchi'],
+    genres: cleanGenre ? [cleanGenre] : undefined,
+    tags: cleanTag ? [cleanTag] : undefined,
+    sort: ['POPULARITY_DESC'],
+  });
+  return filterSafeContent(items, { requirePoster: true });
+}
+
+export interface AniListAnimeTabBatchResult {
+  trending: ContentItem[];
+  newReleases: ContentItem[];
+  popular: ContentItem[];
+  topIndia: ContentItem[];
+  topRated: ContentItem[];
+  hiddenGems: ContentItem[];
+  classicEra: ContentItem[];
+}
+
+const ANILIST_ANIME_TAB_BATCH_QUERY = `
+query (
+  $isAdult: Boolean,
+  $genresNot: [String],
+  $newPage: Int,
+  $popularPage: Int,
+  $indiaPage: Int,
+  $ratedPage: Int,
+  $gemsPage: Int,
+  $classicPage: Int
+) {
+  trending: Page(page: 1, perPage: 12) {
+    media(type: ANIME, isAdult: $isAdult, genre_not_in: $genresNot, sort: [TRENDING_DESC]) {
+      ${ANILIST_MEDIA_FIELDS}
+    }
+  }
+  newReleases: Page(page: $newPage, perPage: 16) {
+    media(type: ANIME, isAdult: $isAdult, genre_not_in: $genresNot, format_in: [TV, ONA], sort: [START_DATE_DESC]) {
+      ${ANILIST_MEDIA_FIELDS}
+    }
+  }
+  popular: Page(page: $popularPage, perPage: 16) {
+    media(type: ANIME, isAdult: $isAdult, genre_not_in: $genresNot, sort: [POPULARITY_DESC]) {
+      ${ANILIST_MEDIA_FIELDS}
+    }
+  }
+  topIndia: Page(page: $indiaPage, perPage: 12) {
+    media(type: ANIME, isAdult: $isAdult, genre_not_in: $genresNot, sort: [POPULARITY_DESC]) {
+      ${ANILIST_MEDIA_FIELDS}
+    }
+  }
+  topRated: Page(page: $ratedPage, perPage: 16) {
+    media(type: ANIME, isAdult: $isAdult, genre_not_in: $genresNot, averageScore_greater: 80, sort: [SCORE_DESC]) {
+      ${ANILIST_MEDIA_FIELDS}
+    }
+  }
+  hiddenGems: Page(page: $gemsPage, perPage: 16) {
+    media(type: ANIME, isAdult: $isAdult, genre_not_in: $genresNot, averageScore_greater: 74, popularity_lesser: 60000, sort: [SCORE_DESC]) {
+      ${ANILIST_MEDIA_FIELDS}
+    }
+  }
+  classicEra: Page(page: $classicPage, perPage: 16) {
+    media(type: ANIME, isAdult: $isAdult, genre_not_in: $genresNot, endDate_lesser: 20160101, averageScore_greater: 75, sort: [SCORE_DESC]) {
+      ${ANILIST_MEDIA_FIELDS}
+    }
+  }
+}
+`;
+
+function mapAndFilterBatchList(rawList: any[] | undefined): ContentItem[] {
+  const mapped = (rawList ?? [])
+    .filter((m) => m?.id && (m?.coverImage?.extraLarge || m?.coverImage?.large))
+    .map(mapAniListMediaToContent);
+  return filterSafeContent(mapped, { requirePoster: true });
+}
+
+/**
+ * Fetches all 7 core Anime tab sections in a single AniList GraphQL request.
+ */
+export async function fetchAniListAnimeTabBatch(pages: {
+  newPage: number;
+  popularPage: number;
+  indiaPage: number;
+  ratedPage: number;
+  gemsPage: number;
+  classicPage: number;
+}): Promise<AniListAnimeTabBatchResult> {
+  const safeMode = isNsfwFilterEnabled();
+  const json = await postAniListGraphQL<{
+    data?: Record<string, { media?: any[] }>;
+  }>(ANILIST_ANIME_TAB_BATCH_QUERY, {
+    isAdult: safeMode ? false : undefined,
+    genresNot: safeMode ? ['Hentai', 'Ecchi'] : undefined,
+    newPage: pages.newPage,
+    popularPage: pages.popularPage,
+    indiaPage: pages.indiaPage + 1,
+    ratedPage: pages.ratedPage,
+    gemsPage: pages.gemsPage,
+    classicPage: pages.classicPage,
+  });
+
+  const d = json?.data ?? {};
+  return {
+    trending: mapAndFilterBatchList(d.trending?.media),
+    newReleases: mapAndFilterBatchList(d.newReleases?.media),
+    popular: mapAndFilterBatchList(d.popular?.media),
+    topIndia: mapAndFilterBatchList(d.topIndia?.media),
+    topRated: mapAndFilterBatchList(d.topRated?.media),
+    hiddenGems: mapAndFilterBatchList(d.hiddenGems?.media),
+    classicEra: mapAndFilterBatchList(d.classicEra?.media),
+  };
+}
+
+export interface AniListNsfwAnimeBatchResult {
+  ecchiTv: ContentItem[];
+  r18Films: ContentItem[];
+  hentai: ContentItem[];
+  r18Classics: ContentItem[];
+}
+
+const ANILIST_NSFW_ANIME_BATCH_QUERY = `
+query {
+  ecchiTv: Page(page: 1, perPage: 20) {
+    media(type: ANIME, isAdult: false, genres: ["Ecchi"], format_in: [TV, OVA, ONA], sort: [POPULARITY_DESC]) {
+      ${ANILIST_MEDIA_FIELDS}
+    }
+  }
+  r18Films: Page(page: 1, perPage: 20) {
+    media(type: ANIME, isAdult: true, format_in: [MOVIE, OVA], sort: [POPULARITY_DESC]) {
+      ${ANILIST_MEDIA_FIELDS}
+    }
+  }
+  hentai: Page(page: 1, perPage: 20) {
+    media(type: ANIME, isAdult: true, genre_in: ["Hentai"], sort: [POPULARITY_DESC]) {
+      ${ANILIST_MEDIA_FIELDS}
+    }
+  }
+  r18Classics: Page(page: 1, perPage: 20) {
+    media(type: ANIME, isAdult: true, endDate_lesser: 20160101, sort: [SCORE_DESC]) {
+      ${ANILIST_MEDIA_FIELDS}
+    }
+  }
+}
+`;
+
+/**
+ * Fetches all 4 NSFW Anime tab sections in a single AniList GraphQL request.
+ */
+export async function fetchAniListNsfwAnimeBatch(): Promise<AniListNsfwAnimeBatchResult> {
+  if (!isDeveloperNsfwUnlocked() || isNsfwFilterEnabled()) {
+    return { ecchiTv: [], r18Films: [], hentai: [], r18Classics: [] };
+  }
+  const json = await postAniListGraphQL<{
+    data?: Record<string, { media?: any[] }>;
+  }>(ANILIST_NSFW_ANIME_BATCH_QUERY, {});
+  const d = json?.data ?? {};
+  return {
+    ecchiTv: mapAndFilterBatchList(d.ecchiTv?.media),
+    r18Films: mapAndFilterBatchList(d.r18Films?.media),
+    hentai: mapAndFilterBatchList(d.hentai?.media),
+    r18Classics: mapAndFilterBatchList(d.r18Classics?.media),
+  };
 }
 
 /**
@@ -597,45 +899,32 @@ export async function resolveAniListIdsByTitle(
   const cached = ANILIST_ID_RESOLVE_CACHE.get(cacheKey);
   if (cached) return cached;
 
-  try {
-    const res = await fetch(ANILIST_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        query:
-          'query($search:String){Media(search:$search,type:ANIME){id idMal duration genres tags{name isMediaSpoiler} synonyms title{english romaji native}}}',
-        variables: { search: clean },
-      }),
-    });
-    if (!res.ok) return {};
-    const json = await res.json();
-    const media = json?.data?.Media;
-    const resolvedGenres = media ? extractAniListGenreNames(media) : [];
-    const result: ResolvedAniListMeta = {
-      anilistId: typeof media?.id === 'number' ? media.id : undefined,
-      malId: typeof media?.idMal === 'number' ? media.idMal : undefined,
-      englishTitle: media?.title?.english || undefined,
-      romajiTitle: media?.title?.romaji || undefined,
-      nativeTitle: media?.title?.romaji || media?.title?.native || undefined,
-      genres: resolvedGenres.length > 0 ? resolvedGenres : undefined,
-      synonyms: Array.isArray(media?.synonyms)
-        ? media.synonyms
-            .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
-            .slice(0, 6)
-        : undefined,
-      durationMin:
-        typeof media?.duration === 'number' && media.duration > 0 ? media.duration : undefined,
-    };
-    if (result.anilistId || result.malId) {
-      ANILIST_ID_RESOLVE_CACHE.set(cacheKey, result);
-    }
-    return result;
-  } catch {
-    return {};
+  const json = await postAniListGraphQL<{ data?: { Media?: any } }>(
+    'query($search:String){Media(search:$search,type:ANIME){id idMal duration genres tags{name isMediaSpoiler} synonyms title{english romaji native}}}',
+    { search: clean },
+    { dedupeKey: `title:${cacheKey}` }
+  );
+  const media = json?.data?.Media;
+  const resolvedGenres = media ? extractAniListGenreNames(media) : [];
+  const result: ResolvedAniListMeta = {
+    anilistId: typeof media?.id === 'number' ? media.id : undefined,
+    malId: typeof media?.idMal === 'number' ? media.idMal : undefined,
+    englishTitle: media?.title?.english || undefined,
+    romajiTitle: media?.title?.romaji || undefined,
+    nativeTitle: media?.title?.romaji || media?.title?.native || undefined,
+    genres: resolvedGenres.length > 0 ? resolvedGenres : undefined,
+    synonyms: Array.isArray(media?.synonyms)
+      ? media.synonyms
+          .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+          .slice(0, 6)
+      : undefined,
+    durationMin:
+      typeof media?.duration === 'number' && media.duration > 0 ? media.duration : undefined,
+  };
+  if (result.anilistId || result.malId) {
+    ANILIST_ID_RESOLVE_CACHE.set(cacheKey, result);
   }
+  return result;
 }
 
 const ANILIST_META_BY_ID_CACHE = new Map<string, ResolvedAniListMeta>();
@@ -651,47 +940,34 @@ export async function resolveAniListMetaById(
   const cached = ANILIST_META_BY_ID_CACHE.get(cacheKey);
   if (cached) return cached;
 
-  try {
-    const res = await fetch(ANILIST_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        query:
-          'query($id:Int){Media(id:$id,type:ANIME){id idMal duration genres tags{name isMediaSpoiler} synonyms title{english romaji native}}}',
-        variables: { id: anilistId },
-      }),
-    });
-    if (!res.ok) return {};
-    const json = await res.json();
-    const media = json?.data?.Media;
-    if (!media) return {};
-    const resolvedGenres = extractAniListGenreNames(media);
-    const result: ResolvedAniListMeta = {
-      anilistId: typeof media.id === 'number' ? media.id : anilistId,
-      malId: typeof media.idMal === 'number' && media.idMal > 0 ? media.idMal : undefined,
-      englishTitle: media.title?.english || undefined,
-      romajiTitle: media.title?.romaji || undefined,
-      nativeTitle: media.title?.romaji || media.title?.native || undefined,
-      genres: resolvedGenres.length > 0 ? resolvedGenres : undefined,
-      synonyms: Array.isArray(media.synonyms)
-        ? media.synonyms
-            .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
-            .slice(0, 6)
-        : undefined,
-      durationMin:
-        typeof media.duration === 'number' && media.duration > 0 ? media.duration : undefined,
-    };
-    ANILIST_META_BY_ID_CACHE.set(cacheKey, result);
-    if (result.malId) {
-      ANILIST_TO_MAL_CACHE.set(anilistId, result.malId);
-    }
-    return result;
-  } catch {
-    return {};
+  const json = await postAniListGraphQL<{ data?: { Media?: any } }>(
+    'query($id:Int){Media(id:$id,type:ANIME){id idMal duration genres tags{name isMediaSpoiler} synonyms title{english romaji native}}}',
+    { id: anilistId },
+    { dedupeKey: `meta:${cacheKey}` }
+  );
+  const media = json?.data?.Media;
+  if (!media) return {};
+  const resolvedGenres = extractAniListGenreNames(media);
+  const result: ResolvedAniListMeta = {
+    anilistId: typeof media.id === 'number' ? media.id : anilistId,
+    malId: typeof media.idMal === 'number' && media.idMal > 0 ? media.idMal : undefined,
+    englishTitle: media.title?.english || undefined,
+    romajiTitle: media.title?.romaji || undefined,
+    nativeTitle: media.title?.romaji || media.title?.native || undefined,
+    genres: resolvedGenres.length > 0 ? resolvedGenres : undefined,
+    synonyms: Array.isArray(media.synonyms)
+      ? media.synonyms
+          .filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0)
+          .slice(0, 6)
+      : undefined,
+    durationMin:
+      typeof media.duration === 'number' && media.duration > 0 ? media.duration : undefined,
+  };
+  ANILIST_META_BY_ID_CACHE.set(cacheKey, result);
+  if (result.malId) {
+    ANILIST_TO_MAL_CACHE.set(anilistId, result.malId);
   }
+  return result;
 }
 
 const ANILIST_TO_MAL_CACHE = new Map<number, number>();
@@ -706,29 +982,17 @@ export async function resolveMalIdFromAniListId(
   const cached = ANILIST_TO_MAL_CACHE.get(anilistId);
   if (cached) return cached;
 
-  try {
-    const res = await fetch(ANILIST_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        query: 'query($id:Int){Media(id:$id,type:ANIME){idMal}}',
-        variables: { id: anilistId },
-      }),
-    });
-    if (!res.ok) return undefined;
-    const json = await res.json();
-    const idMal = json?.data?.Media?.idMal;
-    if (typeof idMal === 'number' && idMal > 0) {
-      ANILIST_TO_MAL_CACHE.set(anilistId, idMal);
-      return idMal;
-    }
-    return undefined;
-  } catch {
-    return undefined;
+  const json = await postAniListGraphQL<{ data?: { Media?: { idMal?: number } } }>(
+    'query($id:Int){Media(id:$id,type:ANIME){idMal}}',
+    { id: anilistId },
+    { dedupeKey: `mal:${anilistId}` }
+  );
+  const idMal = json?.data?.Media?.idMal;
+  if (typeof idMal === 'number' && idMal > 0) {
+    ANILIST_TO_MAL_CACHE.set(anilistId, idMal);
+    return idMal;
   }
+  return undefined;
 }
 
 export interface ImaxSubtitleTrack {

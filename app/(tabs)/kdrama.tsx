@@ -1,4 +1,5 @@
 import { ContentItem } from '@/api/getProviders';
+import { CategoryModal, CategoryOption } from '@/components/CategoryModal';
 import HeroBanner from '@/components/HeroBanner';
 import { HorizontalSection } from '@/components/HorizontalSection';
 import { LazyNsfwRow } from '@/components/LazyNsfwRow';
@@ -17,6 +18,7 @@ import {
   useAnchorRecommendations,
   useKDramaContentByGenre,
   useKDramaHiddenGems,
+  useKDramaSfwKeywordFilter,
   useKoreanMovies,
   useNewKDramaReleases,
   useNsfwCatalog,
@@ -36,7 +38,7 @@ import {
 } from '@/utils/feedRotation';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { Search } from 'lucide-react-native';
+import { ChevronDown, Search } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -205,6 +207,8 @@ export default function KDramaScreen() {
   const nsfwKoTop = useNsfwCatalog('kdrama', 1, nsfwEnabled, 'ko-19-top');
 
   const [activeFilter, setActiveFilter] = useState<KDramaFilter>('all');
+  const [selectedCategory, setSelectedCategory] = useState<CategoryOption | null>(null);
+  const [categoryModalVisible, setCategoryModalVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [nsfwCategory, setNsfwCategory] = useState<NsfwCategoryOption>(NSFW_QUICK_CATEGORIES[0]);
   const [nsfwModalVisible, setNsfwModalVisible] = useState(false);
@@ -259,9 +263,18 @@ export default function KDramaScreen() {
   );
 
   const selectedFilterMeta = KDRAMA_FILTERS.find((f) => f.key === activeFilter);
+  const hasKDramaKeywordFilter = Boolean(selectedCategory?.tmdbKeywords);
+  const effectiveGenreId = hasKDramaKeywordFilter
+    ? 0
+    : (selectedCategory?.genreId ?? selectedFilterMeta?.genreId ?? 0);
+  const effectiveGenreLabel = selectedCategory?.label ?? selectedFilterMeta?.label;
   const selectedGenreQuery = useKDramaContentByGenre(
-    selectedFilterMeta?.genreId ?? 0,
-    !!selectedFilterMeta?.genreId
+    effectiveGenreId,
+    effectiveGenreId > 0
+  );
+  const selectedKeywordQuery = useKDramaSfwKeywordFilter(
+    selectedCategory?.tmdbKeywords ?? '',
+    1
   );
 
   const handleContentPress = useCallback(
@@ -487,19 +500,49 @@ export default function KDramaScreen() {
       return { rows: filmRows as KDramaRow[], coreSeenKeys: new Set<string>() };
     }
 
-    if (selectedFilterMeta?.genreId) {
+    if (hasKDramaKeywordFilter && selectedCategory) {
+      const kwRows = allocateFeedSections(
+        [
+          {
+            row: {
+              kind: 'core' as const,
+              key: `kdrama-kw-${selectedCategory.id}`,
+              title: `${selectedCategory.label} K-Dramas`,
+              data: selectedKeywordQuery.data ?? [],
+              isLoading: selectedKeywordQuery.isLoading,
+              isError: selectedKeywordQuery.isError,
+              showBrandBadges: true,
+            },
+          },
+          {
+            row: {
+              kind: 'core' as const,
+              key: 'kdrama-filter-popular',
+              title: 'Popular K-Dramas',
+              data: popularQuery.data ?? [],
+              isLoading: popularQuery.isLoading,
+              isError: popularQuery.isError,
+            },
+          },
+        ],
+        dedupOptions
+      );
+      return { rows: kwRows as KDramaRow[], coreSeenKeys: new Set<string>() };
+    }
+
+    if (effectiveGenreId > 0 && effectiveGenreLabel) {
       const filterRows = allocateFeedSections(
         [
           {
             row: {
               kind: 'core' as const,
-              key: `kdrama-filter-${activeFilter}`,
-              title: `${selectedFilterMeta.label} K-Dramas`,
+              key: `kdrama-filter-${selectedCategory?.id ?? activeFilter}`,
+              title: `${effectiveGenreLabel} K-Dramas`,
               data: selectedGenreQuery.data ?? [],
               isLoading: selectedGenreQuery.isLoading,
               isError: selectedGenreQuery.isError,
               showBrandBadges: true,
-              viewAllSection: `kdrama-genre:${selectedFilterMeta.genreId}`,
+              viewAllSection: `kdrama-genre:${effectiveGenreId}`,
             },
           },
           {
@@ -706,6 +749,13 @@ export default function KDramaScreen() {
     isDeveloper,
     nsfwOnly,
     nsfwCategory,
+    selectedCategory,
+    hasKDramaKeywordFilter,
+    selectedKeywordQuery.data,
+    selectedKeywordQuery.isLoading,
+    selectedKeywordQuery.isError,
+    effectiveGenreId,
+    effectiveGenreLabel,
     nsfwCategoryQuery.data,
     nsfwCategoryQuery.isLoading,
     nsfwCategoryQuery.isError,
@@ -784,7 +834,10 @@ export default function KDramaScreen() {
     if (activeFilter === 'films' && koreanMoviesQuery.data?.[0]) {
       return koreanMoviesQuery.data[0];
     }
-    if (selectedFilterMeta?.genreId && selectedGenreQuery.data?.[0]) {
+    if (hasKDramaKeywordFilter && selectedKeywordQuery.data?.[0]) {
+      return selectedKeywordQuery.data[0];
+    }
+    if (effectiveGenreId > 0 && selectedGenreQuery.data?.[0]) {
       return selectedGenreQuery.data[0];
     }
     return trendingQuery.data?.[0] ?? popularQuery.data?.[0] ?? null;
@@ -797,7 +850,9 @@ export default function KDramaScreen() {
     nsfwKoRomance.data,
     activeFilter,
     koreanMoviesQuery.data,
-    selectedFilterMeta,
+    hasKDramaKeywordFilter,
+    selectedKeywordQuery.data,
+    effectiveGenreId,
     selectedGenreQuery.data,
     trendingQuery.data,
     popularQuery.data,
@@ -932,11 +987,12 @@ export default function KDramaScreen() {
             contentContainerStyle={styles.pillRow}
           >
             {KDRAMA_FILTERS.map((f) => {
-              const active = f.key === activeFilter;
+              const active = !selectedCategory && f.key === activeFilter;
               return (
                 <Pressable
                   key={f.key}
                   onPress={() => {
+                    setSelectedCategory(null);
                     setActiveFilter(f.key);
                     if (f.genreId) recordCategorySignal(f.genreId);
                   }}
@@ -948,6 +1004,27 @@ export default function KDramaScreen() {
                 </Pressable>
               );
             })}
+            <Pressable
+              onPress={() => setCategoryModalVisible(true)}
+              style={[
+                styles.pill,
+                styles.categoryPill,
+                Boolean(selectedCategory) && styles.pillActive,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.pillText,
+                  Boolean(selectedCategory) && styles.pillTextActive,
+                ]}
+              >
+                {selectedCategory ? selectedCategory.label : 'Categories'}
+              </Text>
+              <ChevronDown
+                size={14}
+                color={selectedCategory ? '#000000' : '#E5E5E5'}
+              />
+            </Pressable>
             <NsfwFilterBadge />
           </ScrollView>
         )}
@@ -996,6 +1073,29 @@ export default function KDramaScreen() {
         }
       />
 
+      <CategoryModal
+        visible={categoryModalVisible}
+        scope="kdrama"
+        selectedId={
+          selectedCategory?.id ??
+          (activeFilter === 'films' ? 'kdrama-films' : 'kdrama-all')
+        }
+        onSelect={(cat) => {
+          if (cat.id === 'kdrama-all') {
+            setSelectedCategory(null);
+            setActiveFilter('all');
+          } else if (cat.id === 'kdrama-films') {
+            setSelectedCategory(null);
+            setActiveFilter('films');
+          } else {
+            setSelectedCategory(cat);
+            setActiveFilter('all');
+            if (cat.genreId) recordCategorySignal(cat.genreId);
+          }
+        }}
+        onClose={() => setCategoryModalVisible(false)}
+      />
+
       {playerState.item && (
         <VideoPlayerModal
           visible={playerState.visible}
@@ -1006,6 +1106,7 @@ export default function KDramaScreen() {
           episode={1}
           title={playerState.item.name || playerState.item.title}
           item={playerState.item}
+          isKDrama
         />
       )}
     </View>
@@ -1049,6 +1150,11 @@ const styles = StyleSheet.create({
   pillRow: {
     paddingHorizontal: 14,
     gap: 8,
+  },
+  categoryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   pill: {
     height: 30,

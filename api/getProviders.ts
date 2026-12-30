@@ -887,6 +887,36 @@ export const getKDramaContentByGenre = async (genreId: number, page = 1): Promis
   return deduplicateById(combined).slice(0, 16);
 };
 
+/**
+ * Fetches strictly SFW K-Dramas & Korean films matching verified TMDB keyword IDs.
+ */
+export const getKDramaContentByKeywords = async (
+  keywordExpr: string,
+  page = 1
+): Promise<ContentItem[]> => {
+  const clean = keywordExpr.trim();
+  if (!clean) return [];
+  const encoded = encodeURIComponent(clean);
+  const [tvData, movieData] = await Promise.all([
+    tmdbFetch<any>(
+      `/discover/tv?with_original_language=ko&with_keywords=${encoded}&sort_by=popularity.desc&include_adult=false&language=en-US&page=${page}`
+    ),
+    tmdbFetch<any>(
+      `/discover/movie?with_original_language=ko&with_keywords=${encoded}&sort_by=popularity.desc&include_adult=false&language=en-US&page=${page}`
+    ),
+  ]);
+
+  const combined = [
+    ...(tvData.results || [])
+      .filter((item: any) => isKoreanContentMetadata(item))
+      .map((item: any) => mapContentItem(item, 'tv')),
+    ...(movieData.results || [])
+      .filter((item: any) => isKoreanContentMetadata(item))
+      .map((item: any) => mapContentItem(item, 'movie')),
+  ];
+  return filterSafeContent(deduplicateById(combined), { requirePoster: true }).slice(0, 20);
+};
+
 /** Fetch Anime content filtered by genre ID via AniList */
 export const getAnimeContentByGenre = async (genreId: number, page = 1): Promise<ContentItem[]> =>
   fetchAniListAnimeFeed('genre', page, genreId);

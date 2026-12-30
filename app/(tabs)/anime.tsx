@@ -1,4 +1,5 @@
 import { ContentItem } from '@/api/getProviders';
+import { CategoryModal, CategoryOption } from '@/components/CategoryModal';
 import HeroBanner from '@/components/HeroBanner';
 import { HorizontalSection } from '@/components/HorizontalSection';
 import { LazyNsfwRow } from '@/components/LazyNsfwRow';
@@ -15,18 +16,13 @@ import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { useLibrary } from '@/hooks/useLibrary';
 import {
   useAnchorRecommendations,
-  useAnimeClassicEra,
   useAnimeContentByGenre,
-  useAnimeHiddenGems,
   useAnimeMovies,
-  useNewAnimeReleases,
-  useNsfwCatalog,
+  useAnimeSfwFilter,
+  useAnimeTabFeedsBatch,
+  useNsfwAnimeBatch,
   useNsfwCategoryContent,
   usePersonalizedRecommendations,
-  usePopularAnime,
-  useTopAnimeInIndia,
-  useTopRatedAnime,
-  useTrendingAnime,
 } from '@/hooks/useProviders';
 import {
   allocateFeedSections,
@@ -37,7 +33,7 @@ import {
 } from '@/utils/feedRotation';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { Search } from 'lucide-react-native';
+import { ChevronDown, Search } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
@@ -208,12 +204,47 @@ export default function AnimeScreen() {
   } = useLibrary();
   const { isDeveloper, nsfwOnly } = useDeveloperAccess();
   const nsfwEnabled = isDeveloper && nsfwOnly;
-  const nsfwAnimeEcchi = useNsfwCatalog('anime', 1, nsfwEnabled, 'anime-ecchi-tv');
-  const nsfwAnimeR18 = useNsfwCatalog('anime', 1, nsfwEnabled, 'anime-r18-films');
-  const nsfwAnimeHentai = useNsfwCatalog('anime', 1, nsfwEnabled, 'anime-hentai');
-  const nsfwAnimeClassics = useNsfwCatalog('anime', 1, nsfwEnabled, 'anime-r18-classics');
+  const nsfwAnimeBatchQuery = useNsfwAnimeBatch(nsfwEnabled);
+  const nsfwAnimeEcchi = useMemo(
+    () => ({
+      data: nsfwAnimeBatchQuery.data?.ecchiTv ?? [],
+      isLoading: nsfwAnimeBatchQuery.isLoading,
+      isError: nsfwAnimeBatchQuery.isError,
+      refetch: nsfwAnimeBatchQuery.refetch,
+    }),
+    [nsfwAnimeBatchQuery.data?.ecchiTv, nsfwAnimeBatchQuery.isLoading, nsfwAnimeBatchQuery.isError, nsfwAnimeBatchQuery.refetch]
+  );
+  const nsfwAnimeR18 = useMemo(
+    () => ({
+      data: nsfwAnimeBatchQuery.data?.r18Films ?? [],
+      isLoading: nsfwAnimeBatchQuery.isLoading,
+      isError: nsfwAnimeBatchQuery.isError,
+      refetch: nsfwAnimeBatchQuery.refetch,
+    }),
+    [nsfwAnimeBatchQuery.data?.r18Films, nsfwAnimeBatchQuery.isLoading, nsfwAnimeBatchQuery.isError, nsfwAnimeBatchQuery.refetch]
+  );
+  const nsfwAnimeHentai = useMemo(
+    () => ({
+      data: nsfwAnimeBatchQuery.data?.hentai ?? [],
+      isLoading: nsfwAnimeBatchQuery.isLoading,
+      isError: nsfwAnimeBatchQuery.isError,
+      refetch: nsfwAnimeBatchQuery.refetch,
+    }),
+    [nsfwAnimeBatchQuery.data?.hentai, nsfwAnimeBatchQuery.isLoading, nsfwAnimeBatchQuery.isError, nsfwAnimeBatchQuery.refetch]
+  );
+  const nsfwAnimeClassics = useMemo(
+    () => ({
+      data: nsfwAnimeBatchQuery.data?.r18Classics ?? [],
+      isLoading: nsfwAnimeBatchQuery.isLoading,
+      isError: nsfwAnimeBatchQuery.isError,
+      refetch: nsfwAnimeBatchQuery.refetch,
+    }),
+    [nsfwAnimeBatchQuery.data?.r18Classics, nsfwAnimeBatchQuery.isLoading, nsfwAnimeBatchQuery.isError, nsfwAnimeBatchQuery.refetch]
+  );
 
   const [activeFilter, setActiveFilter] = useState<AnimeFilter>('all');
+  const [selectedCategory, setSelectedCategory] = useState<CategoryOption | null>(null);
+  const [categoryModalVisible, setCategoryModalVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [nsfwCategory, setNsfwCategory] = useState<NsfwCategoryOption>(NSFW_QUICK_CATEGORIES[0]);
   const [nsfwModalVisible, setNsfwModalVisible] = useState(false);
@@ -235,13 +266,78 @@ export default function AnimeScreen() {
   const gemsPage = getRotatedPage('anime-gems', rotationSeed, 3);
   const classicPage = getRotatedPage('anime-classics', rotationSeed, 3);
 
-  const trendingQuery = useTrendingAnime(1);
-  const newReleasesQuery = useNewAnimeReleases(newPage);
-  const popularQuery = usePopularAnime(popularPage);
-  const topIndiaQuery = useTopAnimeInIndia(indiaPage);
-  const topRatedQuery = useTopRatedAnime(ratedPage);
-  const hiddenGemsQuery = useAnimeHiddenGems(gemsPage);
-  const classicEraQuery = useAnimeClassicEra(classicPage);
+  const animeTabBatchQuery = useAnimeTabFeedsBatch({
+    newPage,
+    popularPage,
+    indiaPage,
+    ratedPage,
+    gemsPage,
+    classicPage,
+  });
+
+  const trendingQuery = useMemo(
+    () => ({
+      data: animeTabBatchQuery.data?.trending,
+      isLoading: animeTabBatchQuery.isLoading,
+      isError: animeTabBatchQuery.isError,
+      refetch: animeTabBatchQuery.refetch,
+    }),
+    [animeTabBatchQuery.data?.trending, animeTabBatchQuery.isLoading, animeTabBatchQuery.isError, animeTabBatchQuery.refetch]
+  );
+  const newReleasesQuery = useMemo(
+    () => ({
+      data: animeTabBatchQuery.data?.newReleases,
+      isLoading: animeTabBatchQuery.isLoading,
+      isError: animeTabBatchQuery.isError,
+      refetch: animeTabBatchQuery.refetch,
+    }),
+    [animeTabBatchQuery.data?.newReleases, animeTabBatchQuery.isLoading, animeTabBatchQuery.isError, animeTabBatchQuery.refetch]
+  );
+  const popularQuery = useMemo(
+    () => ({
+      data: animeTabBatchQuery.data?.popular,
+      isLoading: animeTabBatchQuery.isLoading,
+      isError: animeTabBatchQuery.isError,
+      refetch: animeTabBatchQuery.refetch,
+    }),
+    [animeTabBatchQuery.data?.popular, animeTabBatchQuery.isLoading, animeTabBatchQuery.isError, animeTabBatchQuery.refetch]
+  );
+  const topIndiaQuery = useMemo(
+    () => ({
+      data: animeTabBatchQuery.data?.topIndia,
+      isLoading: animeTabBatchQuery.isLoading,
+      isError: animeTabBatchQuery.isError,
+      refetch: animeTabBatchQuery.refetch,
+    }),
+    [animeTabBatchQuery.data?.topIndia, animeTabBatchQuery.isLoading, animeTabBatchQuery.isError, animeTabBatchQuery.refetch]
+  );
+  const topRatedQuery = useMemo(
+    () => ({
+      data: animeTabBatchQuery.data?.topRated,
+      isLoading: animeTabBatchQuery.isLoading,
+      isError: animeTabBatchQuery.isError,
+      refetch: animeTabBatchQuery.refetch,
+    }),
+    [animeTabBatchQuery.data?.topRated, animeTabBatchQuery.isLoading, animeTabBatchQuery.isError, animeTabBatchQuery.refetch]
+  );
+  const hiddenGemsQuery = useMemo(
+    () => ({
+      data: animeTabBatchQuery.data?.hiddenGems,
+      isLoading: animeTabBatchQuery.isLoading,
+      isError: animeTabBatchQuery.isError,
+      refetch: animeTabBatchQuery.refetch,
+    }),
+    [animeTabBatchQuery.data?.hiddenGems, animeTabBatchQuery.isLoading, animeTabBatchQuery.isError, animeTabBatchQuery.refetch]
+  );
+  const classicEraQuery = useMemo(
+    () => ({
+      data: animeTabBatchQuery.data?.classicEra,
+      isLoading: animeTabBatchQuery.isLoading,
+      isError: animeTabBatchQuery.isError,
+      refetch: animeTabBatchQuery.refetch,
+    }),
+    [animeTabBatchQuery.data?.classicEra, animeTabBatchQuery.isLoading, animeTabBatchQuery.isError, animeTabBatchQuery.refetch]
+  );
   const animeMoviesQuery = useAnimeMovies(activeFilter === 'films', 1);
   const animeRecsQuery = usePersonalizedRecommendations({
     anchorItems: tasteProfile.animeAnchorItems,
@@ -270,9 +366,25 @@ export default function AnimeScreen() {
   );
 
   const selectedFilterMeta = ANIME_FILTERS.find((f) => f.key === activeFilter);
+  const hasAniListSfwCategory = Boolean(
+    selectedCategory?.anilistGenre || selectedCategory?.anilistTag
+  );
+  const effectiveGenreId = hasAniListSfwCategory
+    ? 0
+    : (selectedCategory?.genreId ?? selectedFilterMeta?.genreId ?? 0);
+  const effectiveGenreLabel = selectedCategory?.label ?? selectedFilterMeta?.label;
   const selectedGenreQuery = useAnimeContentByGenre(
-    selectedFilterMeta?.genreId ?? 0,
-    !!selectedFilterMeta?.genreId
+    effectiveGenreId,
+    effectiveGenreId > 0
+  );
+  const selectedSfwCategoryQuery = useAnimeSfwFilter(
+    hasAniListSfwCategory
+      ? {
+          genre: selectedCategory?.anilistGenre,
+          tag: selectedCategory?.anilistTag,
+        }
+      : null,
+    1
   );
 
   const handleContentPress = useCallback(
@@ -504,19 +616,49 @@ export default function AnimeScreen() {
       return { rows: filmRows as AnimeRow[], coreSeenKeys: new Set<string>() };
     }
 
-    if (selectedFilterMeta?.genreId) {
+    if (hasAniListSfwCategory && selectedCategory) {
+      const sfwRows = allocateFeedSections(
+        [
+          {
+            row: {
+              kind: 'core' as const,
+              key: `anime-sfw-${selectedCategory.id}`,
+              title: `${selectedCategory.label} Anime`,
+              data: selectedSfwCategoryQuery.data ?? [],
+              isLoading: selectedSfwCategoryQuery.isLoading,
+              isError: selectedSfwCategoryQuery.isError,
+              showBrandBadges: true,
+            },
+          },
+          {
+            row: {
+              kind: 'core' as const,
+              key: 'anime-filter-popular',
+              title: 'Popular Anime',
+              data: popularQuery.data ?? [],
+              isLoading: popularQuery.isLoading,
+              isError: popularQuery.isError,
+            },
+          },
+        ],
+        dedupOptions
+      );
+      return { rows: sfwRows as AnimeRow[], coreSeenKeys: new Set<string>() };
+    }
+
+    if (effectiveGenreId > 0 && effectiveGenreLabel) {
       const filterRows = allocateFeedSections(
         [
           {
             row: {
               kind: 'core' as const,
-              key: `anime-filter-${activeFilter}`,
-              title: `${selectedFilterMeta.label} Anime`,
+              key: `anime-filter-${selectedCategory?.id ?? activeFilter}`,
+              title: `${effectiveGenreLabel} Anime`,
               data: selectedGenreQuery.data ?? [],
               isLoading: selectedGenreQuery.isLoading,
               isError: selectedGenreQuery.isError,
               showBrandBadges: true,
-              viewAllSection: `anime-genre:${selectedFilterMeta.genreId}`,
+              viewAllSection: `anime-genre:${effectiveGenreId}`,
             },
           },
           {
@@ -735,6 +877,13 @@ export default function AnimeScreen() {
     isDeveloper,
     nsfwOnly,
     nsfwCategory,
+    selectedCategory,
+    hasAniListSfwCategory,
+    selectedSfwCategoryQuery.data,
+    selectedSfwCategoryQuery.isLoading,
+    selectedSfwCategoryQuery.isError,
+    effectiveGenreId,
+    effectiveGenreLabel,
     nsfwCategoryQuery.data,
     nsfwCategoryQuery.isLoading,
     nsfwCategoryQuery.isError,
@@ -816,7 +965,10 @@ export default function AnimeScreen() {
     if (activeFilter === 'films' && animeMoviesQuery.data?.[0]) {
       return animeMoviesQuery.data[0];
     }
-    if (selectedFilterMeta?.genreId && selectedGenreQuery.data?.[0]) {
+    if (hasAniListSfwCategory && selectedSfwCategoryQuery.data?.[0]) {
+      return selectedSfwCategoryQuery.data[0];
+    }
+    if (effectiveGenreId > 0 && selectedGenreQuery.data?.[0]) {
       return selectedGenreQuery.data[0];
     }
     return trendingQuery.data?.[0] ?? popularQuery.data?.[0] ?? null;
@@ -829,7 +981,9 @@ export default function AnimeScreen() {
     nsfwAnimeR18.data,
     activeFilter,
     animeMoviesQuery.data,
-    selectedFilterMeta,
+    hasAniListSfwCategory,
+    selectedSfwCategoryQuery.data,
+    effectiveGenreId,
     selectedGenreQuery.data,
     trendingQuery.data,
     popularQuery.data,
@@ -964,11 +1118,12 @@ export default function AnimeScreen() {
             contentContainerStyle={styles.pillRow}
           >
             {ANIME_FILTERS.map((f) => {
-              const active = f.key === activeFilter;
+              const active = !selectedCategory && f.key === activeFilter;
               return (
                 <Pressable
                   key={f.key}
                   onPress={() => {
+                    setSelectedCategory(null);
                     setActiveFilter(f.key);
                     if (f.genreId) recordCategorySignal(f.genreId);
                   }}
@@ -980,6 +1135,27 @@ export default function AnimeScreen() {
                 </Pressable>
               );
             })}
+            <Pressable
+              onPress={() => setCategoryModalVisible(true)}
+              style={[
+                styles.pill,
+                styles.categoryPill,
+                Boolean(selectedCategory) && styles.pillActive,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.pillText,
+                  Boolean(selectedCategory) && styles.pillTextActive,
+                ]}
+              >
+                {selectedCategory ? selectedCategory.label : 'Categories'}
+              </Text>
+              <ChevronDown
+                size={14}
+                color={selectedCategory ? '#000000' : '#E5E5E5'}
+              />
+            </Pressable>
             <NsfwFilterBadge />
           </ScrollView>
         )}
@@ -1026,6 +1202,29 @@ export default function AnimeScreen() {
             progressViewOffset={heroTopPadding}
           />
         }
+      />
+
+      <CategoryModal
+        visible={categoryModalVisible}
+        scope="anime"
+        selectedId={
+          selectedCategory?.id ??
+          (activeFilter === 'films' ? 'anime-films' : 'anime-all')
+        }
+        onSelect={(cat) => {
+          if (cat.id === 'anime-all') {
+            setSelectedCategory(null);
+            setActiveFilter('all');
+          } else if (cat.id === 'anime-films') {
+            setSelectedCategory(null);
+            setActiveFilter('films');
+          } else {
+            setSelectedCategory(cat);
+            setActiveFilter('all');
+            if (cat.genreId) recordCategorySignal(cat.genreId);
+          }
+        }}
+        onClose={() => setCategoryModalVisible(false)}
       />
 
       {playerState.item && (
@@ -1081,6 +1280,11 @@ const styles = StyleSheet.create({
   pillRow: {
     paddingHorizontal: 14,
     gap: 8,
+  },
+  categoryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   pill: {
     height: 30,

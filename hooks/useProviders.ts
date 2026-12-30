@@ -24,6 +24,7 @@ import {
   getHiddenGems,
   getImdbRating,
   getKDramaContentByGenre,
+  getKDramaContentByKeywords,
   getKDramaHiddenGems,
   getKoreanMovies,
   getMoreProviderContent,
@@ -64,6 +65,11 @@ import {
   searchContent,
 } from '@/api/getProviders';
 import {
+  AniListAnimeTabBatchResult,
+  AniListNsfwAnimeBatchResult,
+  fetchAniListAnimeTabBatch,
+  fetchAniListNsfwAnimeBatch,
+  fetchAniListSfwCategory,
   resolveAniListIdsByTitle,
   resolveAniListMetaById,
   ResolvedAniListMeta,
@@ -349,6 +355,59 @@ export function useAnimeClassicEra(page = 1) {
     queryKey: [...contentKeys.all, 'anime', 'classicEra', page],
     queryFn: () => getAnimeClassicEra(page),
     staleTime: THIRTY_MIN,
+  });
+}
+
+export function useAnimeTabFeedsBatch(pages: {
+  newPage: number;
+  popularPage: number;
+  indiaPage: number;
+  ratedPage: number;
+  gemsPage: number;
+  classicPage: number;
+}) {
+  return useQuery<AniListAnimeTabBatchResult>({
+    queryKey: [...contentKeys.all, 'anime', 'tabBatch', pages],
+    queryFn: () => fetchAniListAnimeTabBatch(pages),
+    staleTime: THIRTY_MIN,
+  });
+}
+
+export function useNsfwAnimeBatch(enabled = true) {
+  return useQuery<AniListNsfwAnimeBatchResult>({
+    queryKey: [...contentKeys.all, 'nsfw-only-catalog', 'anime-batch'],
+    queryFn: () => fetchAniListNsfwAnimeBatch(),
+    staleTime: THIRTY_MIN,
+    enabled,
+  });
+}
+
+export function useAnimeSfwFilter(
+  filter: { genre?: string; tag?: string } | null,
+  page = 1
+) {
+  const genre = filter?.genre?.trim() || '';
+  const tag = filter?.tag?.trim() || '';
+  return useQuery<ContentItem[]>({
+    queryKey: [...contentKeys.all, 'anime', 'sfw-filter', genre, tag, page],
+    queryFn: () =>
+      fetchAniListSfwCategory({
+        genre: genre || undefined,
+        tag: tag || undefined,
+        page,
+      }),
+    staleTime: THIRTY_MIN,
+    enabled: Boolean(genre || tag),
+  });
+}
+
+export function useKDramaSfwKeywordFilter(keywordExpr: string, page = 1) {
+  const clean = keywordExpr.trim();
+  return useQuery<ContentItem[]>({
+    queryKey: [...contentKeys.all, 'kdrama', 'sfw-keywords', clean, page],
+    queryFn: () => getKDramaContentByKeywords(clean, page),
+    staleTime: THIRTY_MIN,
+    enabled: clean.length > 0,
   });
 }
 
