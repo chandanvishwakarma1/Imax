@@ -5,9 +5,11 @@ import { AppUpdatesProvider } from '@/hooks/useAppUpdates';
 import { DeveloperAccessProvider } from '@/hooks/useDeveloperAccess';
 import { DownloadManagerProvider } from '@/hooks/useDownloadManager';
 import { LibraryProvider } from '@/hooks/useLibrary';
-import { applyAppNavigationBarTheme } from '@/utils/systemBars';
+import {
+  applyAppNavigationBarTheme,
+  getOptionalNavigationBarComponent,
+} from '@/utils/systemBars';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { NavigationBar } from 'expo-navigation-bar';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -18,6 +20,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 let hasPlayedStartupSplash = false;
+const OptionalNavigationBar = getOptionalNavigationBarComponent();
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -65,7 +68,7 @@ export default function RootLayout() {
               <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000000' }}>
                 <SafeScreen>
                   <StatusBar style="light" />
-                  <NavigationBar style="light" />
+                  {OptionalNavigationBar ? <OptionalNavigationBar style="light" /> : null}
                   <Stack
                     screenOptions={{
                       headerShown: false,

@@ -1,7 +1,28 @@
-import { NavigationBar } from 'expo-navigation-bar';
 import { setStatusBarHidden, setStatusBarStyle } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
+import type { ComponentType } from 'react';
 import { Platform } from 'react-native';
+
+type NavigationBarModule = typeof import('expo-navigation-bar');
+let cachedNavBarModule: NavigationBarModule | null | undefined;
+
+function getNavigationBarModule(): NavigationBarModule | null {
+  if (cachedNavBarModule !== undefined) return cachedNavBarModule;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedNavBarModule = require('expo-navigation-bar') as NavigationBarModule;
+  } catch {
+    cachedNavBarModule = null;
+  }
+  return cachedNavBarModule;
+}
+
+export function getOptionalNavigationBarComponent(): ComponentType<{
+  style?: 'auto' | 'inverted' | 'light' | 'dark';
+}> | null {
+  const mod = getNavigationBarModule();
+  return mod?.NavigationBar ?? null;
+}
 
 const APP_BAR_BG = '#000000';
 let restoreTimers: ReturnType<typeof setTimeout>[] = [];
@@ -31,8 +52,9 @@ export async function applyAppNavigationBarTheme(): Promise<void> {
     // Ignore if unsupported
   }
   try {
-    NavigationBar.setStyle('light');
-    NavigationBar.setHidden(false);
+    const navBar = getNavigationBarModule()?.NavigationBar;
+    navBar?.setStyle('light');
+    navBar?.setHidden(false);
   } catch {
     // Safe fallback if native module is unavailable in an older binary
   }
@@ -47,9 +69,10 @@ export function setVideoImmersiveMode(immersive: boolean): void {
   if (Platform.OS !== 'android') return;
   clearRestoreTimers();
   try {
+    const navBar = getNavigationBarModule()?.NavigationBar;
     if (immersive) {
       setStatusBarHidden(true, 'fade');
-      NavigationBar.setHidden(true);
+      navBar?.setHidden(true);
     } else {
       void applyAppNavigationBarTheme();
       // Re-apply after Android Modal dismiss & orientation rotation finish

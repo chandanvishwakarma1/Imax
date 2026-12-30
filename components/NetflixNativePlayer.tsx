@@ -25,7 +25,6 @@ import {
   SubtitleAppearance,
 } from '@/utils/subtitlePreferences';
 import { findActiveCueText, VttCue } from '@/utils/vttParser';
-import * as Brightness from 'expo-brightness';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useVideoPlayer, VideoView, type VideoTrack } from 'expo-video';
@@ -73,6 +72,20 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+type BrightnessModule = typeof import('expo-brightness');
+let cachedBrightnessModule: BrightnessModule | null | undefined;
+
+function getBrightnessModule(): BrightnessModule | null {
+  if (cachedBrightnessModule !== undefined) return cachedBrightnessModule;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedBrightnessModule = require('expo-brightness') as BrightnessModule;
+  } catch {
+    cachedBrightnessModule = null;
+  }
+  return cachedBrightnessModule;
+}
 
 export type VideoFitMode = 'contain' | 'cover' | 'fill';
 export const NETFLIX_SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
@@ -368,7 +381,10 @@ export default function NetflixNativePlayer({
   useEffect(() => {
     let mounted = true;
     const syncBrightness = () => {
-      Brightness.getBrightnessAsync()
+      const brightness = getBrightnessModule();
+      if (!brightness) return;
+      brightness
+        .getBrightnessAsync()
         .then((val) => {
           if (mounted && typeof val === 'number' && Number.isFinite(val)) {
             brightnessRef.current = Math.max(0.05, Math.min(1, val));
@@ -385,7 +401,7 @@ export default function NetflixNativePlayer({
       appSub.remove();
       if (swipeHudTimerRef.current) clearTimeout(swipeHudTimerRef.current);
       if (didAdjustBrightnessRef.current) {
-        Brightness.restoreSystemBrightnessAsync().catch(() => {});
+        getBrightnessModule()?.restoreSystemBrightnessAsync().catch(() => {});
       }
     };
   }, []);
@@ -1074,7 +1090,8 @@ export default function NetflixNativePlayer({
           swipeStartXRef.current = evt.nativeEvent.pageX;
           swipeStartYRef.current = evt.nativeEvent.pageY;
           if (evt.nativeEvent.pageX < screenWidth / 2) {
-            Brightness.getBrightnessAsync()
+            getBrightnessModule()
+              ?.getBrightnessAsync()
               .then((val) => {
                 if (typeof val === 'number' && Number.isFinite(val) && !activeSwipeRef.current) {
                   brightnessRef.current = Math.max(0.05, Math.min(1, val));
@@ -1123,7 +1140,7 @@ export default function NetflixNativePlayer({
             brightnessRef.current = next;
             didAdjustBrightnessRef.current = true;
             setSwipeHud({ kind: 'brightness', value: next });
-            Brightness.setBrightnessAsync(next).catch(() => {});
+            getBrightnessModule()?.setBrightnessAsync(next).catch(() => {});
           } else {
             const next = Math.max(0, Math.min(1, active.startValue + delta));
             volumeRef.current = next;
