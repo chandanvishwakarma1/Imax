@@ -348,7 +348,7 @@ function VideoPlayerSession({
       if (idx === -1) return [...prev, candidate];
       if (!prev[idx].capturedHeaders && candidate.capturedHeaders) {
         const next = [...prev];
-        next[idx] = { ...prev[idx], ...candidate };
+        next[idx] = { ...next[idx], capturedHeaders: candidate.capturedHeaders };
         return next;
       }
       return prev;
@@ -535,7 +535,7 @@ function VideoPlayerSession({
   };
 
   useEffect(() => {
-    if (!isDirectImax || !contentId) return;
+    if (!activeSource?.isDirectStream || !contentId) return;
     let cancelled = false;
 
     fetchImaxMediaStreams({

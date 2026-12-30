@@ -512,6 +512,355 @@ async function resolveVidRockStreams(params: {
   return { streams, subtitles: [] };
 }
 
+const KIVARO_BASE = 'https://kivaro.to';
+const DRAMAVIBE_EMBED_ORIGIN = 'https://catalog.dramavibe.cfd';
+
+function normalizeTitleTokens(raw: string): string[] {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function scoreTitleMatch(queryTitle: string, candidateTitle: string): number {
+  const qTokens = normalizeTitleTokens(queryTitle);
+  const cTokens = normalizeTitleTokens(candidateTitle);
+  if (qTokens.length === 0 || cTokens.length === 0) return 0;
+  const qJoined = qTokens.join(' ');
+  const cJoined = cTokens.join(' ');
+  if (qJoined === cJoined) return 100;
+  if (cJoined.includes(qJoined) || qJoined.includes(cJoined)) return 88;
+  const cSet = new Set(cTokens);
+  let hits = 0;
+  for (const t of qTokens) {
+    if (cSet.has(t)) hits += 1;
+  }
+  return Math.round((hits / Math.max(qTokens.length, cTokens.length)) * 85);
+}
+
+async function resolveKivaroStreams(params: {
+  title?: string;
+  episode?: number;
+}): Promise<{ streams: RankedStream[]; subtitles: ImaxSubtitleTrack[] }> {
+  const cleanTitle = String(params.title || '').trim();
+  if (!cleanTitle) return { streams: [], subtitles: [] };
+
+  try {
+    const searchUrl = `${KIVARO_BASE}/explore?q=${encodeURIComponent(cleanTitle)}&face=drama`;
+    const searchRes = await fetchWithTimeout(
+      searchUrl,
+      { headers: { Accept: 'text/html', 'User-Agent': USER_AGENT } },
+      4500
+    );
+    if (!searchRes.ok) return { streams: [], subtitles: [] };
+    const searchHtml = await searchRes.text();
+
+    const cardRe =
+      /<a\s+href="(https:\/\/kivaro\.to\/Drama\/[^"]+)"[^>]*class="card__title"[^>]*title="([^"]+)"/gi;
+    let bestUrl: string | null = null;
+    let bestTitle: string | null = null;
+    let bestScore = 0;
+    let match: RegExpExecArray | null;
+    while ((match = cardRe.exec(searchHtml)) !== null) {
+      const candidateUrl = match[1];
+      const candidateTitle = match[2]
+        .replace(/&amp;/g, '&')
+        .replace(/&#039;/g, "'")
+        .replace(/&quot;/g, '"');
+      const sc = scoreTitleMatch(cleanTitle, candidateTitle);
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestUrl = candidateUrl;
+        bestTitle = candidateTitle;
+      }
+    }
+    if (!bestUrl || bestScore < 75) return { streams: [], subtitles: [] };
+
+    const dramaRes = await fetchWithTimeout(
+      bestUrl,
+      { headers: { Accept: 'text/html', Referer: `${KIVARO_BASE}/`, 'User-Agent': USER_AGENT } },
+      4500
+    );
+    if (!dramaRes.ok) return { streams: [], subtitles: [] };
+    const dramaHtml = await dramaRes.text();
+
+    const epNum = Math.max(1, Math.floor(params.episode || 1));
+    const epPattern = new RegExp(
+      `"${epNum}"\\s*:\\s*\\{[^}]*?"video_url"\\s*:\\s*"([^"]+)"`,
+      'i'
+    );
+    const epMatch = dramaHtml.match(epPattern);
+    if (!epMatch) return { streams: [], subtitles: [] };
+
+    const embedUrl = epMatch[1].replace(/\\\//g, '/');
+    const epIdMatch = embedUrl.match(/[?&]episode=(\d+)/);
+    if (!epIdMatch) return { streams: [], subtitles: [] };
+    const epId = epIdMatch[1];
+
+    const embedRes = await fetchWithTimeout(
+      embedUrl,
+      { headers: { Accept: 'text/html', Referer: `${KIVARO_BASE}/`, 'User-Agent': USER_AGENT } },
+      4000
+    );
+    const embedHtml = embedRes.ok ? await embedRes.text() : '';
+    const subApiMatch = embedHtml.match(/var\s+subApi\s*=\s*"([^"]+)"/);
+    const subApiUrl = subApiMatch ? subApiMatch[1].replace(/\\\//g, '/') : null;
+
+    const [srcRes, subRes] = await Promise.all([
+      fetchWithTimeout(
+        `${DRAMAVIBE_EMBED_ORIGIN}/player_source.php?episode=${epId}`,
+        {
+          headers: {
+            Accept: 'application/json',
+            Referer: embedUrl,
+            Origin: DRAMAVIBE_EMBED_ORIGIN,
+            'User-Agent': USER_AGENT,
+          },
+        },
+        4000
+      ),
+      subApiUrl
+        ? fetchWithTimeout(
+            subApiUrl,
+            {
+              headers: {
+                Accept: 'application/json',
+                Referer: `${DRAMAVIBE_EMBED_ORIGIN}/`,
+                'User-Agent': USER_AGENT,
+              },
+            },
+            3000
+          ).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    if (!srcRes.ok) return { streams: [], subtitles: [] };
+    const srcJson = (await srcRes.json().catch(() => null)) as {
+      ok?: boolean;
+      src?: string;
+      list?: unknown[];
+    } | null;
+    if (!srcJson || !srcJson.ok) return { streams: [], subtitles: [] };
+
+    const rawList = Array.isArray(srcJson.list)
+      ? srcJson.list
+      : typeof srcJson.src === 'string'
+        ? [srcJson.src]
+        : [];
+
+    const streams: RankedStream[] = [];
+    const seen = new Set<string>();
+    rawList.forEach((rawUrl, idx) => {
+      if (typeof rawUrl !== 'string' || !/^https?:\/\//i.test(rawUrl)) return;
+      if (seen.has(rawUrl)) return;
+      seen.add(rawUrl);
+      streams.push({
+        url: rawUrl,
+        format: /\.mp4(\?|$)/i.test(rawUrl) ? 'mp4' : 'hls',
+        quality: 'HD',
+        provider: 'Kivaro',
+        server: `Kivaro • Mirror ${idx + 1}`,
+        headers: {
+          Referer: `${DRAMAVIBE_EMBED_ORIGIN}/`,
+          Origin: DRAMAVIBE_EMBED_ORIGIN,
+          'User-Agent': USER_AGENT,
+        },
+        verification: {
+          matchedBy: bestScore >= 98 ? 'alias_exact' : 'alias_fuzzy',
+          matchedId: bestUrl!,
+          upstreamTitle: bestTitle || undefined,
+          similarityPct: bestScore,
+          upstreamEpisode: epNum,
+        },
+        _rank: 97 - idx,
+      });
+    });
+
+    const subtitles: ImaxSubtitleTrack[] = [];
+    if (subRes && subRes.ok) {
+      const subJson = (await subRes.json().catch(() => null)) as
+        | { lang?: string; url?: string; urls?: string[] }[]
+        | null;
+      if (Array.isArray(subJson)) {
+        for (const s of subJson) {
+          const subUrl =
+            typeof s?.url === 'string'
+              ? s.url
+              : Array.isArray(s?.urls) && typeof s.urls[0] === 'string'
+                ? s.urls[0]
+                : null;
+          if (!subUrl) continue;
+          const lang = resolveSubtitleLanguage(s.lang, subUrl);
+          subtitles.push({
+            url: subUrl,
+            language: lang,
+            label: lang,
+            isDefault: lang === 'English',
+            headers: { Referer: `${DRAMAVIBE_EMBED_ORIGIN}/` },
+          });
+        }
+      }
+    }
+
+    return { streams, subtitles };
+  } catch {
+    return { streams: [], subtitles: [] };
+  }
+}
+
+const DRAMAHQ_BASE = 'https://dramahq.to';
+
+function slugifyDramaTitle(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+async function resolveDramaHQStreams(params: {
+  mediaType: 'movie' | 'tv';
+  tmdbId: number;
+  title?: string;
+  season?: number;
+  episode?: number;
+}): Promise<{ streams: RankedStream[]; subtitles: ImaxSubtitleTrack[] }> {
+  const slug = slugifyDramaTitle(params.title || '');
+  if (!slug) return { streams: [], subtitles: [] };
+
+  const season = Math.max(1, Math.floor(params.season || 1));
+  const episode = Math.max(1, Math.floor(params.episode || 1));
+
+  try {
+    const pageUrl =
+      params.mediaType === 'tv'
+        ? `${DRAMAHQ_BASE}/watch/drama/${slug}/season-${season}/episode-${episode}`
+        : `${DRAMAHQ_BASE}/watch/movie/${slug}`;
+    const res = await fetchWithTimeout(
+      pageUrl,
+      { headers: { Accept: 'text/html', 'User-Agent': USER_AGENT } },
+      4500
+    );
+    if (!res.ok) return { streams: [], subtitles: [] };
+    const html = await res.text();
+
+    const match = html.match(/<script id="dhq-initial-data"[^>]*>([\s\S]*?)<\/script>/);
+    if (!match) return { streams: [], subtitles: [] };
+    const data = JSON.parse(match[1]) as {
+      tmdbId?: string | number;
+      detail?: { title?: string };
+      warmPayload?: {
+        tmdbId?: string | number;
+        title?: string;
+        audioLanguageGroups?: {
+          label?: string;
+          servers?: {
+            directCdnUrl?: string;
+            format?: string;
+            providerId?: string;
+            server?: string;
+            qualities?: { quality?: string }[];
+          }[];
+        }[];
+        subtitleTracks?: {
+          url?: string;
+          src?: string;
+          label?: string;
+          language?: string;
+          default?: boolean;
+        }[];
+      };
+    };
+
+    const pageTmdbId = Number.parseInt(
+      String(data?.tmdbId || data?.warmPayload?.tmdbId || '0'),
+      10
+    );
+    if (pageTmdbId > 0 && params.tmdbId > 0 && pageTmdbId !== params.tmdbId) {
+      return { streams: [], subtitles: [] };
+    }
+
+    const wp = data?.warmPayload;
+    if (!wp || !Array.isArray(wp.audioLanguageGroups)) {
+      return { streams: [], subtitles: [] };
+    }
+
+    const candidateMirrors: RankedStream[] = [];
+    for (const grp of wp.audioLanguageGroups) {
+      const langLabel = grp?.label || 'Original';
+      for (const srv of grp?.servers || []) {
+        const directUrl = srv?.directCdnUrl;
+        if (typeof directUrl !== 'string' || !/^https?:\/\//i.test(directUrl)) continue;
+        const serverName = srv?.server || srv?.providerId || 'Mirror';
+        const qLabel =
+          Array.isArray(srv?.qualities) && srv.qualities[0]?.quality
+            ? String(srv.qualities[0].quality)
+            : 'HD';
+        candidateMirrors.push({
+          url: directUrl,
+          format: srv?.format === 'dash' || /\.mpd(\?|$)/i.test(directUrl) ? 'dash' : 'hls',
+          quality: qLabel,
+          provider: 'DramaHQ',
+          server: `DramaHQ • ${serverName} (${langLabel})`,
+          headers: {
+            Referer: `${DRAMAHQ_BASE}/`,
+            Origin: DRAMAHQ_BASE,
+            'User-Agent': USER_AGENT,
+          },
+          verification: {
+            matchedBy: 'tmdb_id',
+            idType: 'tmdb',
+            matchedId: String(pageTmdbId || params.tmdbId),
+            upstreamTitle: wp?.title || data?.detail?.title || undefined,
+            upstreamEpisode: params.mediaType === 'tv' ? episode : null,
+          },
+          _rank: srv?.providerId === 'kisskh' ? 96 : 90,
+        });
+      }
+    }
+
+    const checked = await Promise.all(
+      candidateMirrors.map(async (m) => {
+        const probe = await probeMirrorHealth(m);
+        return probe.ok ? m : null;
+      })
+    );
+    const streams = checked.filter((m): m is RankedStream => m !== null);
+
+    const subtitles: ImaxSubtitleTrack[] = [];
+    const seenSub = new Set<string>();
+    for (const sub of wp.subtitleTracks || []) {
+      const rawSubUrl = sub?.url || sub?.src;
+      if (typeof rawSubUrl !== 'string') continue;
+      let resolvedSubUrl = rawSubUrl;
+      const wrappedMatch = rawSubUrl.match(/[?&]url=([^&]+)/);
+      if (wrappedMatch) {
+        try {
+          resolvedSubUrl = decodeURIComponent(wrappedMatch[1]);
+        } catch {
+          // keep raw
+        }
+      } else if (rawSubUrl.startsWith('/')) {
+        resolvedSubUrl = `${DRAMAHQ_BASE}${rawSubUrl}`;
+      }
+      if (!/^https?:\/\//i.test(resolvedSubUrl) || seenSub.has(resolvedSubUrl)) continue;
+      seenSub.add(resolvedSubUrl);
+      const lang = resolveSubtitleLanguage(sub?.label || sub?.language, resolvedSubUrl);
+      subtitles.push({
+        url: resolvedSubUrl,
+        language: lang,
+        label: sub?.label || lang,
+        isDefault: Boolean(sub?.default) || lang === 'English',
+      });
+    }
+
+    return { streams, subtitles };
+  } catch {
+    return { streams: [], subtitles: [] };
+  }
+}
+
 async function probeMirrorHealth(
   stream: RankedStream
 ): Promise<{ ok: boolean; latencyMs: number }> {
@@ -583,6 +932,8 @@ export async function resolveMediaStreamsFallback(params: {
   imdbId?: string | null;
   season?: number;
   episode?: number;
+  title?: string;
+  isKDrama?: boolean;
 }): Promise<ImaxStreamBundle> {
   if (!params.tmdbId || params.tmdbId <= 0) {
     return { streams: [], subtitles: [] };
@@ -596,17 +947,24 @@ export async function resolveMediaStreamsFallback(params: {
     return imdbMeta?.imdbId ?? null;
   };
 
-  const [vidLinkRes, vidRockRes, imdbResolved] = await Promise.allSettled([
-    resolveVidLinkStreams(params),
-    resolveVidRockStreams(params),
-    resolveImdb(),
-  ]);
+  const [vidLinkRes, vidRockRes, kivaroRes, dramaHqRes, imdbResolved] =
+    await Promise.allSettled([
+      resolveVidLinkStreams(params),
+      resolveVidRockStreams(params),
+      params.title
+        ? resolveKivaroStreams({ title: params.title, episode: params.episode })
+        : Promise.resolve({ streams: [], subtitles: [] }),
+      params.title
+        ? resolveDramaHQStreams(params)
+        : Promise.resolve({ streams: [], subtitles: [] }),
+      resolveImdb(),
+    ]);
 
   const rawStreams: RankedStream[] = [];
   const subtitles: ImaxSubtitleTrack[] = [];
   const seenSubUrls = new Set<string>();
 
-  for (const settled of [vidLinkRes, vidRockRes]) {
+  for (const settled of [kivaroRes, dramaHqRes, vidLinkRes, vidRockRes]) {
     if (settled.status !== 'fulfilled' || !settled.value) continue;
     rawStreams.push(...settled.value.streams);
     for (const sub of settled.value.subtitles) {
@@ -635,6 +993,36 @@ export async function resolveMediaStreamsFallback(params: {
     streams,
     subtitles: normalizeSubtitleTracks(subtitles),
     providerStatuses: [
+      ...(params.title
+        ? [
+            {
+              provider: 'Kivaro',
+              status:
+                kivaroRes.status === 'rejected'
+                  ? 'error'
+                  : streams.some((s) => s.provider === 'Kivaro')
+                    ? 'ready'
+                    : 'empty',
+              mirrorCount: streams.filter((s) => s.provider === 'Kivaro').length,
+              healthyCount: streams.filter(
+                (s) => s.provider === 'Kivaro' && s.probeOk !== false
+              ).length,
+            } satisfies ImaxProviderStatus,
+            {
+              provider: 'DramaHQ',
+              status:
+                dramaHqRes.status === 'rejected'
+                  ? 'error'
+                  : streams.some((s) => s.provider === 'DramaHQ')
+                    ? 'ready'
+                    : 'empty',
+              mirrorCount: streams.filter((s) => s.provider === 'DramaHQ').length,
+              healthyCount: streams.filter(
+                (s) => s.provider === 'DramaHQ' && s.probeOk !== false
+              ).length,
+            } satisfies ImaxProviderStatus,
+          ]
+        : []),
       {
         provider: 'VidLink',
         status:
