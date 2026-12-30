@@ -100,6 +100,22 @@ export const ANIME_VIDEO_SOURCES: AnimeVideoSourceConfig[] = [
   },
 ];
 
+/**
+ * Dedicated K-Drama / Korean film embed servers placed right after `imax`
+ * direct streams and before generic `VIDEO_SOURCES`.
+ */
+export const KDRAMA_VIDEO_SOURCES: VideoSourceConfig[] = [
+  {
+    id: 'vidlink-kdrama',
+    name: 'VidLink',
+    domain: 'https://vidlink.pro',
+    buildUrl: (mediaType, contentId, season = 1, episode = 1) =>
+      mediaType === 'tv'
+        ? `https://vidlink.pro/tv/${contentId}/${season}/${episode}?primaryColor=E50914&autoplay=true`
+        : `https://vidlink.pro/movie/${contentId}?primaryColor=E50914&autoplay=true`,
+  },
+];
+
 export function buildPlayerUrl(
   domain: string,
   mediaType: 'movie' | 'tv',
@@ -216,13 +232,15 @@ export function getAnimePlayerSources(options: {
 
 /**
  * Returns the direct `imax` native stream source first for Movies/TV/K-Drama,
- * followed by every fallback embed server from `VIDEO_SOURCES`.
+ * followed by dedicated K-Drama servers (when `isKDrama` is true) and every
+ * fallback embed server from `VIDEO_SOURCES`.
  */
 export function getMediaPlayerSources(
   mediaType: 'movie' | 'tv',
   contentId: number,
   season = 1,
-  episode = 1
+  episode = 1,
+  options?: { isKDrama?: boolean }
 ): ResolvedAnimeSource[] {
   const safeEpisode = Math.max(1, Math.floor(episode || 1));
   const resolved: ResolvedAnimeSource[] = [
@@ -235,7 +253,11 @@ export function getMediaPlayerSources(
     },
   ];
 
-  for (const source of VIDEO_SOURCES) {
+  const orderedFallbacks = options?.isKDrama
+    ? [...KDRAMA_VIDEO_SOURCES, ...VIDEO_SOURCES]
+    : VIDEO_SOURCES;
+
+  for (const source of orderedFallbacks) {
     resolved.push({
       id: source.id,
       name: source.name,

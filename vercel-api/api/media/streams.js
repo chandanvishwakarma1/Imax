@@ -444,6 +444,150 @@ async function resolveVidRockProvider({ mediaType, tmdbId, season, episode }) {
   return { streams, subtitles: [] };
 }
 
+const KISSKH_BASES = [
+  'https://kisskh.co',
+  'https://kisskh.ovh',
+  'https://kisskh.do',
+];
+
+function normalizeTitleTokens(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function scoreTitleMatch(queryTitle, candidateTitle) {
+  const qTokens = normalizeTitleTokens(queryTitle);
+  const cTokens = normalizeTitleTokens(candidateTitle);
+  if (qTokens.length === 0 || cTokens.length === 0) return 0;
+  const qJoined = qTokens.join(' ');
+  const cJoined = cTokens.join(' ');
+  if (qJoined === cJoined) return 100;
+  if (cJoined.includes(qJoined) || qJoined.includes(cJoined)) return 88;
+  const cSet = new Set(cTokens);
+  let hits = 0;
+  for (const t of qTokens) {
+    if (cSet.has(t)) hits += 1;
+  }
+  return Math.round((hits / Math.max(qTokens.length, cTokens.length)) * 85);
+}
+
+async function resolveKissKHProvider({ title, episode }) {
+  const cleanTitle = String(title || '').trim();
+  if (!cleanTitle) return { streams: [], subtitles: [] };
+
+  for (const base of KISSKH_BASES) {
+    try {
+      const hdrs = {
+        Accept: 'application/json',
+        Referer: `${base}/`,
+        Origin: base,
+        'User-Agent': USER_AGENT,
+      };
+      const searchRes = await fetchWithTimeout(
+        `${base}/api/DramaList/Search?q=${encodeURIComponent(cleanTitle)}&type=0`,
+        { headers: hdrs },
+        3200
+      );
+      if (!searchRes.ok) continue;
+      const list = await searchRes.json().catch(() => null);
+      if (!Array.isArray(list) || list.length === 0) continue;
+
+      let best = null;
+      let bestScore = 0;
+      for (const item of list) {
+        if (!item?.id || !item?.title) continue;
+        const sc = scoreTitleMatch(cleanTitle, item.title);
+        if (sc > bestScore) {
+          bestScore = sc;
+          best = item;
+        }
+      }
+      if (!best || bestScore < 45) continue;
+
+      const detailRes = await fetchWithTimeout(
+        `${base}/api/DramaList/Drama/${best.id}?isq=false`,
+        { headers: hdrs },
+        3200
+      );
+      if (!detailRes.ok) continue;
+      const detail = await detailRes.json().catch(() => null);
+      const episodes = Array.isArray(detail?.episodes) ? detail.episodes : [];
+      const epMatch =
+        episodes.find((ep) => Number(ep?.number) === episode) ??
+        episodes.find((ep) => Math.floor(Number(ep?.number)) === episode);
+      if (!epMatch?.id) continue;
+
+      const [videoRes, subRes] = await Promise.all([
+        fetchWithTimeout(
+          `${base}/api/DramaList/Episode/${epMatch.id}.png?err=false&ts=&time=`,
+          { headers: hdrs },
+          3200
+        ),
+        fetchWithTimeout(`${base}/api/Sub/${epMatch.id}`, { headers: hdrs }, 2600).catch(
+          () => null
+        ),
+      ]);
+
+      const videoJson = videoRes.ok ? await videoRes.json().catch(() => null) : null;
+      const streamUrl =
+        typeof videoJson?.Video === 'string' && /^https?:\/\//i.test(videoJson.Video)
+          ? videoJson.Video
+          : null;
+      if (!streamUrl) continue;
+
+      const isMp4 = /\.mp4(\?|$)/i.test(streamUrl);
+      const streams = [
+        {
+          url: streamUrl,
+          format: isMp4 ? 'mp4' : 'hls',
+          quality: 'HD',
+          provider: 'KissKH',
+          server: 'KissKH • Direct',
+          headers: {
+            Referer: `${base}/`,
+            Origin: base,
+            'User-Agent': USER_AGENT,
+          },
+          verification: {
+            matchedBy: 'title_match',
+            matchedTitle: String(best.title),
+            similarityPct: bestScore,
+            upstreamEpisode: Number(epMatch.number) || episode,
+          },
+          _rank: 96,
+        },
+      ];
+
+      const subtitles = [];
+      if (subRes && subRes.ok) {
+        const subJson = await subRes.json().catch(() => null);
+        if (Array.isArray(subJson)) {
+          for (const s of subJson) {
+            if (!s?.src || typeof s.src !== 'string') continue;
+            const lang = resolveSubtitleLanguage(s.label, s.src);
+            subtitles.push({
+              url: s.src,
+              language: lang,
+              label: s.label || lang,
+              isDefault: lang === 'English',
+              headers: { Referer: `${base}/` },
+            });
+          }
+        }
+      }
+
+      return { streams, subtitles };
+    } catch {
+      // Try next KissKH mirror
+    }
+  }
+
+  return { streams: [], subtitles: [] };
+}
+
 async function probeMirrorHealth(stream) {
   const start = Date.now();
   try {
@@ -511,6 +655,8 @@ export default async function handler(req, res) {
   const mediaType = req.query?.mediaType === 'tv' ? 'tv' : 'movie';
   const tmdbId = Number.parseInt(String(req.query?.tmdbId || '0'), 10);
   const imdbId = typeof req.query?.imdbId === 'string' ? req.query.imdbId.trim() : '';
+  const title = typeof req.query?.title === 'string' ? req.query.title.trim() : '';
+  const isKDrama = req.query?.isKDrama === '1' || req.query?.isKDrama === 'true';
   const season = Math.max(1, Number.parseInt(String(req.query?.season || '1'), 10) || 1);
   const episode = Math.max(
     1,
@@ -522,9 +668,12 @@ export default async function handler(req, res) {
   }
 
   try {
-    const [vidLinkRes, vidRockRes, openSubRes] = await Promise.allSettled([
+    const [vidLinkRes, vidRockRes, kissKhRes, openSubRes] = await Promise.allSettled([
       resolveVidLinkProvider({ mediaType, tmdbId, season, episode }),
       resolveVidRockProvider({ mediaType, tmdbId, season, episode }),
+      isKDrama && title
+        ? resolveKissKHProvider({ title, episode })
+        : Promise.resolve({ streams: [], subtitles: [] }),
       imdbId ? fetchOpenSubtitles(imdbId, mediaType, season, episode) : Promise.resolve([]),
     ]);
 
@@ -532,7 +681,7 @@ export default async function handler(req, res) {
     const subtitles = [];
     const seenSubUrls = new Set();
 
-    for (const settled of [vidLinkRes, vidRockRes]) {
+    for (const settled of [kissKhRes, vidLinkRes, vidRockRes]) {
       if (settled.status !== 'fulfilled' || !settled.value) continue;
       rawStreams.push(...settled.value.streams);
       for (const sub of settled.value.subtitles) {
@@ -554,13 +703,60 @@ export default async function handler(req, res) {
 
     const streams = await probeAndRankMirrors(rawStreams);
 
+    const providerStatuses = [
+      ...(isKDrama
+        ? [
+            {
+              provider: 'KissKH',
+              status:
+                kissKhRes.status === 'rejected'
+                  ? 'error'
+                  : streams.some((s) => s.provider === 'KissKH')
+                    ? 'ready'
+                    : 'empty',
+              mirrorCount: streams.filter((s) => s.provider === 'KissKH').length,
+              healthyCount: streams.filter(
+                (s) => s.provider === 'KissKH' && s.probeOk !== false
+              ).length,
+            },
+          ]
+        : []),
+      {
+        provider: 'VidLink',
+        status:
+          vidLinkRes.status === 'rejected'
+            ? 'error'
+            : streams.some((s) => s.provider === 'VidLink')
+              ? 'ready'
+              : 'empty',
+        mirrorCount: streams.filter((s) => s.provider === 'VidLink').length,
+        healthyCount: streams.filter(
+          (s) => s.provider === 'VidLink' && s.probeOk !== false
+        ).length,
+      },
+      {
+        provider: 'VidRock',
+        status:
+          vidRockRes.status === 'rejected'
+            ? 'error'
+            : streams.some((s) => s.provider === 'VidRock')
+              ? 'ready'
+              : 'empty',
+        mirrorCount: streams.filter((s) => s.provider === 'VidRock').length,
+        healthyCount: streams.filter(
+          (s) => s.provider === 'VidRock' && s.probeOk !== false
+        ).length,
+      },
+    ];
+
     if (streams.length === 0) {
-      return res.status(404).json({ error: 'No direct streams found.' });
+      return res.status(404).json({ error: 'No direct streams found.', providerStatuses });
     }
 
     return res.status(200).json({
       streams,
       subtitles: normalizeSubtitleTracks(subtitles),
+      providerStatuses,
     });
   } catch (err) {
     return res.status(502).json({

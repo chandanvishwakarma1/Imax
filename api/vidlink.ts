@@ -1,5 +1,6 @@
 import type {
   ImaxDirectStream,
+  ImaxProviderStatus,
   ImaxStreamBundle,
   ImaxSubtitleTrack,
 } from '@/api/anilist';
@@ -633,6 +634,32 @@ export async function resolveMediaStreamsFallback(params: {
   return {
     streams,
     subtitles: normalizeSubtitleTracks(subtitles),
+    providerStatuses: [
+      {
+        provider: 'VidLink',
+        status:
+          vidLinkRes.status === 'rejected'
+            ? 'error'
+            : streams.some((s) => s.provider === 'VidLink')
+              ? 'ready'
+              : 'empty',
+        mirrorCount: streams.filter((s) => s.provider === 'VidLink').length,
+        healthyCount: streams.filter((s) => s.provider === 'VidLink' && s.probeOk !== false)
+          .length,
+      },
+      {
+        provider: 'VidRock',
+        status:
+          vidRockRes.status === 'rejected'
+            ? 'error'
+            : streams.some((s) => s.provider === 'VidRock')
+              ? 'ready'
+              : 'empty',
+        mirrorCount: streams.filter((s) => s.provider === 'VidRock').length,
+        healthyCount: streams.filter((s) => s.provider === 'VidRock' && s.probeOk !== false)
+          .length,
+      },
+    ] satisfies ImaxProviderStatus[],
   };
 }
 
@@ -648,6 +675,8 @@ export async function fetchImaxMediaStreams(params: {
   imdbId?: string | null;
   season?: number;
   episode?: number;
+  title?: string;
+  isKDrama?: boolean;
 }): Promise<ImaxStreamBundle> {
   const baseUrl = getDevAuthBaseUrl();
   if (baseUrl) {
@@ -657,6 +686,8 @@ export async function fetchImaxMediaStreams(params: {
         tmdbId: String(params.tmdbId),
       });
       if (params.imdbId) query.set('imdbId', params.imdbId);
+      if (params.title) query.set('title', params.title);
+      if (params.isKDrama) query.set('isKDrama', '1');
       if (params.mediaType === 'tv') {
         query.set('season', String(Math.max(1, params.season || 1)));
         query.set('episode', String(Math.max(1, params.episode || 1)));
@@ -683,6 +714,9 @@ export async function fetchImaxMediaStreams(params: {
           subtitles: Array.isArray(payload.subtitles)
             ? normalizeSubtitleTracks(payload.subtitles)
             : [],
+          providerStatuses: Array.isArray(payload.providerStatuses)
+            ? (payload.providerStatuses as ImaxProviderStatus[])
+            : undefined,
         };
       }
     } catch {

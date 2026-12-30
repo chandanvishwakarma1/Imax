@@ -1,4 +1,8 @@
-import type { ImaxDirectStream, ImaxSubtitleTrack } from '@/api/anilist';
+import type {
+  ImaxDirectStream,
+  ImaxProviderStatus,
+  ImaxSubtitleTrack,
+} from '@/api/anilist';
 import {
   ContentItem,
   getMovieDetails,
@@ -24,6 +28,7 @@ import {
 } from '@/constants/streamGrabber';
 import { getMediaPlayerSources } from '@/constants/videoSources';
 import { useLibrary } from '@/hooks/useLibrary';
+import { isKoreanContentMetadata } from '@/utils/contentFilter';
 import {
   attachNativeStreamGrabber,
   buildHeadersFromNativeEvent,
@@ -37,6 +42,7 @@ import {
   savePlaybackProgress,
 } from '@/utils/playbackProgress';
 import type { PlaybackVerificationContext } from '@/utils/streamVerification';
+import { setVideoImmersiveMode } from '@/utils/systemBars';
 import { parseWebVtt, VttCue } from '@/utils/vttParser';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -78,6 +84,7 @@ interface VideoPlayerModalProps {
   item?: ContentItem;
   imdbId?: string | null;
   expectedDurationMin?: number;
+  isKDrama?: boolean;
 }
 
 type SessionProps = Omit<VideoPlayerModalProps, 'visible'>;
@@ -94,6 +101,7 @@ function VideoPlayerSession({
   item,
   imdbId: imdbIdProp,
   expectedDurationMin: expectedDurationProp,
+  isKDrama: isKDramaProp,
 }: SessionProps) {
   const insets = useSafeAreaInsets();
   const { updateWatchProgress } = useLibrary();
@@ -115,6 +123,7 @@ function VideoPlayerSession({
   const [grabberAttachedKey, setGrabberAttachedKey] = useState<string | null>(null);
 
   const [directStreams, setDirectStreams] = useState<ImaxDirectStream[]>([]);
+  const [providerStatuses, setProviderStatuses] = useState<ImaxProviderStatus[]>([]);
   const [directSubtitles, setDirectSubtitles] = useState<ImaxSubtitleTrack[]>([]);
   const [subtitleIndex, setSubtitleIndex] = useState(0);
   const [ccEnabled, setCcEnabled] = useState(true);
@@ -150,6 +159,13 @@ function VideoPlayerSession({
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(
         () => {}
       );
+    };
+  }, []);
+
+  useEffect(() => {
+    setVideoImmersiveMode(true);
+    return () => {
+      setVideoImmersiveMode(false);
     };
   }, []);
 
@@ -208,9 +224,16 @@ function VideoPlayerSession({
     resolvedMeta.durationMin;
   const effectiveImdbId = imdbIdProp ?? resolvedMeta.imdbId ?? null;
 
+  const isKDrama = Boolean(
+    isKDramaProp || (item && isKoreanContentMetadata(item))
+  );
+
   const sources = useMemo(
-    () => getMediaPlayerSources(mediaType, contentId, season, effectiveEpisode),
-    [mediaType, contentId, season, effectiveEpisode]
+    () =>
+      getMediaPlayerSources(mediaType, contentId, season, effectiveEpisode, {
+        isKDrama,
+      }),
+    [mediaType, contentId, season, effectiveEpisode, isKDrama]
   );
 
   const activeSourceIndex = selectedSource < sources.length ? selectedSource : 0;
@@ -383,6 +406,7 @@ function VideoPlayerSession({
     setHasError(false);
     setDirectError(null);
     setDirectStreams([]);
+    setProviderStatuses([]);
     setDirectStreamIndex(0);
     setIsLoading(true);
     setGrabbedStreams([]);
@@ -520,9 +544,12 @@ function VideoPlayerSession({
       imdbId: effectiveImdbId,
       season,
       episode: effectiveEpisode,
+      title: item?.name || item?.title || title,
+      isKDrama,
     })
-      .then(({ streams, subtitles }) => {
+      .then(({ streams, subtitles, providerStatuses: nextStatuses }) => {
         if (cancelled) return;
+        setProviderStatuses(nextStatuses ?? []);
         if (streams.length === 0) {
           setDirectStreams([]);
           setDirectSubtitles([]);
@@ -695,7 +722,7 @@ function VideoPlayerSession({
         !isDirectImax && { paddingTop: insets.top, paddingBottom: insets.bottom },
       ]}
     >
-      <StatusBar hidden={isDirectImax} />
+      <StatusBar hidden />
 
       {!isDirectImax && (
         <>
@@ -823,6 +850,7 @@ function VideoPlayerSession({
               contentFit={contentFitOption.value}
               fitLabel={contentFitOption.label}
               streams={directStreams}
+              providerStatuses={providerStatuses}
               mirrorIndex={directStreamIndex}
               sources={sources}
               activeSourceIndex={activeSourceIndex}
