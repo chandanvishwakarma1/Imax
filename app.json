@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon/icon.png",
     "scheme": "netflix",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
       "icon": {
@@ -18,6 +18,10 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       }
+    },
+    "androidNavigationBar": {
+      "backgroundColor": "#000000",
+      "barStyle": "light-content"
     },
     "android": {
       "adaptiveIcon": {
@@ -55,6 +59,12 @@
       "expo-web-browser",
       "expo-font",
       "expo-video",
+      [
+        "expo-navigation-bar",
+        {
+          "enforceContrast": false
+        }
+      ],
       "./plugins/withNativeStreamGrabber",
       "expo-secure-store"
     ],

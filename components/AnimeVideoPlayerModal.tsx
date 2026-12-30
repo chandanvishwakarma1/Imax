@@ -44,6 +44,7 @@ import {
   savePlaybackProgress,
 } from '@/utils/playbackProgress';
 import type { PlaybackVerificationContext } from '@/utils/streamVerification';
+import { setVideoImmersiveMode } from '@/utils/systemBars';
 import { parseWebVtt, VttCue } from '@/utils/vttParser';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -154,6 +155,13 @@ function AnimeVideoPlayerSession({
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(
         () => {}
       );
+    };
+  }, []);
+
+  useEffect(() => {
+    setVideoImmersiveMode(true);
+    return () => {
+      setVideoImmersiveMode(false);
     };
   }, []);
 
@@ -798,7 +806,7 @@ function AnimeVideoPlayerSession({
         !isDirectImax && { paddingTop: insets.top, paddingBottom: insets.bottom },
       ]}
     >
-      <StatusBar hidden={isDirectImax} />
+      <StatusBar hidden />
 
       {!isDirectImax && (
         <>

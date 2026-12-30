@@ -5,11 +5,14 @@ import { AppUpdatesProvider } from '@/hooks/useAppUpdates';
 import { DeveloperAccessProvider } from '@/hooks/useDeveloperAccess';
 import { DownloadManagerProvider } from '@/hooks/useDownloadManager';
 import { LibraryProvider } from '@/hooks/useLibrary';
+import { applyAppNavigationBarTheme } from '@/utils/systemBars';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { NavigationBar } from 'expo-navigation-bar';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -33,10 +36,19 @@ export default function RootLayout() {
   );
 
   useEffect(() => {
+    void applyAppNavigationBarTheme();
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void applyAppNavigationBarTheme();
+      }
+    });
     const fallback = setTimeout(() => {
       SplashScreen.hideAsync().catch(() => {});
     }, 800);
-    return () => clearTimeout(fallback);
+    return () => {
+      clearTimeout(fallback);
+      appStateSub.remove();
+    };
   }, []);
 
   const handleSplashFinish = useCallback(() => {
@@ -53,6 +65,7 @@ export default function RootLayout() {
               <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000000' }}>
                 <SafeScreen>
                   <StatusBar style="light" />
+                  <NavigationBar style="light" />
                   <Stack
                     screenOptions={{
                       headerShown: false,
