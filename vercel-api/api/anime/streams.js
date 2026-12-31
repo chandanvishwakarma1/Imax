@@ -864,6 +864,119 @@ async function dedupeAndProbeAnimeStreams(candidates, isAdult = false) {
     }));
 }
 
+const ANIMESALT_WEB = 'https://animesalt.pw';
+const RAVOK_BASE = 'https://ravok.buzz';
+
+function buildAnimeSaltSlugs(titles) {
+  const slugs = new Set();
+  for (const raw of titles) {
+    const s = String(raw || '')
+      .toLowerCase()
+      .replace(/['’`]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (!s) continue;
+    slugs.add(s);
+    if (s.startsWith('crayon-')) {
+      const noCrayon = s.replace(/^crayon-/, '');
+      slugs.add(noCrayon);
+      slugs.add(noCrayon.replace(/-/g, ''));
+    }
+    if (s.includes('shin-chan')) {
+      slugs.add(s.replace(/shin-chan/g, 'shinchan'));
+    }
+  }
+  return [...slugs].slice(0, 5);
+}
+
+async function resolveAnimeSaltAnimeProvider({
+  title,
+  englishTitle,
+  romajiTitle,
+  synonyms = [],
+  ep = 1,
+}) {
+  const titles = [title, englishTitle, romajiTitle, ...synonyms].filter(
+    (t) => typeof t === 'string' && t.trim().length > 0
+  );
+  const slugs = buildAnimeSaltSlugs(titles);
+  if (slugs.length === 0) return { streams: [], subtitles: [] };
+
+  try {
+    const pages = await Promise.all(
+      slugs.map(async (s) => {
+        const pageUrl = `${ANIMESALT_WEB}/episode/${s}-1x${ep}/`;
+        const r = await fetchWithTimeout(
+          pageUrl,
+          { headers: { Accept: 'text/html', 'User-Agent': USER_AGENT } },
+          3500
+        ).catch(() => null);
+        if (!r || !r.ok) return null;
+        const html = await r.text();
+        const m = html.match(/https:\/\/ravok\.buzz\/video\/([a-f0-9]+)/i);
+        return m ? { hash: m[1], pageUrl } : null;
+      })
+    );
+    const hit = pages.find(Boolean);
+    if (!hit) return { streams: [], subtitles: [] };
+
+    const body = `hash=${encodeURIComponent(hit.hash)}&r=${encodeURIComponent(`${ANIMESALT_WEB}/`)}`;
+    const res = await fetchWithTimeout(
+      `${RAVOK_BASE}/player/index.php?data=${encodeURIComponent(hit.hash)}&do=getVideo`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'X-Requested-With': 'XMLHttpRequest',
+          Origin: RAVOK_BASE,
+          Referer: `${RAVOK_BASE}/video/${hit.hash}`,
+          'User-Agent': USER_AGENT,
+        },
+        body,
+      },
+      3500
+    );
+    if (!res.ok) return { streams: [], subtitles: [] };
+    const json = await res.json().catch(() => null);
+    const streamUrl =
+      typeof json?.videoSource === 'string' && json.videoSource
+        ? json.videoSource
+        : typeof json?.securedLink === 'string' && json.securedLink
+          ? json.securedLink
+          : null;
+    if (!streamUrl || !/^https?:\/\//i.test(streamUrl)) {
+      return { streams: [], subtitles: [] };
+    }
+
+    return {
+      title,
+      streams: [
+        {
+          url: streamUrl,
+          format: /\.mp4(\?|$)/i.test(streamUrl) ? 'mp4' : 'hls',
+          quality: 'HD',
+          provider: 'AnimeSalt',
+          server: 'AnimeSalt • Hindi / Multi-Audio',
+          headers: {
+            Referer: `${RAVOK_BASE}/`,
+            Origin: RAVOK_BASE,
+            'User-Agent': USER_AGENT,
+          },
+          verification: {
+            matchedBy: 'alias_exact',
+            matchedId: hit.pageUrl,
+            upstreamTitle: title,
+            upstreamEpisode: ep,
+          },
+        },
+      ],
+      subtitles: [],
+    };
+  } catch {
+    return { streams: [], subtitles: [] };
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'GET') {
@@ -935,6 +1048,16 @@ export default async function handler(req, res) {
           malId,
           ep,
           mode,
+        }),
+      },
+      {
+        name: 'AnimeSalt',
+        promise: resolveAnimeSaltAnimeProvider({
+          title,
+          englishTitle,
+          romajiTitle,
+          synonyms,
+          ep,
         }),
       },
     ];

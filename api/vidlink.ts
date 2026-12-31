@@ -861,6 +861,190 @@ async function resolveDramaHQStreams(params: {
   }
 }
 
+const ANIMESALT_WEB = 'https://animesalt.pw';
+const ANIMESALT_API = 'https://animesalt.streamindia.co.in/api';
+const RAVOK_BASE = 'https://ravok.buzz';
+
+function buildAnimeSaltSlugs(titles: string[]): string[] {
+  const slugs = new Set<string>();
+  for (const raw of titles) {
+    const s = slugifyDramaTitle(raw);
+    if (!s) continue;
+    slugs.add(s);
+    if (s.startsWith('crayon-')) {
+      const noCrayon = s.replace(/^crayon-/, '');
+      slugs.add(noCrayon);
+      slugs.add(noCrayon.replace(/-/g, ''));
+    }
+    if (s.includes('shin-chan')) {
+      slugs.add(s.replace(/shin-chan/g, 'shinchan'));
+    }
+  }
+  return [...slugs].slice(0, 4);
+}
+
+async function resolveRavokHash(hash: string): Promise<string | null> {
+  if (!hash) return null;
+  const body = `hash=${encodeURIComponent(hash)}&r=${encodeURIComponent(`${ANIMESALT_WEB}/`)}`;
+  const res = await fetchWithTimeout(
+    `${RAVOK_BASE}/player/index.php?data=${encodeURIComponent(hash)}&do=getVideo`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Requested-With': 'XMLHttpRequest',
+        Origin: RAVOK_BASE,
+        Referer: `${RAVOK_BASE}/video/${hash}`,
+        'User-Agent': USER_AGENT,
+      },
+      body,
+    },
+    4000
+  );
+  if (!res.ok) return null;
+  const json = (await res.json().catch(() => null)) as {
+    videoSource?: string;
+    securedLink?: string;
+  } | null;
+  const url =
+    typeof json?.videoSource === 'string' && json.videoSource
+      ? json.videoSource
+      : typeof json?.securedLink === 'string' && json.securedLink
+        ? json.securedLink
+        : null;
+  return url && /^https?:\/\//i.test(url) ? url : null;
+}
+
+export async function resolveAnimeSaltStreams(params: {
+  mediaType: 'movie' | 'tv';
+  title?: string;
+  season?: number;
+  episode?: number;
+}): Promise<{ streams: RankedStream[]; subtitles: ImaxSubtitleTrack[] }> {
+  const cleanTitle = String(params.title || '').trim();
+  if (!cleanTitle) return { streams: [], subtitles: [] };
+
+  const season = Math.max(1, Math.floor(params.season || 1));
+  const episode = Math.max(1, Math.floor(params.episode || 1));
+
+  try {
+    let ravokHash: string | null = null;
+    let matchedId = cleanTitle;
+    let upstreamTitle = cleanTitle;
+
+    if (params.mediaType === 'tv') {
+      const slugs = buildAnimeSaltSlugs([cleanTitle]);
+      const pages = await Promise.all(
+        slugs.map(async (s) => {
+          const pageUrl = `${ANIMESALT_WEB}/episode/${s}-${season}x${episode}/`;
+          const r = await fetchWithTimeout(
+            pageUrl,
+            { headers: { Accept: 'text/html', 'User-Agent': USER_AGENT } },
+            4000
+          ).catch(() => null);
+          if (!r || !r.ok) return null;
+          const html = await r.text();
+          const m = html.match(/https:\/\/ravok\.buzz\/video\/([a-f0-9]+)/i);
+          return m ? { hash: m[1], pageUrl } : null;
+        })
+      );
+      const hit = pages.find(Boolean);
+      if (hit) {
+        ravokHash = hit.hash;
+        matchedId = hit.pageUrl;
+      }
+    } else {
+      const searchRes = await fetchWithTimeout(
+        `${ANIMESALT_API}/search?q=${encodeURIComponent(cleanTitle)}`,
+        {
+          headers: {
+            Accept: 'application/json',
+            Origin: 'https://toonplay.in',
+            Referer: 'https://toonplay.in/',
+            'User-Agent': USER_AGENT,
+          },
+        },
+        4000
+      );
+      if (searchRes.ok) {
+        const searchJson = (await searchRes.json().catch(() => null)) as {
+          data?: { id?: string; title?: string; type?: string }[];
+        } | null;
+        const list = Array.isArray(searchJson?.data) ? searchJson.data : [];
+        let best: { id?: string; title?: string; type?: string } | null = null;
+        let bestScore = 0;
+        for (const item of list) {
+          if (item?.type !== 'movie' || !item?.id || !item?.title) continue;
+          const sc = scoreTitleMatch(cleanTitle, item.title);
+          if (sc > bestScore) {
+            bestScore = sc;
+            best = item;
+          }
+        }
+        if (best?.id && bestScore >= 70) {
+          const infoRes = await fetchWithTimeout(
+            `${ANIMESALT_API}/info?id=${encodeURIComponent(best.id)}`,
+            {
+              headers: {
+                Accept: 'application/json',
+                Origin: 'https://toonplay.in',
+                Referer: 'https://toonplay.in/',
+                'User-Agent': USER_AGENT,
+              },
+            },
+            4000
+          );
+          if (infoRes.ok) {
+            const infoJson = (await infoRes.json().catch(() => null)) as {
+              anime?: { watchServers?: { url?: string }[] };
+            } | null;
+            for (const srv of infoJson?.anime?.watchServers || []) {
+              const m = String(srv?.url || '').match(/https:\/\/ravok\.buzz\/video\/([a-f0-9]+)/i);
+              if (m) {
+                ravokHash = m[1];
+                matchedId = String(best.id);
+                upstreamTitle = String(best.title || cleanTitle);
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (!ravokHash) return { streams: [], subtitles: [] };
+    const streamUrl = await resolveRavokHash(ravokHash);
+    if (!streamUrl) return { streams: [], subtitles: [] };
+
+    return {
+      streams: [
+        {
+          url: streamUrl,
+          format: /\.mp4(\?|$)/i.test(streamUrl) ? 'mp4' : 'hls',
+          quality: 'HD',
+          provider: 'AnimeSalt',
+          server: 'AnimeSalt • Hindi / Multi-Audio',
+          headers: {
+            Referer: `${RAVOK_BASE}/`,
+            Origin: RAVOK_BASE,
+            'User-Agent': USER_AGENT,
+          },
+          verification: {
+            matchedBy: 'alias_exact',
+            matchedId,
+            upstreamTitle,
+            upstreamEpisode: params.mediaType === 'tv' ? episode : null,
+          },
+          _rank: 93,
+        },
+      ],
+      subtitles: [],
+    };
+  } catch {
+    return { streams: [], subtitles: [] };
+  }
+}
+
 async function probeMirrorHealth(
   stream: RankedStream
 ): Promise<{ ok: boolean; latencyMs: number }> {
@@ -947,7 +1131,7 @@ export async function resolveMediaStreamsFallback(params: {
     return imdbMeta?.imdbId ?? null;
   };
 
-  const [vidLinkRes, vidRockRes, kivaroRes, dramaHqRes, imdbResolved] =
+  const [vidLinkRes, vidRockRes, kivaroRes, dramaHqRes, animeSaltRes, imdbResolved] =
     await Promise.allSettled([
       resolveVidLinkStreams(params),
       resolveVidRockStreams(params),
@@ -957,6 +1141,9 @@ export async function resolveMediaStreamsFallback(params: {
       params.title
         ? resolveDramaHQStreams(params)
         : Promise.resolve({ streams: [], subtitles: [] }),
+      params.title
+        ? resolveAnimeSaltStreams(params)
+        : Promise.resolve({ streams: [], subtitles: [] }),
       resolveImdb(),
     ]);
 
@@ -964,7 +1151,7 @@ export async function resolveMediaStreamsFallback(params: {
   const subtitles: ImaxSubtitleTrack[] = [];
   const seenSubUrls = new Set<string>();
 
-  for (const settled of [kivaroRes, dramaHqRes, vidLinkRes, vidRockRes]) {
+  for (const settled of [kivaroRes, dramaHqRes, animeSaltRes, vidLinkRes, vidRockRes]) {
     if (settled.status !== 'fulfilled' || !settled.value) continue;
     rawStreams.push(...settled.value.streams);
     for (const sub of settled.value.subtitles) {
@@ -1019,6 +1206,19 @@ export async function resolveMediaStreamsFallback(params: {
               mirrorCount: streams.filter((s) => s.provider === 'DramaHQ').length,
               healthyCount: streams.filter(
                 (s) => s.provider === 'DramaHQ' && s.probeOk !== false
+              ).length,
+            } satisfies ImaxProviderStatus,
+            {
+              provider: 'AnimeSalt',
+              status:
+                animeSaltRes.status === 'rejected'
+                  ? 'error'
+                  : streams.some((s) => s.provider === 'AnimeSalt')
+                    ? 'ready'
+                    : 'empty',
+              mirrorCount: streams.filter((s) => s.provider === 'AnimeSalt').length,
+              healthyCount: streams.filter(
+                (s) => s.provider === 'AnimeSalt' && s.probeOk !== false
               ).length,
             } satisfies ImaxProviderStatus,
           ]

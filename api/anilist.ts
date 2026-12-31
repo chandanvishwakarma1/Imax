@@ -3,6 +3,7 @@ import {
   resolveHentaiMamaSingle,
   resolveMiruroStreamsFallback,
 } from '@/api/miruro';
+import { resolveAnimeSaltStreams } from '@/api/vidlink';
 import { getDevAuthBaseUrl } from '@/utils/developerAuth';
 import { mapGenreNamesToIds } from '@/constants/Genres';
 import type { StreamVerificationSourceMeta } from '@/utils/streamVerification';
@@ -1197,8 +1198,50 @@ export async function fetchImaxAnimeStreams(params: {
     }
   }
 
-  return resolveMiruroStreamsFallback({
-    ...params,
-    includeAdultServers: allowAdultServers,
-  });
+  const [miruroRes, animeSaltRes] = await Promise.allSettled([
+    resolveMiruroStreamsFallback({
+      ...params,
+      includeAdultServers: allowAdultServers,
+    }),
+    resolveAnimeSaltStreams({
+      mediaType: 'tv',
+      title: params.englishTitle || params.title || params.romajiTitle,
+      season: 1,
+      episode: params.episode,
+    }),
+  ]);
+
+  const miruroBundle =
+    miruroRes.status === 'fulfilled'
+      ? miruroRes.value
+      : { streams: [], subtitles: [], providerStatuses: [] };
+  const animeSaltBundle =
+    animeSaltRes.status === 'fulfilled'
+      ? animeSaltRes.value
+      : { streams: [], subtitles: [] };
+
+  const fallbackStreams = [...miruroBundle.streams, ...animeSaltBundle.streams];
+  const fallbackStatuses: ImaxProviderStatus[] = [
+    ...(miruroBundle.providerStatuses || []),
+    {
+      provider: 'AnimeSalt',
+      status:
+        animeSaltRes.status === 'rejected'
+          ? 'error'
+          : animeSaltBundle.streams.length > 0
+            ? 'ready'
+            : 'empty',
+      mirrorCount: animeSaltBundle.streams.length,
+      healthyCount: animeSaltBundle.streams.length,
+    },
+  ];
+
+  return {
+    streams: fallbackStreams,
+    subtitles: normalizeSubtitleTracks([
+      ...miruroBundle.subtitles,
+      ...animeSaltBundle.subtitles,
+    ]),
+    providerStatuses: fallbackStatuses,
+  };
 }
