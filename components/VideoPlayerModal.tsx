@@ -151,9 +151,6 @@ function VideoPlayerSession({
 
   useEffect(() => {
     activateKeepAwakeAsync().catch(() => {});
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(
-      () => {}
-    );
     return () => {
       deactivateKeepAwake().catch(() => {});
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(
@@ -240,6 +237,13 @@ function VideoPlayerSession({
   const activeSource = sources[activeSourceIndex] ?? sources[0];
   const isDirectImax = Boolean(activeSource?.isDirectStream);
   const playerUrl = activeSource?.url ?? 'about:blank';
+
+  useEffect(() => {
+    const lock = isDirectImax
+      ? ScreenOrientation.OrientationLock.LANDSCAPE
+      : ScreenOrientation.OrientationLock.PORTRAIT_UP;
+    ScreenOrientation.lockAsync(lock).catch(() => {});
+  }, [isDirectImax]);
 
   const activeDirectStream = directStreams[directStreamIndex] ?? null;
   const activeSubtitleTrack = directSubtitles[subtitleIndex] ?? null;

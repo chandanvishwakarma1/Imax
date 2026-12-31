@@ -6,7 +6,7 @@ import {
   resolveAniListIdsByTitle,
   resolveAniListMetaById,
 } from '@/api/anilist';
-import { ContentItem } from '@/api/getProviders';
+import { ContentItem, resolveTmdbMatchForAnime } from '@/api/getProviders';
 import type { OpenSubtitleResult } from '@/api/openSubtitles';
 import NetflixNativePlayer, {
   NETFLIX_FIT_OPTIONS,
@@ -147,9 +147,6 @@ function AnimeVideoPlayerSession({
 
   useEffect(() => {
     activateKeepAwakeAsync().catch(() => {});
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(
-      () => {}
-    );
     return () => {
       deactivateKeepAwake().catch(() => {});
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(
@@ -238,6 +235,49 @@ function AnimeVideoPlayerSession({
     item?.runtime_minutes ??
     resolvedIds.durationMin;
 
+  const propOrContentTmdbId =
+    tmdbId && tmdbId > 0 ? tmdbId : !item?.anilist_id ? contentId : undefined;
+  const [resolvedTmdb, setResolvedTmdb] = useState<{
+    id: number;
+    media_type: 'movie' | 'tv';
+  } | null>(null);
+
+  useEffect(() => {
+    if (propOrContentTmdbId) return;
+    const queryTitle = (
+      effectiveEnglishTitle ||
+      resolverTitle ||
+      effectiveRomajiTitle ||
+      ''
+    ).trim();
+    if (!queryTitle) return;
+    let cancelled = false;
+    resolveTmdbMatchForAnime(
+      queryTitle,
+      effectiveNativeTitle || effectiveRomajiTitle,
+      mediaType
+    )
+      .then((match) => {
+        if (!cancelled && match) {
+          setResolvedTmdb(match);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    propOrContentTmdbId,
+    effectiveEnglishTitle,
+    resolverTitle,
+    effectiveRomajiTitle,
+    effectiveNativeTitle,
+    mediaType,
+  ]);
+
+  const effectiveTmdbId = propOrContentTmdbId ?? resolvedTmdb?.id;
+  const effectiveTmdbMediaType = tmdbMediaType ?? resolvedTmdb?.media_type;
+
   const sources = useMemo(
     () =>
       getAnimePlayerSources({
@@ -246,8 +286,8 @@ function AnimeVideoPlayerSession({
         title: resolverTitle,
         isAdult: Boolean(item?.adult),
         includeAdultSources: includeAdultServers,
-        tmdbId: tmdbId ?? (!item?.anilist_id ? contentId : undefined),
-        tmdbMediaType,
+        tmdbId: effectiveTmdbId,
+        tmdbMediaType: effectiveTmdbMediaType,
         fallbackContentId: contentId,
         mediaType,
         season,
@@ -260,9 +300,8 @@ function AnimeVideoPlayerSession({
       resolverTitle,
       item?.adult,
       includeAdultServers,
-      tmdbId,
-      item?.anilist_id,
-      tmdbMediaType,
+      effectiveTmdbId,
+      effectiveTmdbMediaType,
       contentId,
       mediaType,
       season,
@@ -275,6 +314,13 @@ function AnimeVideoPlayerSession({
   const activeSource = sources[activeSourceIndex];
   const isDirectImax = Boolean(activeSource?.isDirectStream);
   const playerUrl = idsReady ? (activeSource?.url ?? 'about:blank') : 'about:blank';
+
+  useEffect(() => {
+    const lock = isDirectImax
+      ? ScreenOrientation.OrientationLock.LANDSCAPE
+      : ScreenOrientation.OrientationLock.PORTRAIT_UP;
+    ScreenOrientation.lockAsync(lock).catch(() => {});
+  }, [isDirectImax]);
 
   const [directStreams, setDirectStreams] = useState<ImaxDirectStream[]>([]);
   const [providerStatuses, setProviderStatuses] = useState<ImaxProviderStatus[]>([]);
@@ -1122,13 +1168,13 @@ function AnimeVideoPlayerSession({
             activeSource ? `${activeSource.name} (${track.toUpperCase()})` : 'Anime'
           }
           mediaType={
-            activeSource?.isAnimeNative ? mediaType : (tmdbMediaType ?? mediaType)
+            activeSource?.isAnimeNative ? mediaType : (effectiveTmdbMediaType ?? mediaType)
           }
           contentId={
             activeSource?.isAnimeNative
               ? (anilistId ?? contentId)
-              : tmdbId && tmdbId > 0
-                ? tmdbId
+              : effectiveTmdbId && effectiveTmdbId > 0
+                ? effectiveTmdbId
                 : contentId
           }
           season={season}
