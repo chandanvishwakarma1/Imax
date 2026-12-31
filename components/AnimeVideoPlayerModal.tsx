@@ -804,7 +804,7 @@ function AnimeVideoPlayerSession({
       const newTrack: ImaxSubtitleTrack = {
         url: sub.url,
         language: sub.language,
-        label: `${sub.language} (${shortName})`,
+        label: `OpenSubtitles • ${sub.language} (${shortName})`,
       };
       const nextIdx = directSubtitles.length;
       setDirectSubtitles((prev) => [...prev, newTrack]);

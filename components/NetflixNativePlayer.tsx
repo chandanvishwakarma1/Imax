@@ -28,7 +28,12 @@ import { findActiveCueText, VttCue } from '@/utils/vttParser';
 import { requireOptionalNativeModule } from 'expo';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useVideoPlayer, VideoView, type VideoTrack } from 'expo-video';
+import {
+  useVideoPlayer,
+  VideoView,
+  type AudioTrack,
+  type VideoTrack,
+} from 'expo-video';
 import {
   AlertCircle,
   ArrowLeft,
@@ -323,6 +328,13 @@ export default function NetflixNativePlayer({
     tracks: VideoTrack[];
     active: VideoTrack | null;
   }>({ streamUrl: stream.url, tracks: [], active: null });
+  const [audioTrackState, setAudioTrackState] = useState<{
+    streamUrl: string;
+    tracks: AudioTrack[];
+    active: AudioTrack | null;
+  }>({ streamUrl: stream.url, tracks: [], active: null });
+  const didAutoSelectHindiRef = useRef(false);
+  const streamProviderRef = useRef(stream.provider);
   const [qualitySheetTab, setQualitySheetTab] = useState<'current' | 'servers'>('current');
   const [serverQualitiesByUrl, setServerQualitiesByUrl] = useState<
     Record<string, ParsedPlaylistQualities | null>
@@ -337,6 +349,46 @@ export default function NetflixNativePlayer({
   );
   const activeVideoTrack =
     videoTrackState.streamUrl === stream.url ? videoTrackState.active : null;
+
+  const availableAudioTracks = useMemo(
+    () => (audioTrackState.streamUrl === stream.url ? audioTrackState.tracks : []),
+    [audioTrackState, stream.url]
+  );
+  const activeAudioTrack =
+    audioTrackState.streamUrl === stream.url ? audioTrackState.active : null;
+
+  const effectiveAudioOptions = useMemo(() => {
+    if (availableAudioTracks.length > 0) {
+      return availableAudioTracks.map((track, idx) => ({
+        id: track.id || `${track.language || 'und'}-${idx}`,
+        label:
+          track.label?.trim() ||
+          track.language?.toUpperCase() ||
+          `Audio ${idx + 1}`,
+        track,
+      }));
+    }
+    return audioOptions.map((opt) => ({ ...opt, track: null as AudioTrack | null }));
+  }, [availableAudioTracks, audioOptions]);
+
+  const effectiveActiveAudioId = useMemo(() => {
+    if (availableAudioTracks.length > 0) {
+      if (activeAudioTrack) {
+        const matchIdx = availableAudioTracks.findIndex(
+          (t) =>
+            (t.id && activeAudioTrack.id && t.id === activeAudioTrack.id) ||
+            (t.language === activeAudioTrack.language && t.label === activeAudioTrack.label)
+        );
+        if (matchIdx !== -1) {
+          const matched = availableAudioTracks[matchIdx];
+          return matched.id || `${matched.language || 'und'}-${matchIdx}`;
+        }
+      }
+      const first = availableAudioTracks[0];
+      return first.id || `${first.language || 'und'}-0`;
+    }
+    return activeAudioId;
+  }, [availableAudioTracks, activeAudioTrack, activeAudioId]);
 
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' }>({
     time: 0,
@@ -381,7 +433,9 @@ export default function NetflixNativePlayer({
 
   useEffect(() => {
     streamUrlRef.current = stream.url;
-  }, [stream.url]);
+    streamProviderRef.current = stream.provider;
+    didAutoSelectHindiRef.current = false;
+  }, [stream.url, stream.provider]);
 
   useEffect(() => {
     let mounted = true;
@@ -779,6 +833,29 @@ export default function NetflixNativePlayer({
           tracks: readyTracks,
           active: readyActive,
         });
+        const readyAudioTracks = Array.isArray(player.availableAudioTracks)
+          ? player.availableAudioTracks
+          : [];
+        let readyActiveAudio = player.audioTrack ?? null;
+        if (
+          streamProviderRef.current === 'AnimeSalt' &&
+          !didAutoSelectHindiRef.current &&
+          readyAudioTracks.length > 1
+        ) {
+          const hindiTrack = readyAudioTracks.find(
+            (t) => /^(hi|hin)$/i.test(t.language || '') || /hindi/i.test(t.label || '')
+          );
+          if (hindiTrack) {
+            didAutoSelectHindiRef.current = true;
+            Reflect.set(player, 'audioTrack', hindiTrack);
+            readyActiveAudio = hindiTrack;
+          }
+        }
+        setAudioTrackState({
+          streamUrl: streamUrlRef.current,
+          tracks: readyAudioTracks,
+          active: readyActiveAudio,
+        });
         const readyLabels = extractVideoTrackLabels(readyTracks, readyActive);
         if (readyLabels.length > 0) {
           const urlKey = streamUrlRef.current;
@@ -833,6 +910,40 @@ export default function NetflixNativePlayer({
           return { ...prev, [urlKey]: nextLabels };
         });
       }
+    });
+
+    const syncAudioTracks = (nextActiveOverride?: AudioTrack | null) => {
+      const nextAudioTracks = Array.isArray(player.availableAudioTracks)
+        ? player.availableAudioTracks
+        : [];
+      let nextActiveAudio =
+        nextActiveOverride !== undefined ? nextActiveOverride : (player.audioTrack ?? null);
+      if (
+        streamProviderRef.current === 'AnimeSalt' &&
+        !didAutoSelectHindiRef.current &&
+        nextAudioTracks.length > 1
+      ) {
+        const hindiTrack = nextAudioTracks.find(
+          (t) => /^(hi|hin)$/i.test(t.language || '') || /hindi/i.test(t.label || '')
+        );
+        if (hindiTrack) {
+          didAutoSelectHindiRef.current = true;
+          Reflect.set(player, 'audioTrack', hindiTrack);
+          nextActiveAudio = hindiTrack;
+        }
+      }
+      setAudioTrackState({
+        streamUrl: streamUrlRef.current,
+        tracks: nextAudioTracks,
+        active: nextActiveAudio,
+      });
+    };
+
+    const audioTracksAvailSub = player.addListener('availableAudioTracksChange', () => {
+      syncAudioTracks();
+    });
+    const audioTrackSub = player.addListener('audioTrackChange', (payload) => {
+      syncAudioTracks(payload.audioTrack ?? null);
     });
 
     const playSub = player.addListener('playingChange', (payload) => {
@@ -907,6 +1018,8 @@ export default function NetflixNativePlayer({
       }
       statusSub.remove();
       videoTrackSub.remove();
+      audioTracksAvailSub.remove();
+      audioTrackSub.remove();
       playSub.remove();
       timeSub.remove();
       endSub.remove();
@@ -1593,31 +1706,42 @@ export default function NetflixNativePlayer({
             <View style={styles.sheetColumns}>
               <View style={styles.sheetCol}>
                 <Text style={styles.sheetHeading}>Audio</Text>
-                {audioOptions.map((opt) => {
-                  const selected = activeAudioId === opt.id;
-                  return (
-                    <Pressable
-                      key={opt.id}
-                      onPress={() => {
-                        onSelectAudio(opt.id);
-                        setActiveSheet('none');
-                      }}
-                      style={styles.sheetOptionRow}
-                    >
-                      <View style={styles.sheetCheckSlot}>
-                        {selected && <Check size={16} color="#E50914" />}
-                      </View>
-                      <Text
-                        style={[
-                          styles.sheetOptionText,
-                          selected && styles.sheetOptionTextSelected,
-                        ]}
+                <ScrollView style={{ maxHeight: 220 }} showsVerticalScrollIndicator={false}>
+                  {effectiveAudioOptions.map((opt) => {
+                    const selected = effectiveActiveAudioId === opt.id;
+                    return (
+                      <Pressable
+                        key={opt.id}
+                        onPress={() => {
+                          if (opt.track) {
+                            didAutoSelectHindiRef.current = true;
+                            Reflect.set(player, 'audioTrack', opt.track);
+                            setAudioTrackState((prev) => ({
+                              ...prev,
+                              active: opt.track,
+                            }));
+                          } else {
+                            onSelectAudio(opt.id);
+                          }
+                          setActiveSheet('none');
+                        }}
+                        style={styles.sheetOptionRow}
                       >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+                        <View style={styles.sheetCheckSlot}>
+                          {selected && <Check size={16} color="#E50914" />}
+                        </View>
+                        <Text
+                          style={[
+                            styles.sheetOptionText,
+                            selected && styles.sheetOptionTextSelected,
+                          ]}
+                        >
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
               </View>
 
               <View style={styles.sheetDivider} />
@@ -1644,6 +1768,24 @@ export default function NetflixNativePlayer({
                   </Pressable>
                 )}
 
+                {(() => {
+                  const activeSub = ccEnabled ? subtitles[subtitleIndex] : null;
+                  const isActiveFromOpenSubs = Boolean(
+                    activeSub &&
+                      (/^OpenSubtitles\b/i.test(activeSub.label || '') ||
+                        /opensubtitles/i.test(activeSub.url || ''))
+                  );
+                  if (!isActiveFromOpenSubs || !activeSub) return null;
+                  return (
+                    <View style={styles.openSubsActivePill}>
+                      <Check size={12} color="#22C55E" />
+                      <Text style={styles.openSubsActivePillText} numberOfLines={1}>
+                        OpenSubtitles Selected • {activeSub.language}
+                      </Text>
+                    </View>
+                  );
+                })()}
+
                 <ScrollView style={styles.sheetScroll}>
                   <Pressable
                     onPress={() => {
@@ -1667,6 +1809,13 @@ export default function NetflixNativePlayer({
 
                   {subtitles.map((sub, idx) => {
                     const selected = ccEnabled && subtitleIndex === idx;
+                    const isFromOpenSubs =
+                      /^OpenSubtitles\b/i.test(sub.label || '') ||
+                      /opensubtitles/i.test(sub.url || '');
+                    const displayLabel = (sub.label || sub.language.toUpperCase()).replace(
+                      /^OpenSubtitles\s*•\s*/i,
+                      ''
+                    );
                     return (
                       <Pressable
                         key={`${sub.url}-${idx}`}
@@ -1686,8 +1835,13 @@ export default function NetflixNativePlayer({
                           ]}
                           numberOfLines={1}
                         >
-                          {sub.label || sub.language.toUpperCase()}
+                          {displayLabel}
                         </Text>
+                        {isFromOpenSubs && (
+                          <View style={styles.openSubsRowBadge}>
+                            <Text style={styles.openSubsRowBadgeText}>OpenSubtitles</Text>
+                          </View>
+                        )}
                       </Pressable>
                     );
                   })}
@@ -3317,6 +3471,38 @@ const styles = StyleSheet.create({
   openSubsBtnText: {
     color: '#FFFFFF',
     fontSize: 12,
+    fontWeight: '700',
+  },
+  openSubsActivePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(34, 197, 94, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(34, 197, 94, 0.35)',
+    borderRadius: 6,
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    marginBottom: 8,
+  },
+  openSubsActivePillText: {
+    color: '#86EFAC',
+    fontSize: 11,
+    fontWeight: '700',
+    flex: 1,
+  },
+  openSubsRowBadge: {
+    backgroundColor: 'rgba(229, 9, 20, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(229, 9, 20, 0.45)',
+    borderRadius: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    marginLeft: 6,
+  },
+  openSubsRowBadgeText: {
+    color: '#FCA5A5',
+    fontSize: 10,
     fontWeight: '700',
   },
   subCustomizeCard: {
