@@ -3,7 +3,7 @@ import {
   resolveHentaiMamaSingle,
   resolveMiruroStreamsFallback,
 } from '@/api/miruro';
-import { resolveAnimeSaltStreams } from '@/api/vidlink';
+import { resolveAnimeSaltStreams } from '@/api/animesalt';
 import { getDevAuthBaseUrl } from '@/utils/developerAuth';
 import { mapGenreNamesToIds } from '@/constants/Genres';
 import type { StreamVerificationSourceMeta } from '@/utils/streamVerification';
@@ -1108,7 +1108,7 @@ export async function fetchImaxAnimeStreams(params: {
             }))
         : Promise.resolve(null);
 
-      const [res, hmExtra] = await Promise.all([
+      const [res, hmExtra, animeSaltExtra] = await Promise.all([
         fetch(`${baseUrl}/api/anime/streams?${query.toString()}`, {
           headers: { Accept: 'application/json' },
           signal: controller.signal,
@@ -1116,6 +1116,15 @@ export async function fetchImaxAnimeStreams(params: {
           .catch(() => null)
           .finally(() => clearTimeout(timer)),
         hmPromise,
+        resolveAnimeSaltStreams({
+          mediaType: 'tv',
+          title: params.englishTitle || params.title || params.romajiTitle,
+          englishTitle: params.englishTitle,
+          romajiTitle: params.romajiTitle,
+          synonyms: params.synonyms,
+          season: 1,
+          episode: params.episode,
+        }).catch(() => ({ streams: [] as ImaxDirectStream[], subtitles: [] as ImaxSubtitleTrack[] })),
       ]);
 
       const payload = res ? await res.json().catch(() => ({})) : {};
@@ -1124,24 +1133,36 @@ export async function fetchImaxAnimeStreams(params: {
           ? payload.streams
               .filter(
                 (s: ImaxDirectStream) =>
-                  allowAdultServers || s.provider !== 'HentaiMama'
+                  (allowAdultServers || s.provider !== 'HentaiMama') &&
+                  s.provider !== 'AnimeSalt'
               )
               .map((s: ImaxDirectStream) => attachDefaultAnimeVerification(s, params))
           : [];
       const serverStatuses: ImaxProviderStatus[] = Array.isArray(payload?.providerStatuses)
         ? payload.providerStatuses.filter(
             (st: ImaxProviderStatus) =>
-              allowAdultServers || st.provider !== 'HentaiMama'
+              (allowAdultServers || st.provider !== 'HentaiMama') &&
+              st.provider !== 'AnimeSalt'
           )
         : [];
       const hasServerHm = serverStreams.some((s) => s.provider === 'HentaiMama');
-      const combinedStreams = allowAdultServers
+      const baseCombined = allowAdultServers
         ? hasServerHm
           ? serverStreams
           : [...(hmExtra?.streams || []), ...serverStreams]
         : serverStreams;
+      const combinedStreams = [...(animeSaltExtra?.streams || []), ...baseCombined];
 
-      const combinedStatuses: ImaxProviderStatus[] = [...serverStatuses];
+      const combinedStatuses: ImaxProviderStatus[] = [
+        ...serverStatuses,
+        {
+          provider: 'AnimeSalt',
+          status: animeSaltExtra.streams.length > 0 ? 'ready' : 'empty',
+          mirrorCount: animeSaltExtra.streams.length,
+          healthyCount: animeSaltExtra.streams.length,
+          detail: animeSaltExtra.streams.length > 0 ? '1/1 online' : 'No mirrors found',
+        },
+      ];
       if (
         allowAdultServers &&
         hmExtra &&

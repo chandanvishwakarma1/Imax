@@ -1117,7 +1117,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const [vidLinkRes, vidRockRes, kissKhRes, kivaroRes, dramaHqRes, animeSaltRes, openSubRes] =
+    const [vidLinkRes, vidRockRes, kissKhRes, kivaroRes, dramaHqRes, openSubRes] =
       await Promise.allSettled([
         resolveVidLinkProvider({ mediaType, tmdbId, season, episode }),
         resolveVidRockProvider({ mediaType, tmdbId, season, episode }),
@@ -1130,9 +1130,6 @@ export default async function handler(req, res) {
         title
           ? resolveDramaHQProvider({ mediaType, tmdbId, title, season, episode })
           : Promise.resolve({ streams: [], subtitles: [] }),
-        title
-          ? resolveAnimeSaltProvider({ mediaType, title, season, episode })
-          : Promise.resolve({ streams: [], subtitles: [] }),
         imdbId ? fetchOpenSubtitles(imdbId, mediaType, season, episode) : Promise.resolve([]),
       ]);
 
@@ -1140,14 +1137,7 @@ export default async function handler(req, res) {
     const subtitles = [];
     const seenSubUrls = new Set();
 
-    for (const settled of [
-      kivaroRes,
-      dramaHqRes,
-      animeSaltRes,
-      kissKhRes,
-      vidLinkRes,
-      vidRockRes,
-    ]) {
+    for (const settled of [kivaroRes, dramaHqRes, kissKhRes, vidLinkRes, vidRockRes]) {
       if (settled.status !== 'fulfilled' || !settled.value) continue;
       rawStreams.push(...settled.value.streams);
       for (const sub of settled.value.subtitles) {
@@ -1196,19 +1186,6 @@ export default async function handler(req, res) {
               mirrorCount: streams.filter((s) => s.provider === 'DramaHQ').length,
               healthyCount: streams.filter(
                 (s) => s.provider === 'DramaHQ' && s.probeOk !== false
-              ).length,
-            },
-            {
-              provider: 'AnimeSalt',
-              status:
-                animeSaltRes.status === 'rejected'
-                  ? 'error'
-                  : streams.some((s) => s.provider === 'AnimeSalt')
-                    ? 'ready'
-                    : 'empty',
-              mirrorCount: streams.filter((s) => s.provider === 'AnimeSalt').length,
-              healthyCount: streams.filter(
-                (s) => s.provider === 'AnimeSalt' && s.probeOk !== false
               ).length,
             },
             {

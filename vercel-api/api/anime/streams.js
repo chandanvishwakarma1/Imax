@@ -1050,16 +1050,6 @@ export default async function handler(req, res) {
           mode,
         }),
       },
-      {
-        name: 'AnimeSalt',
-        promise: resolveAnimeSaltAnimeProvider({
-          title,
-          englishTitle,
-          romajiTitle,
-          synonyms,
-          ep,
-        }),
-      },
     ];
     if (isAdult) {
       providerTasks.push({
