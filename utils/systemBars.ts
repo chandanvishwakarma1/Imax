@@ -1,3 +1,4 @@
+import { requireOptionalNativeModule } from 'expo';
 import { setStatusBarHidden, setStatusBarStyle } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import type { ComponentType } from 'react';
@@ -9,6 +10,10 @@ let cachedNavBarModule: NavigationBarModule | null | undefined;
 function getNavigationBarModule(): NavigationBarModule | null {
   if (cachedNavBarModule !== undefined) return cachedNavBarModule;
   try {
+    if (!requireOptionalNativeModule('ExpoNavigationBar')) {
+      cachedNavBarModule = null;
+      return null;
+    }
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     cachedNavBarModule = require('expo-navigation-bar') as NavigationBarModule;
   } catch {

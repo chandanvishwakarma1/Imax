@@ -25,6 +25,7 @@ import {
   SubtitleAppearance,
 } from '@/utils/subtitlePreferences';
 import { findActiveCueText, VttCue } from '@/utils/vttParser';
+import { requireOptionalNativeModule } from 'expo';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useVideoPlayer, VideoView, type VideoTrack } from 'expo-video';
@@ -79,6 +80,10 @@ let cachedBrightnessModule: BrightnessModule | null | undefined;
 function getBrightnessModule(): BrightnessModule | null {
   if (cachedBrightnessModule !== undefined) return cachedBrightnessModule;
   try {
+    if (!requireOptionalNativeModule('ExpoBrightness')) {
+      cachedBrightnessModule = null;
+      return null;
+    }
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     cachedBrightnessModule = require('expo-brightness') as BrightnessModule;
   } catch {
