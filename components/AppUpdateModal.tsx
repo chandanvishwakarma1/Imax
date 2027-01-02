@@ -148,7 +148,7 @@ export default function AppUpdateModal({
                     <Text style={styles.progressLabel}>
                       {apkDownloadProgress != null && apkDownloadProgress >= 1
                         ? 'Opening Android installer...'
-                        : 'Downloading APK inside app...'}
+                        : 'Downloading...'}
                     </Text>
                     <Text style={styles.progressPct}>
                       {typeof apkDownloadProgress === 'number'
@@ -372,7 +372,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   updateBtn: {
-    flex: 1.35,
+    flex: 1,
     backgroundColor: '#65A30D',
     borderRadius: 8,
     paddingVertical: 12,

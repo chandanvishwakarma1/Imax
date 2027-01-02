@@ -407,7 +407,7 @@ export function AppUpdatesProvider({ children }: { children: React.ReactNode }) 
       typeof apkDownloadProgress === 'number'
         ? ` ${Math.round(apkDownloadProgress * 100)}%`
         : '';
-    statusLabel = `Downloading APK update${pct}...`;
+    statusLabel = `Downloading update${pct}...`;
   } else if (shouldShowApk && pendingApkUpdate) {
     statusLabel = `New APK available • Build ${pendingApkUpdate.remoteVersionCode}`;
   } else if (updates.isUpdatePending) {
