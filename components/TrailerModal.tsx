@@ -120,7 +120,7 @@ function TrailerContent({ video, title, onClose }: TrailerContentProps) {
           />
           {isLoading && (
             <View style={styles.loader}>
-              <ActivityIndicator size="large" color="#E50914" />
+              <ActivityIndicator size="large" color="#84CC16" />
             </View>
           )}
         </View>

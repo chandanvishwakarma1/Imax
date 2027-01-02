@@ -154,7 +154,7 @@ export default function HlsDownloadTestModal({
       >
         <View style={styles.header}>
           <View style={styles.headerLeft}>
-            <HardDrive size={20} color="#E50914" />
+            <HardDrive size={20} color="#84CC16" />
             <Text style={styles.headerTitle}>Offline HLS Lab</Text>
           </View>
           <Pressable
@@ -438,8 +438,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   optionPillActive: {
-    borderColor: '#E50914',
-    backgroundColor: 'rgba(229, 9, 20, 0.14)',
+    borderColor: '#65A30D',
+    backgroundColor: 'rgba(101, 163, 13, 0.14)',
   },
   optionPillLabel: {
     color: '#D4D4D4',
@@ -498,7 +498,7 @@ const styles = StyleSheet.create({
   },
   progressFill: {
     height: '100%',
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     borderRadius: 3,
   },
   progressFooter: {
@@ -525,9 +525,9 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   errorBox: {
-    backgroundColor: 'rgba(229, 9, 20, 0.12)',
+    backgroundColor: 'rgba(101, 163, 13, 0.12)',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(229, 9, 20, 0.5)',
+    borderColor: 'rgba(101, 163, 13, 0.5)',
     borderRadius: 8,
     padding: 12,
     marginBottom: 14,
@@ -584,7 +584,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingVertical: 13,
     borderRadius: 8,
   },

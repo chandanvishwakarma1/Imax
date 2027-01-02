@@ -54,7 +54,7 @@ export function DeveloperUnlockModal({ visible, onClose }: DeveloperUnlockModalP
               {isDeveloper ? (
                 <ShieldOff size={18} color="#FCA5A5" />
               ) : (
-                <ShieldCheck size={18} color="#E50914" />
+                <ShieldCheck size={18} color="#84CC16" />
               )}
               <Text style={styles.title}>
                 {isDeveloper ? 'Developer Mode Active' : 'Developer Verification'}
@@ -193,7 +193,7 @@ const styles = StyleSheet.create({
   primaryBtn: {
     height: 44,
     borderRadius: 8,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     justifyContent: 'center',
     alignItems: 'center',
   },

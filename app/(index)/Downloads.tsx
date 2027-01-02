@@ -305,7 +305,7 @@ export default function DownloadsManagerScreen() {
             onPress={() => void choosePhoneStorageFolder()}
             style={styles.smartBarLeft}
           >
-            <FolderOpen size={16} color={hasPublicFolder ? '#4ADE80' : '#E50914'} />
+            <FolderOpen size={16} color={hasPublicFolder ? '#4ADE80' : '#F59E0B'} />
             <View style={{ flex: 1 }}>
               <Text style={styles.smartBarTitle} numberOfLines={1}>
                 {totalDownloadSpeedBps > 0
@@ -397,7 +397,7 @@ export default function DownloadsManagerScreen() {
                   : '';
 
               const fillColor = isDownloading || isSaving
-                ? '#E50914'
+                ? '#84CC16'
                 : isErrored
                   ? '#F87171'
                   : '#737373';
@@ -519,7 +519,7 @@ export default function DownloadsManagerScreen() {
                         hitSlop={8}
                         style={styles.circleDarkBtn}
                       >
-                        <ActivityIndicator size="small" color="#E50914" />
+                        <ActivityIndicator size="small" color="#84CC16" />
                       </Pressable>
                     )}
 
@@ -761,7 +761,7 @@ export default function DownloadsManagerScreen() {
                     }}
                     style={styles.sheetItem}
                   >
-                    <Trash2 size={18} color="#E50914" />
+                    <Trash2 size={18} color="#EF4444" />
                     <Text style={[styles.sheetItemText, styles.sheetItemDanger]}>
                       Cancel &amp; Delete Partial Files
                     </Text>
@@ -832,7 +832,7 @@ export default function DownloadsManagerScreen() {
                     }}
                     style={styles.sheetItem}
                   >
-                    <Trash2 size={18} color="#E50914" />
+                    <Trash2 size={18} color="#EF4444" />
                     <Text style={[styles.sheetItemText, styles.sheetItemDanger]}>
                       Delete Download
                     </Text>
@@ -1517,7 +1517,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   sheetItemDanger: {
-    color: '#E50914',
+    color: '#84CC16',
   },
   dialogBackdrop: {
     flex: 1,
@@ -1581,7 +1581,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   dialogPrimaryBtn: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingVertical: 11,
     borderRadius: 4,
     alignItems: 'center',

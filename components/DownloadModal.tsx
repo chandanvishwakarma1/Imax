@@ -195,7 +195,7 @@ export default function DownloadModal({
       >
         <View style={styles.header}>
           <View style={styles.headerLeft}>
-            <HardDrive size={20} color="#E50914" />
+            <HardDrive size={20} color="#84CC16" />
             <Text style={styles.headerTitle}>Download</Text>
           </View>
           <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
@@ -436,7 +436,7 @@ function SeasonDownloadList({
       {expanded && (
         <View style={styles.episodesContainer}>
           {isLoading ? (
-            <ActivityIndicator size="small" color="#E50914" style={styles.loader} />
+            <ActivityIndicator size="small" color="#84CC16" style={styles.loader} />
           ) : (
             <>
               <FlatList
@@ -519,8 +519,8 @@ function EpisodeDownloadItem({
       <Pressable
         style={[
           styles.episodeDownloadBtn,
-          queued && { backgroundColor: '#E50914' },
-          isRunning && { backgroundColor: '#3A1216', borderWidth: 1, borderColor: '#E50914' },
+          queued && { backgroundColor: '#65A30D' },
+          isRunning && { backgroundColor: 'rgba(101, 163, 13, 0.18)', borderWidth: 1, borderColor: '#65A30D' },
         ]}
         onPress={onDownload}
       >
@@ -620,7 +620,7 @@ const styles = StyleSheet.create({
     borderColor: '#242424',
   },
   qualityItemActive: {
-    borderColor: '#E50914',
+    borderColor: '#65A30D',
   },
   qualityRadio: {
     width: 20,
@@ -632,7 +632,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   qualityRadioActive: {
-    borderColor: '#E50914',
+    borderColor: '#65A30D',
   },
   qualityRadioInner: {
     width: 10,
@@ -641,7 +641,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   qualityRadioInnerActive: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   qualityLabel: {
     fontSize: 15,
@@ -660,7 +660,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingVertical: 13,
     borderRadius: 4,
     gap: 8,
@@ -670,9 +670,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#262626',
   },
   runningButton: {
-    backgroundColor: '#3A1216',
+    backgroundColor: 'rgba(101, 163, 13, 0.18)',
     borderWidth: 1,
-    borderColor: '#E50914',
+    borderColor: '#65A30D',
   },
   epProgressPct: {
     color: '#FFFFFF',

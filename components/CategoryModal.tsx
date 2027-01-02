@@ -341,7 +341,7 @@ export function CategoryModal({
                         {category.label}
                       </Text>
                     </View>
-                    {active && <Check size={16} color="#E50914" strokeWidth={2.8} />}
+                    {active && <Check size={16} color="#84CC16" strokeWidth={2.8} />}
                   </Pressable>
                 );
               })}
@@ -483,7 +483,7 @@ const styles = StyleSheet.create({
   },
   genreCardActive: {
     backgroundColor: '#1F1113',
-    borderColor: '#E50914',
+    borderColor: '#65A30D',
   },
   genreDotWrap: {
     flexDirection: 'row',
@@ -498,7 +498,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#525252',
   },
   genreDotActive: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   genreText: {
     color: '#E5E5E5',

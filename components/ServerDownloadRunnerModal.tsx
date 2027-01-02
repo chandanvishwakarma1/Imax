@@ -155,7 +155,7 @@ function RunnerBody({ job }: { job: ActiveDownloadJob }) {
         {phase === 'probing' && (
           <View style={styles.bannerCard}>
             <View style={styles.bannerRow}>
-              <ActivityIndicator size="small" color="#E50914" />
+              <ActivityIndicator size="small" color="#84CC16" />
               <Text style={styles.bannerTitle}>
                 Testing Servers ({Math.min(probeIndex + 1, totalServerCount)} of {totalServerCount})
               </Text>
@@ -624,7 +624,7 @@ const styles = StyleSheet.create({
   },
   progressFill: {
     height: '100%',
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     borderRadius: 2,
   },
   progressFillPaused: {
@@ -743,7 +743,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingVertical: 10,
     borderRadius: 4,
   },
@@ -814,7 +814,7 @@ const styles = StyleSheet.create({
     borderColor: '#222222',
   },
   serverRowActive: {
-    borderColor: 'rgba(229, 9, 20, 0.5)',
+    borderColor: 'rgba(101, 163, 13, 0.5)',
     backgroundColor: '#171213',
   },
   serverRowWinner: {
@@ -827,7 +827,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#2B2B2B',
   },
   indicatorActive: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   indicatorReady: {
     backgroundColor: '#4ADE80',
@@ -875,7 +875,7 @@ const styles = StyleSheet.create({
     color: '#4ADE80',
   },
   statusChecking: {
-    color: '#E50914',
+    color: '#84CC16',
   },
   statusSkipped: {
     color: '#737373',
@@ -921,7 +921,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingVertical: 11,
     borderRadius: 4,
   },

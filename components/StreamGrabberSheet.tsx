@@ -302,7 +302,7 @@ export default function StreamGrabberSheet({
       <View style={styles.sheet}>
         <View style={styles.sheetHeader}>
           <View style={styles.sheetTitleWrap}>
-            <Download size={18} color="#E50914" />
+            <Download size={18} color="#84CC16" />
             <View style={{ flex: 1 }}>
               <Text style={styles.sheetTitle}>
                 {refreshModeLabel ? 'Select Fresh Link' : 'Stream Grabber'}
@@ -427,7 +427,7 @@ export default function StreamGrabberSheet({
 
                     {!state || state.loading ? (
                       <View style={styles.inspectRow}>
-                        <ActivityIndicator size="small" color="#E50914" />
+                        <ActivityIndicator size="small" color="#84CC16" />
                         <Text style={styles.inspectLoadingText}>
                           Checking qualities, headers & file size...
                         </Text>
@@ -721,12 +721,12 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   kindBadge: {
-    backgroundColor: 'rgba(229, 9, 20, 0.2)',
+    backgroundColor: 'rgba(101, 163, 13, 0.2)',
     borderRadius: 4,
     paddingHorizontal: 6,
     paddingVertical: 3,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(229, 9, 20, 0.55)',
+    borderColor: 'rgba(101, 163, 13, 0.55)',
   },
   kindBadgeText: {
     color: '#FCA5A5',
@@ -754,7 +754,7 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
   },
   rejectedRow: {
-    backgroundColor: 'rgba(229, 9, 20, 0.1)',
+    backgroundColor: 'rgba(101, 163, 13, 0.1)',
     paddingHorizontal: 9,
     paddingVertical: 6,
     borderRadius: 6,
@@ -786,7 +786,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 5,
@@ -826,7 +826,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   scanFrameBtnActive: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   scanFrameText: {
     color: '#FFFFFF',
@@ -875,7 +875,7 @@ const styles = StyleSheet.create({
   },
   manualGoBtn: {
     width: 42,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     borderRadius: 7,
     alignItems: 'center',
     justifyContent: 'center',

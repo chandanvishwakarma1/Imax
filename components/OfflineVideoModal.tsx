@@ -222,7 +222,7 @@ function OfflinePlayerBody({
 
         {isBuffering && !errorMessage && (
           <View pointerEvents="none" style={styles.overlay}>
-            <ActivityIndicator size="large" color="#E50914" />
+            <ActivityIndicator size="large" color="#84CC16" />
           </View>
         )}
 
@@ -362,7 +362,7 @@ const styles = StyleSheet.create({
   },
   doneBtn: {
     marginTop: 8,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: 20,

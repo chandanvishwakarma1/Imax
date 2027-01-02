@@ -231,7 +231,7 @@ function IdmAddDownloadBody({
             <View style={styles.metaTile}>
               <Text style={styles.metaKey}>File Size</Text>
               {probingMeta && !metaSize ? (
-                <ActivityIndicator size="small" color="#E50914" />
+                <ActivityIndicator size="small" color="#84CC16" />
               ) : (
                 <Text style={styles.metaVal}>
                   {metaSize ? formatBytes(metaSize) : 'Unknown'}
@@ -284,7 +284,7 @@ function IdmAddDownloadBody({
             onPress={() => void choosePhoneStorageFolder()}
             style={styles.folderRow}
           >
-            <FolderOpen size={16} color={hasPublicFolder ? '#4ADE80' : '#E50914'} />
+            <FolderOpen size={16} color={hasPublicFolder ? '#4ADE80' : '#F59E0B'} />
             <Text style={styles.folderText} numberOfLines={1}>
               {savePathLabel}
             </Text>
@@ -405,7 +405,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 8,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -529,7 +529,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   folderChangeText: {
-    color: '#E50914',
+    color: '#84CC16',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -540,7 +540,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   threadsValue: {
-    color: '#E50914',
+    color: '#84CC16',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -599,7 +599,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     borderRadius: 4,
     paddingVertical: 12,
   },

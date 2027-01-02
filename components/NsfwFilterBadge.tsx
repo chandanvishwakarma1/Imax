@@ -39,7 +39,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 15,
     borderWidth: 1,
-    borderColor: 'rgba(229, 9, 20, 0.55)',
+    borderColor: 'rgba(239, 68, 68, 0.55)',
     backgroundColor: 'rgba(56, 14, 18, 0.78)',
   },
   pillActive: {

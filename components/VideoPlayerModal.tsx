@@ -999,7 +999,7 @@ function VideoPlayerSession({
 
         {isLoading && (
           <View pointerEvents="box-none" style={styles.loaderOverlay}>
-            <ActivityIndicator size="large" color="#E50914" />
+            <ActivityIndicator size="large" color="#84CC16" />
             {isDirectImax && (
               <Pressable onPress={onClose} style={styles.loaderBackBtn}>
                 <ArrowLeft size={22} color="#FFFFFF" />
@@ -1123,8 +1123,8 @@ const styles = StyleSheet.create({
     borderColor: '#3A3A3A',
   },
   grabBtnDetected: {
-    backgroundColor: '#E50914',
-    borderColor: '#E50914',
+    backgroundColor: '#65A30D',
+    borderColor: '#65A30D',
   },
   grabCountText: {
     color: '#FFFFFF',
@@ -1179,7 +1179,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#222222',
   },
   activeButton: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   buttonText: {
     color: '#D4D4D4',
@@ -1261,7 +1261,7 @@ const styles = StyleSheet.create({
   },
   retryButton: {
     marginTop: 8,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 20,

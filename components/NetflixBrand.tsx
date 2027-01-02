@@ -1,25 +1,21 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Circle, Rect } from 'react-native-svg';
 
 interface NetflixRibbonProps {
   width?: number;
   height?: number;
 }
 
-/** Crisp SVG Netflix folded-ribbon "N" monogram */
+/** Crisp SVG "imax" lowercase "i" monogram with #84CC16 olive dot & #F7F8F3 stem */
 export const NetflixRibbon = React.memo(function NetflixRibbon({
-  width = 22,
+  width = 16,
   height = 38,
 }: NetflixRibbonProps) {
   return (
-    <Svg width={width} height={height} viewBox="0 0 110 196" fill="none">
-      {/* Left vertical bar */}
-      <Path d="M0 0H36V196C24 193.5 12 192.5 0 193V0Z" fill="#B1060F" />
-      {/* Right vertical bar */}
-      <Path d="M74 0H110V193C98 192.5 86 193.5 74 196V0Z" fill="#B1060F" />
-      {/* Diagonal ribbon */}
-      <Path d="M0 0H36L110 193C97.5 192 85.5 193 74 196L0 0Z" fill="#E50914" />
+    <Svg width={width} height={height} viewBox="0 0 16 38" fill="none">
+      <Circle cx="8" cy="6.25" r="4.5" fill="#84CC16" />
+      <Rect x="4.1" y="15.2" width="7.8" height="20.8" rx="3.5" fill="#F7F8F3" />
     </Svg>
   );
 });
@@ -36,7 +32,7 @@ export const NetflixOriginalTag = React.memo(function NetflixOriginalTag({
   const isSmall = size === 'sm';
   return (
     <View style={styles.tagRow}>
-      <NetflixRibbon width={isSmall ? 10 : 12} height={isSmall ? 17 : 21} />
+      <NetflixRibbon width={isSmall ? 9 : 11} height={isSmall ? 18 : 22} />
       <Text style={[styles.tagLabel, isSmall && styles.tagLabelSmall]}>
         {mediaType === 'tv' ? 'S E R I E S' : 'F I L M'}
       </Text>
@@ -48,7 +44,7 @@ const styles = StyleSheet.create({
   tagRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   tagLabel: {
     color: '#D4D4D4',

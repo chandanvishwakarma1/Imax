@@ -196,7 +196,7 @@ export default function ProviderDetail() {
   if (isLoading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color="#E50914" />
+        <ActivityIndicator size="large" color="#84CC16" />
       </View>
     );
   }
@@ -270,7 +270,7 @@ export default function ProviderDetail() {
         ListFooterComponent={
           isFetchingNextPage ? (
             <View style={styles.footerLoader}>
-              <ActivityIndicator size="small" color="#E50914" />
+              <ActivityIndicator size="small" color="#84CC16" />
             </View>
           ) : undefined
         }
@@ -484,13 +484,13 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   errorText: {
-    color: '#E50914',
+    color: '#84CC16',
     fontSize: 15,
     textAlign: 'center',
     marginBottom: 14,
   },
   retryBtn: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingHorizontal: 22,
     paddingVertical: 10,
     borderRadius: 4,
@@ -523,7 +523,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   modalDone: {
-    color: '#E50914',
+    color: '#84CC16',
     fontSize: 15,
     fontWeight: '700',
   },
@@ -568,7 +568,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   resetBtnText: {
-    color: '#E50914',
+    color: '#84CC16',
     fontWeight: '700',
   },
 });

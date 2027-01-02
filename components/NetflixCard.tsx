@@ -305,8 +305,8 @@ const styles = StyleSheet.create({
     zIndex: 5,
   },
   myListQuickBtnActive: {
-    backgroundColor: '#E50914',
-    borderColor: '#E50914',
+    backgroundColor: '#65A30D',
+    borderColor: '#65A30D',
   },
   top10Container: {
     width: TOP10_ITEM_WIDTH,
@@ -389,7 +389,7 @@ const styles = StyleSheet.create({
   },
   cwProgressFill: {
     height: '100%',
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   cwActions: {
     height: 34,

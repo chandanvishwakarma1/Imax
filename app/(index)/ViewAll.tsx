@@ -195,7 +195,7 @@ export default function ViewAll() {
   if (isLoading) {
     return (
       <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#E50914" />
+        <ActivityIndicator size="large" color="#84CC16" />
       </View>
     );
   }
@@ -273,7 +273,7 @@ export default function ViewAll() {
           ListFooterComponent={
             isFetchingNextPage ? (
               <View style={{ paddingVertical: 18 }}>
-                <ActivityIndicator size="small" color="#E50914" />
+                <ActivityIndicator size="small" color="#84CC16" />
               </View>
             ) : undefined
           }
@@ -386,8 +386,8 @@ const styles = StyleSheet.create({
     zIndex: 5,
   },
   myListBtnActive: {
-    backgroundColor: '#E50914',
-    borderColor: '#E50914',
+    backgroundColor: '#65A30D',
+    borderColor: '#65A30D',
   },
   posterFallback: {
     justifyContent: 'center',
@@ -410,11 +410,11 @@ const styles = StyleSheet.create({
   },
   errorText: {
     fontSize: 16,
-    color: '#E50914',
+    color: '#84CC16',
     marginBottom: 16,
   },
   backButton: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingHorizontal: 24,
     paddingVertical: 10,
     borderRadius: 4,

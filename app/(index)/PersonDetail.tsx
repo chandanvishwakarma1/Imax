@@ -180,7 +180,7 @@ export default function PersonDetail() {
 
         <View style={styles.bodyPadding}>
           {personLoading && !person ? (
-            <ActivityIndicator size="small" color="#E50914" style={{ marginVertical: 12 }} />
+            <ActivityIndicator size="small" color="#84CC16" style={{ marginVertical: 12 }} />
           ) : person?.biography ? (
             <Pressable onPress={() => setBioExpanded((prev) => !prev)} style={styles.bioBlock}>
               <Text style={styles.sectionLabel}>Biography</Text>
@@ -263,7 +263,7 @@ export default function PersonDetail() {
         ListEmptyComponent={
           creditsLoading ? (
             <View style={styles.loaderBox}>
-              <ActivityIndicator size="large" color="#E50914" />
+              <ActivityIndicator size="large" color="#84CC16" />
             </View>
           ) : (
             <Text style={styles.emptyText}>No movies or TV shows found.</Text>
@@ -337,7 +337,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   department: {
-    color: '#E50914',
+    color: '#84CC16',
     fontSize: 13,
     fontWeight: '700',
     marginTop: 4,
