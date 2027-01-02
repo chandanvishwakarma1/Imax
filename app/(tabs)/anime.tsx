@@ -14,6 +14,7 @@ import {
 } from '@/constants/nsfwCatalog';
 import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { useLibrary } from '@/hooks/useLibrary';
+import { useTabScrollToTop } from '@/hooks/useTabScrollToTop';
 import {
   useAnchorRecommendations,
   useAnimeContentByGenre,
@@ -191,6 +192,7 @@ const LazyAnimeFilmsRow = React.memo(function LazyAnimeFilmsRow({
 export default function AnimeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const mainListRef = useTabScrollToTop<FlatList>('anime');
   const {
     tasteProfile,
     rotationSeed,
@@ -1162,6 +1164,7 @@ export default function AnimeScreen() {
       </View>
 
       <FlatList
+        ref={mainListRef}
         data={rows}
         keyExtractor={(item) => item.key}
         renderItem={renderItem}
@@ -1197,8 +1200,8 @@ export default function AnimeScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor="#E50914"
-            colors={['#E50914']}
+            tintColor="#84CC16"
+            colors={['#84CC16']}
             progressViewOffset={heroTopPadding}
           />
         }
@@ -1308,7 +1311,7 @@ const styles = StyleSheet.create({
     color: '#000000',
   },
   scrollContent: {
-    paddingBottom: 28,
+    paddingBottom: 98,
   },
   errorBox: {
     paddingHorizontal: 32,
@@ -1328,7 +1331,7 @@ const styles = StyleSheet.create({
     marginBottom: 18,
   },
   retryBtn: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingHorizontal: 22,
     paddingVertical: 10,
     borderRadius: 4,

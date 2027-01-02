@@ -17,6 +17,7 @@ import {
 } from '@/constants/nsfwCatalog';
 import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { ContinueWatchingEntry, useLibrary } from '@/hooks/useLibrary';
+import { useTabScrollToTop } from '@/hooks/useTabScrollToTop';
 import { isAnimeContentItem } from '@/utils/contentFilter';
 import {
   useAnchorRecommendations,
@@ -302,6 +303,7 @@ const LazyAnimeRow = React.memo(function LazyAnimeRow({
 export default function Index() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const mainListRef = useTabScrollToTop<FlatList>('index');
   const {
     continueWatching,
     tasteProfile,
@@ -1422,6 +1424,7 @@ export default function Index() {
       </View>
 
       <FlatList
+        ref={mainListRef}
         data={feedRows}
         keyExtractor={(item) => item.key}
         renderItem={renderSection}
@@ -1438,8 +1441,8 @@ export default function Index() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor="#E50914"
-            colors={['#E50914']}
+            tintColor="#84CC16"
+            colors={['#84CC16']}
             progressViewOffset={heroTopPadding}
           />
         }
@@ -1570,7 +1573,7 @@ const styles = StyleSheet.create({
     color: '#000000',
   },
   feedContent: {
-    paddingBottom: 28,
+    paddingBottom: 98,
   },
   cwSection: {
     marginBottom: 24,
@@ -1608,7 +1611,7 @@ const styles = StyleSheet.create({
     marginBottom: 18,
   },
   retryBtn: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingHorizontal: 22,
     paddingVertical: 10,
     borderRadius: 4,

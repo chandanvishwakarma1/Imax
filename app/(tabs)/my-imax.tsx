@@ -8,9 +8,12 @@ import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { useAppUpdates } from '@/hooks/useAppUpdates';
 import { useDownloadManager } from '@/hooks/useDownloadManager';
 import { ContinueWatchingEntry, useLibrary } from '@/hooks/useLibrary';
+import { useTabScrollToTop } from '@/hooks/useTabScrollToTop';
 import { isAnimeContentItem } from '@/utils/contentFilter';
 import { formatSpeed } from '@/utils/hlsDownloader';
 import { formatPublicFolderLabel, isPublicDirectoryAccessible } from '@/utils/publicStorage';
+import * as Application from 'expo-application';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { useRouter } from 'expo-router';
 import {
   Bookmark,
@@ -21,13 +24,19 @@ import {
   Search,
   Tv,
 } from 'lucide-react-native';
-import React, { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { ComponentRef, useCallback, useRef, useState } from 'react';
+import { ActivityIndicator, DeviceEventEmitter, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+const IS_EXPO_GO =
+  Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+  Constants.appOwnership === 'expo' ||
+  Application.applicationId === 'host.exp.exponent';
 
 export default function ImaxProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const scrollRef = useTabScrollToTop<ComponentRef<typeof ScrollView>>('my-imax');
   const {
     myList,
     continueWatching,
@@ -126,7 +135,7 @@ export default function ImaxProfileScreen() {
         </Pressable>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+      <ScrollView ref={scrollRef} showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
         {/* Profile Summary */}
         <Pressable onPress={handleProfileSecretTap} style={styles.profileBlock}>
           <View style={styles.avatarBox}>
@@ -236,6 +245,28 @@ export default function ImaxProfileScreen() {
           </View>
           <ChevronRight size={18} color="#8C8C8C" />
         </Pressable>
+
+        {/* Replay Splash Animation (Expo Go only, excluded from standalone/OTA builds) */}
+        {IS_EXPO_GO && (
+          <Pressable
+            onPress={() => DeviceEventEmitter.emit('imax:replaySplash')}
+            style={({ pressed }) => [
+              styles.downloadsLaunchCard,
+              pressed && { opacity: 0.84 },
+            ]}
+          >
+            <View style={styles.downloadsLaunchIcon}>
+              <Play size={16} color="#84CC16" />
+            </View>
+            <View style={styles.menuTextCol}>
+              <Text style={styles.menuTitle}>Replay Splash Animation</Text>
+              <Text style={styles.menuSubtitle} numberOfLines={1}>
+                Preview the imax startup animation anytime
+              </Text>
+            </View>
+            <ChevronRight size={18} color="#8C8C8C" />
+          </Pressable>
+        )}
 
         {continueWatching.length > 0 && (
           <View style={styles.cwSection}>
@@ -391,7 +422,7 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   scrollContent: {
-    paddingBottom: 32,
+    paddingBottom: 102,
   },
   profileBlock: {
     alignItems: 'center',
@@ -452,7 +483,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   downloadsLaunchIconActive: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   downloadsTitleRow: {
     flexDirection: 'row',
@@ -466,7 +497,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   downloadsCountPillActive: {
-    backgroundColor: 'rgba(229, 9, 20, 0.22)',
+    backgroundColor: 'rgba(101, 163, 13, 0.22)',
   },
   downloadsCountText: {
     color: '#D4D4D4',
@@ -480,7 +511,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     justifyContent: 'center',
     alignItems: 'center',
   },

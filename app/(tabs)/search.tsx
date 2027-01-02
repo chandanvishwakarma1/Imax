@@ -3,6 +3,7 @@ import { NetflixRibbon } from '@/components/NetflixBrand';
 import { NsfwFilterBadge } from '@/components/NsfwFilterBadge';
 import { useDeveloperAccess } from '@/hooks/useDeveloperAccess';
 import { useLibrary } from '@/hooks/useLibrary';
+import { useTabScrollToTop } from '@/hooks/useTabScrollToTop';
 import {
   useNsfwCatalog,
   usePopularAnime,
@@ -108,6 +109,8 @@ const PosterGridCard = React.memo(function PosterGridCard({
 export default function SearchScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const resultsListRef = useTabScrollToTop<FlatList>('search');
+  const browseListRef = useTabScrollToTop<FlatList>('search');
   const {
     recentSearches,
     addRecentSearch,
@@ -435,7 +438,7 @@ export default function SearchScreen() {
           <View style={{ flex: 1 }}>
             <View style={{ paddingHorizontal: 12 }}>{renderFilterPills()}</View>
             <View style={styles.centerState}>
-              <ActivityIndicator size="large" color="#E50914" />
+              <ActivityIndicator size="large" color="#84CC16" />
             </View>
           </View>
         ) : searchError ? (
@@ -466,6 +469,7 @@ export default function SearchScreen() {
           </View>
         ) : (
           <FlatList
+            ref={resultsListRef}
             data={results}
             numColumns={3}
             keyExtractor={(item) => `search-${searchScope}-${item.media_type}-${item.id}`}
@@ -496,7 +500,7 @@ export default function SearchScreen() {
             ListFooterComponent={
               isFetchingNextPage ? (
                 <View style={styles.footerLoader}>
-                  <ActivityIndicator size="small" color="#E50914" />
+                  <ActivityIndicator size="small" color="#84CC16" />
                 </View>
               ) : undefined
             }
@@ -504,6 +508,7 @@ export default function SearchScreen() {
         )
       ) : (
         <FlatList
+          ref={browseListRef}
           data={browseData.items}
           numColumns={3}
           keyExtractor={(item) => `browse-${browseFilter}-${item.media_type}-${item.id}`}
@@ -557,7 +562,7 @@ export default function SearchScreen() {
           ListEmptyComponent={
             browseData.isLoading ? (
               <View style={styles.centerMini}>
-                <ActivityIndicator size="large" color="#E50914" />
+                <ActivityIndicator size="large" color="#84CC16" />
               </View>
             ) : browseData.isError ? (
               <View style={styles.centerMini}>
@@ -675,7 +680,7 @@ const styles = StyleSheet.create({
   },
   gridList: {
     paddingHorizontal: GRID_PADDING,
-    paddingBottom: 28,
+    paddingBottom: 98,
   },
   gridColumnWrap: {
     gap: GRID_GAP,
@@ -712,8 +717,8 @@ const styles = StyleSheet.create({
     zIndex: 5,
   },
   myListBtnActive: {
-    backgroundColor: '#E50914',
-    borderColor: '#E50914',
+    backgroundColor: '#65A30D',
+    borderColor: '#65A30D',
   },
   cardBadge: {
     position: 'absolute',
@@ -755,13 +760,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   errorText: {
-    color: '#E50914',
+    color: '#84CC16',
     fontSize: 15,
     textAlign: 'center',
     marginBottom: 12,
   },
   retryBtn: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: 4,
