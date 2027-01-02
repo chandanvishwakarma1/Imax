@@ -1,7 +1,7 @@
 import { ContentItem, getImageUrl } from '@/api/getProviders';
 import { ContinueWatchingEntry } from '@/hooks/useLibrary';
 import { Image } from 'expo-image';
-import { Check, Info, Play, Plus, X } from 'lucide-react-native';
+import { Check, Info, Plus, X } from 'lucide-react-native';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Text as SvgText } from 'react-native-svg';
@@ -199,6 +199,8 @@ export const ContinueWatchingCard = React.memo(function ContinueWatchingCard({
       <Pressable
         onPress={() => onPlay(entry)}
         style={({ pressed }) => [styles.cwPosterBox, pressed && styles.pressed]}
+        accessibilityRole="button"
+        accessibilityLabel={`Continue watching ${title}`}
       >
         {posterUri ? (
           <Image
@@ -218,10 +220,6 @@ export const ContinueWatchingCard = React.memo(function ContinueWatchingCard({
           </View>
         )}
 
-        <View style={styles.cwPlayCircle}>
-          <Play size={22} color="#FFFFFF" fill="#FFFFFF" style={{ marginLeft: 2 }} />
-        </View>
-
         {item.media_type === 'tv' && season && episode ? (
           <View style={styles.cwEpisodeTag}>
             <Text style={styles.cwEpisodeText}>
@@ -235,16 +233,25 @@ export const ContinueWatchingCard = React.memo(function ContinueWatchingCard({
         </View>
       </Pressable>
 
-      <View style={styles.cwActions}>
-        <Pressable onPress={() => onInfo(item)} hitSlop={8} style={styles.cwActionBtn}>
-          <Info size={17} color="#D4D4D4" />
+      <View style={styles.cwActionPill}>
+        <Pressable
+          onPress={() => onInfo(item)}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 0 }}
+          style={({ pressed }) => [styles.cwActionBtn, pressed && { opacity: 0.65 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`Details for ${title}`}
+        >
+          <Info size={14} color="#F7F8F3" strokeWidth={2.2} />
         </Pressable>
+        <View style={styles.cwActionDivider} />
         <Pressable
           onPress={() => onRemove(item.id, item.media_type)}
-          hitSlop={8}
-          style={styles.cwActionBtn}
+          hitSlop={{ top: 8, bottom: 8, left: 0, right: 8 }}
+          style={({ pressed }) => [styles.cwActionBtn, pressed && { opacity: 0.65 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`Remove ${title} from Continue Watching`}
         >
-          <X size={17} color="#D4D4D4" />
+          <X size={14} color="#F7F8F3" strokeWidth={2.4} />
         </Pressable>
       </View>
     </View>
@@ -259,7 +266,7 @@ const styles = StyleSheet.create({
   posterCard: {
     width: POSTER_WIDTH,
     height: POSTER_HEIGHT,
-    borderRadius: 5,
+    borderRadius: 18,
     overflow: 'hidden',
     backgroundColor: '#1C1C1C',
     position: 'relative',
@@ -287,13 +294,13 @@ const styles = StyleSheet.create({
   },
   cornerBadge: {
     position: 'absolute',
-    top: 5,
-    left: 5,
+    top: 8,
+    left: 8,
   },
   myListQuickBtn: {
     position: 'absolute',
-    bottom: 5,
-    right: 5,
+    bottom: 8,
+    right: 8,
     width: 24,
     height: 24,
     borderRadius: 12,
@@ -325,7 +332,7 @@ const styles = StyleSheet.create({
   top10PosterWrap: {
     width: TOP10_POSTER_WIDTH,
     height: TOP10_POSTER_HEIGHT,
-    borderRadius: 5,
+    borderRadius: 18,
     overflow: 'hidden',
     backgroundColor: '#1C1C1C',
     zIndex: 2,
@@ -338,44 +345,59 @@ const styles = StyleSheet.create({
   },
   cwCard: {
     width: CW_WIDTH,
-    borderRadius: 6,
+    height: CW_POSTER_HEIGHT,
+    borderRadius: 18,
     overflow: 'hidden',
     backgroundColor: '#181818',
+    position: 'relative',
   },
   cwPosterBox: {
-    width: CW_WIDTH,
-    height: CW_POSTER_HEIGHT,
+    width: '100%',
+    height: '100%',
     position: 'relative',
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   cwPoster: {
     width: '100%',
     height: '100%',
     backgroundColor: '#1C1C1C',
   },
-  cwPlayCircle: {
+  cwActionPill: {
     position: 'absolute',
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: 'rgba(0,0,0,0.68)',
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-    justifyContent: 'center',
+    top: 8,
+    right: 8,
+    flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: 'rgba(9, 10, 7, 0.80)',
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(247, 248, 243, 0.16)',
+    overflow: 'hidden',
+    zIndex: 6,
+  },
+  cwActionDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 14,
+    backgroundColor: 'rgba(247, 248, 243, 0.22)',
+  },
+  cwActionBtn: {
+    minWidth: 32,
+    minHeight: 28,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cwEpisodeTag: {
     position: 'absolute',
-    bottom: 8,
-    left: 6,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-    borderRadius: 3,
+    bottom: 10,
+    left: 8,
+    backgroundColor: 'rgba(9, 10, 7, 0.82)',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 7,
   },
   cwEpisodeText: {
-    color: '#FFFFFF',
+    color: '#F7F8F3',
     fontSize: 10,
     fontWeight: '700',
   },
@@ -384,22 +406,11 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    height: 3,
-    backgroundColor: 'rgba(255,255,255,0.28)',
+    height: 3.5,
+    backgroundColor: 'rgba(247, 248, 243, 0.24)',
   },
   cwProgressFill: {
     height: '100%',
-    backgroundColor: '#65A30D',
-  },
-  cwActions: {
-    height: 34,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    backgroundColor: '#191919',
-  },
-  cwActionBtn: {
-    padding: 4,
+    backgroundColor: '#84CC16',
   },
 });

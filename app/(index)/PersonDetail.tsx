@@ -440,7 +440,7 @@ const styles = StyleSheet.create({
   posterBox: {
     width: CARD_WIDTH,
     height: CARD_HEIGHT,
-    borderRadius: 4,
+    borderRadius: 18,
     overflow: 'hidden',
     backgroundColor: '#1C1C1C',
   },

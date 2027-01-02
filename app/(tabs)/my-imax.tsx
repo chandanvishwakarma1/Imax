@@ -1,6 +1,9 @@
 import { ContentItem } from '@/api/getProviders';
+import { CuteAvatar } from '@/components/CuteAvatar';
 import { DeveloperUnlockModal } from '@/components/DeveloperUnlockModal';
+import EditProfileModal from '@/components/EditProfileModal';
 import { HorizontalSection } from '@/components/HorizontalSection';
+import OnboardingModal from '@/components/OnboardingModal';
 import { NetflixRibbon } from '@/components/NetflixBrand';
 import { ContinueWatchingCard, POSTER_GAP } from '@/components/NetflixCard';
 import AnimeVideoPlayerModal from '@/components/AnimeVideoPlayerModal';
@@ -18,13 +21,18 @@ import { useRouter } from 'expo-router';
 import {
   Bookmark,
   ChevronRight,
+  Clock,
   Download,
+  Film,
+  Heart,
+  Pencil,
   Play,
   RefreshCw,
   Search,
+  Sparkles,
   Tv,
 } from 'lucide-react-native';
-import React, { ComponentRef, useCallback, useRef, useState } from 'react';
+import React, { ComponentRef, useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, DeviceEventEmitter, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -42,6 +50,12 @@ export default function ImaxProfileScreen() {
     continueWatching,
     likedItems,
     downloads,
+    viewedItems,
+    sessionCount,
+    userName,
+    userGender,
+    userAvatarUrl,
+    saveUserProfile,
     publicStorageRootUri,
     publicStorageLabel,
     recordWatch,
@@ -50,6 +64,8 @@ export default function ImaxProfileScreen() {
   const { activeJobs, activeJobCount, totalDownloadSpeedBps } = useDownloadManager();
   const appUpdates = useAppUpdates();
   const [devModalVisible, setDevModalVisible] = useState(false);
+  const [editNameVisible, setEditNameVisible] = useState(false);
+  const [replayOnboardingVisible, setReplayOnboardingVisible] = useState(false);
   const devTapCountRef = useRef(0);
   const devTapResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -112,7 +128,37 @@ export default function ImaxProfileScreen() {
     continueWatching.length > 0 ||
     likedItems.length > 0 ||
     downloads.length > 0 ||
+    viewedItems.length > 0 ||
     activeJobs.length > 0;
+
+  const recentHistoryItems = useMemo(
+    () =>
+      [...viewedItems]
+        .sort((a, b) => b.lastViewedAt - a.lastViewedAt)
+        .slice(0, 20)
+        .map((v) => v.item),
+    [viewedItems]
+  );
+
+  const watchTimeLabel = useMemo(() => {
+    const totalSec = continueWatching.reduce(
+      (acc, entry) => acc + Math.max(0, entry.positionSec ?? 0),
+      0
+    );
+    const totalMin = Math.round(totalSec / 60);
+    if (totalMin < 60) return `${totalMin}m`;
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  }, [continueWatching]);
+
+  const totalPlays = useMemo(
+    () => viewedItems.reduce((acc, entry) => acc + Math.max(1, entry.viewCount || 1), 0),
+    [viewedItems]
+  );
+
+  const trimmedName = userName.trim();
+  const displayName = trimmedName ? trimmedName.split(/\s+/)[0] : 'IMAX Member';
 
   return (
     <View style={[styles.container, { paddingTop: insets.top + 8 }]}>
@@ -137,135 +183,274 @@ export default function ImaxProfileScreen() {
 
       <ScrollView ref={scrollRef} showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
         {/* Profile Summary */}
-        <Pressable onPress={handleProfileSecretTap} style={styles.profileBlock}>
-          <View style={styles.avatarBox}>
-            <NetflixRibbon width={24} height={40} />
-          </View>
-          <Text style={styles.profileName}>IMAX Member</Text>
-          <Text style={styles.profileMeta}>
-            {myList.length} in My List  •  {downloads.length} Downloads  •  {likedItems.length} Liked
-          </Text>
-        </Pressable>
-
-        {/* Streaming Providers Shortcut */}
-        <Pressable
-          onPress={() => router.push('/AllProviders')}
-          style={({ pressed }) => [styles.menuCard, pressed && { opacity: 0.8 }]}
-        >
-          <View style={styles.menuIconCircle}>
-            <Tv size={18} color="#FFFFFF" />
-          </View>
-          <View style={styles.menuTextCol}>
-            <Text style={styles.menuTitle}>Browse Streaming Providers</Text>
-            <Text style={styles.menuSubtitle}>Explore catalogs by Netflix, Prime, Apple TV & more</Text>
-          </View>
-          <ChevronRight size={18} color="#8C8C8C" />
-        </Pressable>
-
-        {/* Downloads Entry Card (matches Netflix IMAX menu rows) */}
-        <Pressable
-          onPress={() => router.push('/Downloads')}
-          style={({ pressed }) => [
-            styles.menuCard,
-            pressed && { opacity: 0.84 },
-          ]}
-        >
-          <View
-            style={[
-              styles.downloadsLaunchIcon,
-              activeJobCount > 0 && styles.downloadsLaunchIconActive,
-            ]}
-          >
-            <Download size={18} color="#FFFFFF" />
-          </View>
-          <View style={styles.menuTextCol}>
-            <View style={styles.downloadsTitleRow}>
-              <Text style={styles.menuTitle}>Downloads</Text>
-              {activeJobCount + downloads.length > 0 && (
-                <View
-                  style={[
-                    styles.downloadsCountPill,
-                    activeJobCount > 0 && styles.downloadsCountPillActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.downloadsCountText,
-                      activeJobCount > 0 && styles.downloadsCountTextActive,
-                    ]}
-                  >
-                    {activeJobCount > 0 ? `${activeJobCount} Active` : `${downloads.length} Saved`}
-                  </Text>
-                </View>
-              )}
+        <View style={styles.profileBlock}>
+          <Pressable onPress={handleProfileSecretTap} style={styles.avatarWrap}>
+            <View style={styles.avatarHalo}>
+              <View style={styles.avatarRing}>
+                <CuteAvatar size={84} avatarUrl={userAvatarUrl} showBorder={false} />
+              </View>
             </View>
-            <Text style={styles.menuSubtitle} numberOfLines={1}>
-              {totalDownloadSpeedBps > 0
-                ? `Downloading • ${formatSpeed(totalDownloadSpeedBps)}`
-                : `Offline shows, web grabber & ${storageDisplayLabel}`}
-            </Text>
-          </View>
-          <ChevronRight size={18} color="#8C8C8C" />
-        </Pressable>
-
-        {/* OTA & APK App Updates Row */}
-        <Pressable
-          onPress={() => void appUpdates.checkForUpdatesManual()}
-          style={({ pressed }) => [
-            styles.downloadsLaunchCard,
-            pressed && { opacity: 0.84 },
-          ]}
-        >
-          <View
-            style={[
-              styles.downloadsLaunchIcon,
-              appUpdates.isUpdateReady && styles.downloadsLaunchIconActive,
-            ]}
-          >
-            {appUpdates.isBusy ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <RefreshCw size={17} color="#FFFFFF" />
-            )}
-          </View>
-          <View style={styles.menuTextCol}>
-            <View style={styles.downloadsTitleRow}>
-              <Text style={styles.menuTitle}>App Updates</Text>
-              {appUpdates.isUpdateReady && (
-                <View style={[styles.downloadsCountPill, styles.downloadsCountPillActive]}>
-                  <Text style={[styles.downloadsCountText, styles.downloadsCountTextActive]}>
-                    Ready
-                  </Text>
-                </View>
-              )}
-            </View>
-            <Text style={styles.menuSubtitle} numberOfLines={1}>
-              {appUpdates.statusLabel}
-            </Text>
-          </View>
-          <ChevronRight size={18} color="#8C8C8C" />
-        </Pressable>
-
-        {/* Replay Splash Animation (Expo Go only, excluded from standalone/OTA builds) */}
-        {IS_EXPO_GO && (
+          </Pressable>
           <Pressable
-            onPress={() => DeviceEventEmitter.emit('imax:replaySplash')}
-            style={({ pressed }) => [
-              styles.downloadsLaunchCard,
-              pressed && { opacity: 0.84 },
-            ]}
+            onPress={() => setEditNameVisible(true)}
+            style={({ pressed }) => [styles.nameRow, pressed && { opacity: 0.72 }]}
           >
-            <View style={styles.downloadsLaunchIcon}>
-              <Play size={16} color="#84CC16" />
+            <Text style={styles.profileName}>{displayName}</Text>
+            <View style={styles.editNamePill}>
+              <Pencil size={11} color="#84CC16" />
+            </View>
+          </Pressable>
+          <Text style={styles.profileMeta}>
+            {totalPlays} {totalPlays === 1 ? 'Play' : 'Plays'}  •  {watchTimeLabel} Watched  •  {sessionCount} {sessionCount === 1 ? 'Session' : 'Sessions'}
+          </Text>
+        </View>
+
+        {/* User & App Statistics */}
+        <View style={styles.statsCard}>
+          <View style={styles.statsHeaderRow}>
+            <Text style={styles.statsCardTitle}>Your Activity</Text>
+            <Text style={styles.statsCardSub}>On this device</Text>
+          </View>
+          <View style={styles.statsGrid}>
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/ViewAll',
+                  params: { section: 'watch-history', title: 'Watch History' },
+                })
+              }
+              style={({ pressed }) => [styles.statTile, pressed && styles.tilePressed]}
+            >
+              <View style={styles.statIconWrap}>
+                <Film size={14} color="#84CC16" />
+              </View>
+              <Text style={styles.statValue}>{viewedItems.length}</Text>
+              <Text style={styles.statLabel}>Watched</Text>
+            </Pressable>
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/ActivityDetail',
+                  params: { metric: 'watch-time' },
+                })
+              }
+              style={({ pressed }) => [styles.statTile, pressed && styles.tilePressed]}
+            >
+              <View style={styles.statIconWrap}>
+                <Clock size={14} color="#84CC16" />
+              </View>
+              <Text style={styles.statValue}>{watchTimeLabel}</Text>
+              <Text style={styles.statLabel}>Watch Time</Text>
+            </Pressable>
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/ViewAll',
+                  params: { section: 'my-list', title: 'My List' },
+                })
+              }
+              style={({ pressed }) => [styles.statTile, pressed && styles.tilePressed]}
+            >
+              <View style={styles.statIconWrap}>
+                <Bookmark size={14} color="#84CC16" />
+              </View>
+              <Text style={styles.statValue}>{myList.length}</Text>
+              <Text style={styles.statLabel}>My List</Text>
+            </Pressable>
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/ViewAll',
+                  params: { section: 'liked-list', title: "Titles You've Liked" },
+                })
+              }
+              style={({ pressed }) => [styles.statTile, pressed && styles.tilePressed]}
+            >
+              <View style={styles.statIconWrap}>
+                <Heart size={14} color="#84CC16" />
+              </View>
+              <Text style={styles.statValue}>{likedItems.length}</Text>
+              <Text style={styles.statLabel}>Liked</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => router.push('/Downloads')}
+              style={({ pressed }) => [styles.statTile, pressed && styles.tilePressed]}
+            >
+              <View style={styles.statIconWrap}>
+                <Download size={14} color="#84CC16" />
+              </View>
+              <Text style={styles.statValue}>{downloads.length}</Text>
+              <Text style={styles.statLabel}>Downloads</Text>
+            </Pressable>
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/ActivityDetail',
+                  params: { metric: 'sessions' },
+                })
+              }
+              style={({ pressed }) => [styles.statTile, pressed && styles.tilePressed]}
+            >
+              <View style={styles.statIconWrap}>
+                <Sparkles size={14} color="#84CC16" />
+              </View>
+              <Text style={styles.statValue}>{sessionCount}</Text>
+              <Text style={styles.statLabel}>Sessions</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Apple-style Grouped Menu Card */}
+        <View style={styles.menuGroup}>
+          <Pressable
+            onPress={() => router.push('/AllProviders')}
+            style={({ pressed }) => [styles.menuRow, pressed && styles.menuRowPressed]}
+          >
+            <View style={styles.menuIconSquareAccent}>
+              <Tv size={17} color="#090A07" />
             </View>
             <View style={styles.menuTextCol}>
-              <Text style={styles.menuTitle}>Replay Splash Animation</Text>
+              <Text style={styles.menuTitle}>Streaming Providers</Text>
               <Text style={styles.menuSubtitle} numberOfLines={1}>
-                Preview the imax startup animation anytime
+                Netflix, Prime, Apple TV & more
               </Text>
             </View>
-            <ChevronRight size={18} color="#8C8C8C" />
+            <ChevronRight size={17} color="#636A5D" />
           </Pressable>
+
+          <View style={styles.menuDivider} />
+
+          <Pressable
+            onPress={() => router.push('/Downloads')}
+            style={({ pressed }) => [styles.menuRow, pressed && styles.menuRowPressed]}
+          >
+            <View
+              style={[
+                styles.menuIconSquare,
+                activeJobCount > 0 && styles.menuIconSquareAccent,
+              ]}
+            >
+              <Download
+                size={17}
+                color={activeJobCount > 0 ? '#090A07' : '#84CC16'}
+              />
+            </View>
+            <View style={styles.menuTextCol}>
+              <View style={styles.downloadsTitleRow}>
+                <Text style={styles.menuTitle}>Downloads</Text>
+                {activeJobCount + downloads.length > 0 && (
+                  <View
+                    style={[
+                      styles.downloadsCountPill,
+                      activeJobCount > 0 && styles.downloadsCountPillActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.downloadsCountText,
+                        activeJobCount > 0 && styles.downloadsCountTextActive,
+                      ]}
+                    >
+                      {activeJobCount > 0
+                        ? `${activeJobCount} Active`
+                        : `${downloads.length} Saved`}
+                    </Text>
+                  </View>
+                )}
+              </View>
+              <Text style={styles.menuSubtitle} numberOfLines={1}>
+                {totalDownloadSpeedBps > 0
+                  ? `Downloading • ${formatSpeed(totalDownloadSpeedBps)}`
+                  : `Offline shows & ${storageDisplayLabel}`}
+              </Text>
+            </View>
+            <ChevronRight size={17} color="#636A5D" />
+          </Pressable>
+
+          <View style={styles.menuDivider} />
+
+          <Pressable
+            onPress={() => void appUpdates.checkForUpdatesManual()}
+            style={({ pressed }) => [styles.menuRow, pressed && styles.menuRowPressed]}
+          >
+            <View
+              style={[
+                styles.menuIconSquare,
+                appUpdates.isUpdateReady && styles.menuIconSquareAccent,
+              ]}
+            >
+              {appUpdates.isBusy ? (
+                <ActivityIndicator size="small" color="#84CC16" />
+              ) : (
+                <RefreshCw
+                  size={16}
+                  color={appUpdates.isUpdateReady ? '#090A07' : '#84CC16'}
+                />
+              )}
+            </View>
+            <View style={styles.menuTextCol}>
+              <View style={styles.downloadsTitleRow}>
+                <Text style={styles.menuTitle}>App Updates</Text>
+                {appUpdates.isUpdateReady && (
+                  <View
+                    style={[styles.downloadsCountPill, styles.downloadsCountPillActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.downloadsCountText,
+                        styles.downloadsCountTextActive,
+                      ]}
+                    >
+                      Ready
+                    </Text>
+                  </View>
+                )}
+              </View>
+              <Text style={styles.menuSubtitle} numberOfLines={1}>
+                {appUpdates.statusLabel}
+              </Text>
+            </View>
+            <ChevronRight size={17} color="#636A5D" />
+          </Pressable>
+        </View>
+
+        {/* Replay Splash & Onboarding (Expo Go only, excluded from standalone/OTA builds) */}
+        {IS_EXPO_GO && (
+          <View style={styles.menuGroup}>
+            <Pressable
+              onPress={() => DeviceEventEmitter.emit('imax:replaySplash')}
+              style={({ pressed }) => [styles.menuRow, pressed && styles.menuRowPressed]}
+            >
+              <View style={styles.menuIconSquare}>
+                <Play size={15} color="#84CC16" />
+              </View>
+              <View style={styles.menuTextCol}>
+                <Text style={styles.menuTitle}>Replay Splash Animation</Text>
+                <Text style={styles.menuSubtitle} numberOfLines={1}>
+                  Preview startup animation
+                </Text>
+              </View>
+              <ChevronRight size={17} color="#636A5D" />
+            </Pressable>
+
+            <View style={styles.menuDivider} />
+
+            <Pressable
+              onPress={() => setReplayOnboardingVisible(true)}
+              style={({ pressed }) => [styles.menuRow, pressed && styles.menuRowPressed]}
+            >
+              <View style={styles.menuIconSquare}>
+                <Sparkles size={15} color="#84CC16" />
+              </View>
+              <View style={styles.menuTextCol}>
+                <Text style={styles.menuTitle}>Replay Onboarding</Text>
+                <Text style={styles.menuSubtitle} numberOfLines={1}>
+                  Preview onboarding slides & avatar picker
+                </Text>
+              </View>
+              <ChevronRight size={17} color="#636A5D" />
+            </Pressable>
+          </View>
         )}
 
         {continueWatching.length > 0 && (
@@ -299,6 +484,22 @@ export default function ImaxProfileScreen() {
               ItemSeparatorComponent={CwSeparator}
             />
           </View>
+        )}
+
+        {recentHistoryItems.length > 0 && (
+          <HorizontalSection
+            title="Watch History"
+            data={recentHistoryItems}
+            isLoading={false}
+            isError={false}
+            onViewAll={() =>
+              router.push({
+                pathname: '/ViewAll',
+                params: { section: 'watch-history', title: 'Watch History' },
+              })
+            }
+            onContentPress={handleContentPress}
+          />
         )}
 
         {myList.length > 0 && (
@@ -390,6 +591,33 @@ export default function ImaxProfileScreen() {
         visible={devModalVisible}
         onClose={() => setDevModalVisible(false)}
       />
+      {editNameVisible && (
+        <EditProfileModal
+          visible
+          initialName={userName}
+          initialGender={userGender}
+          initialAvatarUrl={userAvatarUrl}
+          onSave={(profile) => {
+            saveUserProfile(profile);
+            setEditNameVisible(false);
+          }}
+          onClose={() => setEditNameVisible(false)}
+        />
+      )}
+      {replayOnboardingVisible && (
+        <OnboardingModal
+          visible
+          initialStep={0}
+          initialName={userName}
+          initialGender={userGender}
+          initialAvatarUrl={userAvatarUrl}
+          onComplete={(profile) => {
+            saveUserProfile(profile);
+            setReplayOnboardingVisible(false);
+          }}
+          onClose={() => setReplayOnboardingVisible(false)}
+        />
+      )}
     </View>
   );
 }
@@ -399,91 +627,193 @@ const CwSeparator = () => <View style={{ width: POSTER_GAP }} />;
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: '#090A07',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingBottom: 14,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   headerTitle: {
-    fontSize: 21,
-    fontWeight: '700',
-    color: '#FFFFFF',
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+    color: '#F7F8F3',
   },
   searchBtn: {
-    padding: 4,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#13160E',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(247, 248, 243, 0.09)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   scrollContent: {
-    paddingBottom: 102,
+    paddingBottom: 108,
   },
   profileBlock: {
     alignItems: 'center',
-    paddingVertical: 14,
-    marginBottom: 8,
+    paddingTop: 8,
+    paddingBottom: 16,
   },
-  avatarBox: {
-    width: 68,
-    height: 68,
-    borderRadius: 8,
-    backgroundColor: '#181818',
-    borderWidth: 1,
-    borderColor: '#2E2E2E',
-    justifyContent: 'center',
-    alignItems: 'center',
+  avatarWrap: {
     marginBottom: 10,
   },
+  avatarHalo: {
+    padding: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(101, 163, 13, 0.14)',
+  },
+  avatarRing: {
+    padding: 2.5,
+    borderRadius: 999,
+    borderWidth: 2,
+    borderColor: '#84CC16',
+  },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  editNamePill: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: 'rgba(101, 163, 13, 0.16)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(132, 204, 22, 0.42)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   profileName: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '700',
+    color: '#F7F8F3',
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: -0.4,
   },
   profileMeta: {
-    color: '#A3A3A3',
+    color: '#8E9688',
     fontSize: 12.5,
+    fontWeight: '500',
     marginTop: 4,
   },
-  menuCard: {
+  statsCard: {
+    backgroundColor: '#11140C',
+    marginHorizontal: 16,
+    marginTop: 2,
+    marginBottom: 14,
+    padding: 14,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(247, 248, 243, 0.08)',
+  },
+  statsHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#141414',
-    marginHorizontal: 14,
+    justifyContent: 'space-between',
     marginBottom: 12,
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#242424',
-    gap: 12,
+    paddingHorizontal: 2,
   },
-  downloadsLaunchCard: {
+  statsCardTitle: {
+    color: '#F7F8F3',
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  statsCardSub: {
+    color: '#8E9688',
+    fontSize: 11.5,
+    fontWeight: '500',
+  },
+  statsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  statTile: {
+    width: '31.5%',
+    flexGrow: 1,
+    backgroundColor: '#171B10',
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(247, 248, 243, 0.06)',
+    paddingVertical: 11,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    gap: 3,
+  },
+  tilePressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.97 }],
+  },
+  statIconWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    backgroundColor: 'rgba(132, 204, 22, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  statValue: {
+    color: '#F7F8F3',
+    fontSize: 17,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  statLabel: {
+    color: '#8E9688',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  menuGroup: {
+    backgroundColor: '#11140C',
+    marginHorizontal: 16,
+    marginBottom: 18,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(247, 248, 243, 0.08)',
+    overflow: 'hidden',
+  },
+  menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#141414',
-    marginHorizontal: 14,
-    marginBottom: 22,
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#242424',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     gap: 12,
   },
-  downloadsLaunchIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#262626',
+  menuRowPressed: {
+    backgroundColor: 'rgba(247, 248, 243, 0.04)',
+  },
+  menuDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(247, 248, 243, 0.07)',
+    marginLeft: 62,
+  },
+  menuIconSquare: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: 'rgba(132, 204, 22, 0.14)',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  downloadsLaunchIconActive: {
-    backgroundColor: '#65A30D',
+  menuIconSquareAccent: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#84CC16',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   downloadsTitleRow: {
     flexDirection: 'row',
@@ -491,40 +821,33 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   downloadsCountPill: {
-    backgroundColor: '#242424',
+    backgroundColor: 'rgba(247, 248, 243, 0.08)',
     borderRadius: 10,
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
   downloadsCountPillActive: {
-    backgroundColor: 'rgba(101, 163, 13, 0.22)',
+    backgroundColor: 'rgba(132, 204, 22, 0.22)',
   },
   downloadsCountText: {
-    color: '#D4D4D4',
+    color: '#D4D9CE',
     fontSize: 10.5,
     fontWeight: '700',
   },
   downloadsCountTextActive: {
-    color: '#FFFFFF',
-  },
-  menuIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#65A30D',
-    justifyContent: 'center',
-    alignItems: 'center',
+    color: '#84CC16',
   },
   menuTextCol: {
     flex: 1,
   },
   menuTitle: {
-    color: '#FFFFFF',
+    color: '#F7F8F3',
     fontSize: 14.5,
-    fontWeight: '700',
+    fontWeight: '600',
+    letterSpacing: -0.1,
   },
   menuSubtitle: {
-    color: '#8C8C8C',
+    color: '#8E9688',
     fontSize: 12,
     marginTop: 2,
   },
@@ -535,16 +858,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     marginBottom: 10,
   },
   sectionTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#FFFFFF',
+    letterSpacing: -0.2,
+    color: '#F7F8F3',
   },
   cwList: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
   },
   emptyBox: {
     marginTop: 10,
@@ -555,35 +879,37 @@ const styles = StyleSheet.create({
     width: 60,
     height: 60,
     borderRadius: 30,
-    backgroundColor: '#191919',
+    backgroundColor: '#13160E',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(247, 248, 243, 0.08)',
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 14,
   },
   emptyTitle: {
-    color: '#FFFFFF',
+    color: '#F7F8F3',
     fontSize: 18,
     fontWeight: '700',
     marginBottom: 6,
   },
   emptySubtitle: {
-    color: '#9CA3AF',
-    fontSize: 14,
+    color: '#8E9688',
+    fontSize: 13.5,
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 19,
     marginBottom: 20,
   },
   browseBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 20,
-    paddingVertical: 11,
-    borderRadius: 4,
+    backgroundColor: '#F7F8F3',
+    paddingHorizontal: 22,
+    paddingVertical: 12,
+    borderRadius: 24,
     gap: 8,
   },
   browseBtnText: {
-    color: '#000000',
+    color: '#090A07',
     fontSize: 14,
     fontWeight: '700',
   },

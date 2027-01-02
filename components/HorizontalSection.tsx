@@ -161,7 +161,7 @@ const styles = StyleSheet.create({
   skeletonCard: {
     width: POSTER_WIDTH,
     height: POSTER_HEIGHT,
-    borderRadius: 5,
+    borderRadius: 18,
     backgroundColor: '#191919',
   },
 });

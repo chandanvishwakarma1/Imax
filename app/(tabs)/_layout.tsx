@@ -1,5 +1,6 @@
-import { NetflixRibbon } from '@/components/NetflixBrand';
+import { CuteAvatar } from '@/components/CuteAvatar';
 import { useDownloadManager } from '@/hooks/useDownloadManager';
+import { useLibrary } from '@/hooks/useLibrary';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Tabs } from 'expo-router';
@@ -9,7 +10,6 @@ import { useEffect, useState } from 'react';
 import { DeviceEventEmitter, LayoutChangeEvent, Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
   interpolate,
-  interpolateColor,
   SharedValue,
   useAnimatedStyle,
   useSharedValue,
@@ -81,45 +81,26 @@ function AnimatedTabItem({
     };
   });
 
-  const labelStyle = useAnimatedStyle(() => {
-    const p = interpolate(
-      Math.abs(activeIndexSV.value - index),
-      [0, 1],
-      [1, 0],
-      'clamp'
-    );
-    return {
-      color: interpolateColor(p, [0, 1], ['#9CA396', '#84CC16']),
-    };
-  });
-
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={isFocused ? { selected: true } : {}}
-      accessibilityLabel={accessibilityLabel}
+      accessibilityLabel={accessibilityLabel ?? label}
       onPress={onPress}
       onLongPress={onLongPress}
       style={({ pressed }) => [
         styles.tabBtn,
-        pressed && { opacity: 0.78, transform: [{ scale: 0.96 }] },
+        pressed && { opacity: 0.78, transform: [{ scale: 0.94 }] },
       ]}
     >
       <Animated.View style={[styles.iconSlot, iconScaleStyle]}>
         <Animated.View style={[styles.iconLayer, inactiveLayerStyle]}>
-          {renderIcon?.({ focused: false, color: '#9CA396', size: 20 })}
+          {renderIcon?.({ focused: false, color: '#9CA396', size: 22 })}
         </Animated.View>
         <Animated.View style={[styles.iconLayer, activeLayerStyle]}>
-          {renderIcon?.({ focused: true, color: '#84CC16', size: 20 })}
+          {renderIcon?.({ focused: true, color: '#84CC16', size: 22 })}
         </Animated.View>
       </Animated.View>
-      <Animated.Text
-        numberOfLines={1}
-        allowFontScaling={false}
-        style={[styles.tabLabel, labelStyle]}
-      >
-        {label}
-      </Animated.Text>
     </Pressable>
   );
 }
@@ -131,14 +112,13 @@ function FloatingAppleTabBar({
   navigateToTab,
   insets,
 }: ExpoTabBarProps) {
-  const [barWidth, setBarWidth] = useState(0);
+  const [tabsWidth, setTabsWidth] = useState(0);
   const activeIndexSV = useSharedValue(state.index);
   const pillScaleSV = useSharedValue(1);
   const slotWidthSV = useSharedValue(0);
 
   const routeCount = state.routes.length || 5;
-  const slotWidth =
-    barWidth > CAPSULE_PAD * 2 ? (barWidth - CAPSULE_PAD * 2) / routeCount : 0;
+  const slotWidth = tabsWidth > 0 ? tabsWidth / routeCount : 0;
 
   useEffect(() => {
     slotWidthSV.value = slotWidth;
@@ -169,8 +149,8 @@ function FloatingAppleTabBar({
     };
   });
 
-  const handleLayout = (e: LayoutChangeEvent) => {
-    setBarWidth(e.nativeEvent.layout.width);
+  const handleTabsLayout = (e: LayoutChangeEvent) => {
+    setTabsWidth(e.nativeEvent.layout.width);
   };
 
   const bottomOffset = Math.max(insets.bottom, 10) + 4;
@@ -188,7 +168,6 @@ function FloatingAppleTabBar({
       />
 
       <View
-        onLayout={handleLayout}
         style={[styles.capsuleOuter, { marginBottom: bottomOffset }]}
       >
         <LinearGradient
@@ -203,12 +182,11 @@ function FloatingAppleTabBar({
           style={StyleSheet.absoluteFill}
         />
 
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.activePill, indicatorStyle]}
-        />
-
-        <View style={styles.tabsRow}>
+        <View onLayout={handleTabsLayout} style={styles.tabsRow}>
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.activePill, indicatorStyle]}
+          />
           {state.routes.map((route, index) => {
             const { options } = descriptors[route.key];
             const label =
@@ -265,6 +243,7 @@ function FloatingAppleTabBar({
 
 export default function TabLayout() {
   const { activeJobCount } = useDownloadManager();
+  const { userAvatarUrl } = useLibrary();
 
   return (
     <Tabs
@@ -278,7 +257,7 @@ export default function TabLayout() {
         options={{
           title: 'Home',
           tabBarIcon: ({ color, focused }) => (
-            <Home size={20} color={color} strokeWidth={focused ? 2.25 : 1.75} />
+            <Home size={22} color={color} strokeWidth={focused ? 2.3 : 1.75} />
           ),
         }}
       />
@@ -287,7 +266,7 @@ export default function TabLayout() {
         options={{
           title: 'K-Drama',
           tabBarIcon: ({ color, focused }) => (
-            <Heart size={20} color={color} strokeWidth={focused ? 2.25 : 1.75} />
+            <Heart size={22} color={color} strokeWidth={focused ? 2.3 : 1.75} />
           ),
         }}
       />
@@ -296,7 +275,7 @@ export default function TabLayout() {
         options={{
           title: 'Anime',
           tabBarIcon: ({ color, focused }) => (
-            <Cat size={20} color={color} strokeWidth={focused ? 2.25 : 1.75} />
+            <Cat size={22} color={color} strokeWidth={focused ? 2.3 : 1.75} />
           ),
         }}
       />
@@ -305,7 +284,7 @@ export default function TabLayout() {
         options={{
           title: 'Search',
           tabBarIcon: ({ color, focused }) => (
-            <Search size={20} color={color} strokeWidth={focused ? 2.25 : 1.75} />
+            <Search size={22} color={color} strokeWidth={focused ? 2.3 : 1.75} />
           ),
         }}
       />
@@ -320,7 +299,11 @@ export default function TabLayout() {
                 focused && styles.imaxIconWrapFocused,
               ]}
             >
-              <NetflixRibbon width={11} height={20} />
+              <CuteAvatar
+                size={24}
+                avatarUrl={userAvatarUrl}
+                showBorder={false}
+              />
               {activeJobCount > 0 && (
                 <View style={styles.activeBadge}>
                   <TextBadge count={activeJobCount} />
@@ -358,11 +341,11 @@ const styles = StyleSheet.create({
     bottom: 0,
   },
   capsuleOuter: {
-    marginHorizontal: 12,
-    width: '94%',
-    maxWidth: 440,
-    height: 62,
-    borderRadius: 31,
+    marginHorizontal: 16,
+    width: '90%',
+    maxWidth: 380,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: 'rgba(18, 21, 14, 0.90)',
     borderWidth: 1,
     borderColor: 'rgba(247, 248, 243, 0.14)',
@@ -376,16 +359,17 @@ const styles = StyleSheet.create({
   },
   activePill: {
     position: 'absolute',
-    top: CAPSULE_PAD,
-    bottom: CAPSULE_PAD,
-    left: CAPSULE_PAD,
-    borderRadius: 26,
+    top: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 23,
     backgroundColor: 'rgba(101, 163, 13, 0.22)',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(132, 204, 22, 0.42)',
   },
   tabsRow: {
     flex: 1,
+    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
   },
@@ -394,12 +378,10 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 2,
-    gap: 2,
   },
   iconSlot: {
-    width: 24,
-    height: 22,
+    width: 28,
+    height: 28,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -408,19 +390,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tabLabel: {
-    width: '100%',
-    textAlign: 'center',
-    fontSize: 10,
-    fontWeight: '600',
-    letterSpacing: 0,
-  },
   imaxIconWrap: {
-    width: 22,
-    height: 22,
+    width: 24,
+    height: 24,
     alignItems: 'center',
     justifyContent: 'center',
-    opacity: 0.78,
+    opacity: 0.85,
   },
   imaxIconWrapFocused: {
     opacity: 1,

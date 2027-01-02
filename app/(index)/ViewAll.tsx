@@ -9,7 +9,7 @@ import { isAnimeContentItem } from '@/utils/contentFilter';
 import { deduplicateItems } from '@/utils/feedRotation';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, Check, Plus } from 'lucide-react-native';
+import { ArrowLeft, Check, Plus, Trash2 } from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -33,17 +33,21 @@ const ContentCard = React.memo(function ContentCard({
   inMyList,
   onToggleMyList,
   onPress,
+  selectionMode,
+  selected,
 }: {
   item: ContentItem;
   inMyList: boolean;
   onToggleMyList: (item: ContentItem) => void;
   onPress: () => void;
+  selectionMode?: boolean;
+  selected?: boolean;
 }) {
   const posterUri = getImageUrl(item.poster_path, 'w342');
   const title = item.media_type === 'movie' ? item.title : item.name || item.title;
 
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, selectionMode && selected && styles.cardSelected]}>
       <Pressable
         onPress={onPress}
         style={({ pressed }) => [styles.fullBox, pressed && { opacity: 0.8 }]}
@@ -64,17 +68,26 @@ const ContentCard = React.memo(function ContentCard({
           </View>
         )}
       </Pressable>
-      <Pressable
-        onPress={() => onToggleMyList(item)}
-        hitSlop={8}
-        style={[styles.myListBtn, inMyList && styles.myListBtnActive]}
-      >
-        {inMyList ? (
-          <Check size={13} color="#FFFFFF" strokeWidth={2.8} />
-        ) : (
-          <Plus size={14} color="#FFFFFF" strokeWidth={2.5} />
-        )}
-      </Pressable>
+      {selectionMode ? (
+        <View
+          pointerEvents="none"
+          style={[styles.selectCircle, selected && styles.selectCircleActive]}
+        >
+          {selected && <Check size={12} color="#090A07" strokeWidth={3} />}
+        </View>
+      ) : (
+        <Pressable
+          onPress={() => onToggleMyList(item)}
+          hitSlop={8}
+          style={[styles.myListBtn, inMyList && styles.myListBtnActive]}
+        >
+          {inMyList ? (
+            <Check size={13} color="#FFFFFF" strokeWidth={2.8} />
+          ) : (
+            <Plus size={14} color="#FFFFFF" strokeWidth={2.5} />
+          )}
+        </Pressable>
+      )}
     </View>
   );
 });
@@ -99,6 +112,7 @@ const SECTION_TITLES: Record<string, string> = {
   'my-list': 'My List',
   'liked-list': "Titles You've Liked",
   'continue-watching': 'Continue Watching',
+  'watch-history': 'Watch History',
 };
 
 export default function ViewAll() {
@@ -108,12 +122,16 @@ export default function ViewAll() {
     myList,
     likedItems,
     continueWatching,
+    viewedItems,
     isInMyList,
     toggleMyList,
     recordView,
     recordWatch,
     removeContinueWatching,
+    removeFromWatchHistory,
   } = useLibrary();
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedHistoryKeys, setSelectedHistoryKeys] = useState<string[]>([]);
   const [playerState, setPlayerState] = useState<{
     visible: boolean;
     item: ContentItem | null;
@@ -150,8 +168,12 @@ export default function ViewAll() {
   const isMyListSection = sectionType === 'my-list';
   const isLikedListSection = sectionType === 'liked-list';
   const isContinueWatchingSection = sectionType === 'continue-watching';
+  const isWatchHistorySection = sectionType === 'watch-history';
   const isLocalLibrarySection =
-    isMyListSection || isLikedListSection || isContinueWatchingSection;
+    isMyListSection ||
+    isLikedListSection ||
+    isContinueWatchingSection ||
+    isWatchHistorySection;
   const title =
     (typeof customTitle === 'string' && customTitle.trim()) ||
     SECTION_TITLES[sectionType] ||
@@ -174,17 +196,45 @@ export default function ViewAll() {
     if (isMyListSection) return myList;
     if (isLikedListSection) return likedItems;
     if (isContinueWatchingSection) return continueWatching.map((entry) => entry.item);
+    if (isWatchHistorySection) {
+      return [...viewedItems]
+        .sort((a, b) => b.lastViewedAt - a.lastViewedAt)
+        .map((entry) => entry.item);
+    }
     const flattened = pagesData?.pages.flatMap((page) => page.items) ?? [];
     return deduplicateItems(flattened);
   }, [
     isMyListSection,
     isLikedListSection,
     isContinueWatchingSection,
+    isWatchHistorySection,
     myList,
     likedItems,
     continueWatching,
+    viewedItems,
     pagesData,
   ]);
+
+  const toggleHistorySelection = useCallback((item: ContentItem) => {
+    const key = `${item.media_type}:${item.id}`;
+    setSelectedHistoryKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  }, []);
+
+  const handleRemoveSelectedHistory = useCallback(() => {
+    if (selectedHistoryKeys.length === 0) return;
+    const keys = selectedHistoryKeys.map((raw) => {
+      const [mediaType, idStr] = raw.split(':');
+      return {
+        mediaType: (mediaType === 'tv' ? 'tv' : 'movie') as 'movie' | 'tv',
+        id: Number(idStr),
+      };
+    });
+    removeFromWatchHistory(keys);
+    setSelectedHistoryKeys([]);
+    setSelectionMode(false);
+  }, [selectedHistoryKeys, removeFromWatchHistory]);
 
   const handleLoadMore = useCallback(() => {
     if (!isLocalLibrarySection && hasNextPage && !isFetchingNextPage) {
@@ -225,7 +275,29 @@ export default function ViewAll() {
         <Text style={styles.headerTitle} numberOfLines={1}>
           {title}
         </Text>
-        <View style={styles.placeholder} />
+        {isWatchHistorySection && data.length > 0 ? (
+          <Pressable
+            onPress={() => {
+              if (selectionMode) {
+                setSelectionMode(false);
+                setSelectedHistoryKeys([]);
+              } else {
+                setSelectionMode(true);
+              }
+            }}
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.selectHeaderBtn,
+              pressed && { opacity: 0.75 },
+            ]}
+          >
+            <Text style={styles.selectHeaderText}>
+              {selectionMode ? 'Cancel' : 'Select'}
+            </Text>
+          </Pressable>
+        ) : (
+          <View style={styles.placeholder} />
+        )}
       </View>
 
       {isContinueWatchingSection ? (
@@ -254,17 +326,31 @@ export default function ViewAll() {
       ) : (
         <FlatList
           data={data}
-          renderItem={({ item }) => (
-            <ContentCard
-              item={item}
-              inMyList={isInMyList(item.id, item.media_type)}
-              onToggleMyList={toggleMyList}
-              onPress={() => handleContentPress(item)}
-            />
-          )}
+          extraData={selectionMode ? selectedHistoryKeys : undefined}
+          renderItem={({ item }) => {
+            const itemKey = `${item.media_type}:${item.id}`;
+            const isSelected = selectedHistoryKeys.includes(itemKey);
+            return (
+              <ContentCard
+                item={item}
+                inMyList={isInMyList(item.id, item.media_type)}
+                onToggleMyList={toggleMyList}
+                selectionMode={isWatchHistorySection && selectionMode}
+                selected={isSelected}
+                onPress={() =>
+                  isWatchHistorySection && selectionMode
+                    ? toggleHistorySelection(item)
+                    : handleContentPress(item)
+                }
+              />
+            );
+          }}
           keyExtractor={(item) => `viewall-${item.media_type}-${item.id}`}
           numColumns={3}
-          contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 28 }]}
+          contentContainerStyle={[
+            styles.list,
+            { paddingBottom: insets.bottom + (selectionMode ? 96 : 28) },
+          ]}
           columnWrapperStyle={styles.columnWrapper}
           showsVerticalScrollIndicator={false}
           onEndReached={handleLoadMore}
@@ -283,6 +369,31 @@ export default function ViewAll() {
             </View>
           }
         />
+      )}
+
+      {isWatchHistorySection && selectionMode && (
+        <View
+          style={[
+            styles.selectionBar,
+            { paddingBottom: Math.max(14, insets.bottom + 8) },
+          ]}
+        >
+          <Text style={styles.selectionCount}>
+            {selectedHistoryKeys.length} selected
+          </Text>
+          <Pressable
+            onPress={handleRemoveSelectedHistory}
+            disabled={selectedHistoryKeys.length === 0}
+            style={({ pressed }) => [
+              styles.removeBtn,
+              selectedHistoryKeys.length === 0 && styles.removeBtnDisabled,
+              pressed && selectedHistoryKeys.length > 0 && { opacity: 0.85 },
+            ]}
+          >
+            <Trash2 size={15} color="#090A07" />
+            <Text style={styles.removeBtnText}>Remove</Text>
+          </Pressable>
+        </View>
       )}
 
       {playerState.item &&
@@ -358,10 +469,79 @@ const styles = StyleSheet.create({
   card: {
     width: POSTER_WIDTH,
     height: POSTER_HEIGHT,
-    borderRadius: 4,
+    borderRadius: 18,
     overflow: 'hidden',
     backgroundColor: '#1C1C1C',
     position: 'relative',
+  },
+  cardSelected: {
+    borderWidth: 2,
+    borderColor: '#84CC16',
+  },
+  selectHeaderBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: '#161A11',
+  },
+  selectHeaderText: {
+    color: '#84CC16',
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  selectCircle: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 6,
+  },
+  selectCircleActive: {
+    backgroundColor: '#84CC16',
+    borderColor: '#84CC16',
+  },
+  selectionBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#0E100A',
+    borderTopWidth: 1,
+    borderColor: 'rgba(247, 248, 243, 0.1)',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  selectionCount: {
+    color: '#F7F8F3',
+    fontSize: 14.5,
+    fontWeight: '700',
+  },
+  removeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#84CC16',
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 20,
+  },
+  removeBtnDisabled: {
+    opacity: 0.4,
+  },
+  removeBtnText: {
+    color: '#090A07',
+    fontSize: 14,
+    fontWeight: '700',
   },
   fullBox: {
     width: '100%',
@@ -373,8 +553,8 @@ const styles = StyleSheet.create({
   },
   myListBtn: {
     position: 'absolute',
-    bottom: 5,
-    right: 5,
+    bottom: 8,
+    right: 8,
     width: 24,
     height: 24,
     borderRadius: 12,

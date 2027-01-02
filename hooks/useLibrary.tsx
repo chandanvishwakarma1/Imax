@@ -1,5 +1,6 @@
 import { ContentItem } from '@/api/getProviders';
 import { deleteOfflineDirectory } from '@/utils/hlsDownloader';
+import type { UserGender } from '@/utils/dicebear';
 import { buildRotationSeed, ImpressionEntry } from '@/utils/feedRotation';
 import {
   getPlaybackProgress,
@@ -114,6 +115,11 @@ interface StoredLibraryState {
   publicStorageRootUri?: string;
   publicStorageLabel?: string;
   storagePromptDismissed?: boolean;
+  userName?: string;
+  userGender?: UserGender;
+  userAvatarUrl?: string;
+  namePromptDismissed?: boolean;
+  onboardingCompleted?: boolean;
 }
 
 interface LibraryContextValue {
@@ -121,10 +127,24 @@ interface LibraryContextValue {
   continueWatching: ContinueWatchingEntry[];
   likedItems: ContentItem[];
   downloads: DownloadEntry[];
+  viewedItems: ViewedEntry[];
+  sessionCount: number;
   recentSearches: string[];
   publicStorageRootUri?: string;
   publicStorageLabel?: string;
   storagePromptDismissed: boolean;
+  isHydrated: boolean;
+  userName: string;
+  userGender: UserGender;
+  userAvatarUrl: string;
+  hasCompletedOnboarding: boolean;
+  saveUserProfile: (profile: {
+    name?: string;
+    gender: UserGender;
+    avatarUrl: string;
+  }) => void;
+  setUserName: (name: string) => void;
+  skipNamePrompt: () => void;
   tasteProfile: TasteProfile;
   rotationSeed: number;
   sessionShownSnapshot: Record<string, ImpressionEntry>;
@@ -150,6 +170,9 @@ interface LibraryContextValue {
   recordView: (item: ContentItem) => void;
   recordCategorySignal: (genreId: number) => void;
   removeContinueWatching: (id: number, mediaType: 'movie' | 'tv') => void;
+  removeFromWatchHistory: (
+    keys: { id: number; mediaType: 'movie' | 'tv' }[]
+  ) => void;
   isDownloaded: (id: number, mediaType: 'movie' | 'tv', season?: number, episode?: number) => boolean;
   addDownload: (entry: Omit<DownloadEntry, 'id' | 'downloadedAt'>) => void;
   updateDownloadPublicInfo: (downloadId: string, publicUri: string, publicDisplayPath: string) => void;
@@ -251,6 +274,22 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
                 ? parsed.publicStorageLabel
                 : undefined,
             storagePromptDismissed: Boolean(parsed.storagePromptDismissed),
+            userName:
+              typeof parsed.userName === 'string' ? parsed.userName : undefined,
+            userGender:
+              parsed.userGender === 'male' ||
+              parsed.userGender === 'female' ||
+              parsed.userGender === 'other'
+                ? parsed.userGender
+                : undefined,
+            userAvatarUrl:
+              typeof parsed.userAvatarUrl === 'string'
+                ? parsed.userAvatarUrl
+                : undefined,
+            namePromptDismissed: Boolean(parsed.namePromptDismissed),
+            onboardingCompleted: Boolean(
+              parsed.onboardingCompleted || parsed.namePromptDismissed
+            ),
           });
         } catch {
           // Ignore malformed persisted data
@@ -595,6 +634,20 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       };
     });
   }, []);
+
+  const removeFromWatchHistory = useCallback(
+    (keys: { id: number; mediaType: 'movie' | 'tv' }[]) => {
+      if (keys.length === 0) return;
+      const keySet = new Set(keys.map((k) => `${k.mediaType}:${k.id}`));
+      setState((prev) => ({
+        ...prev,
+        viewedItems: prev.viewedItems.filter(
+          (v) => !keySet.has(`${v.item.media_type}:${v.item.id}`)
+        ),
+      }));
+    },
+    []
+  );
 
   const recordCategorySignal = useCallback((genreId: number) => {
     if (!Number.isInteger(genreId) || genreId <= 0) return;
@@ -973,6 +1026,39 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     state.recentSearches,
   ]);
 
+  const saveUserProfile = useCallback(
+    (profile: { name?: string; gender: UserGender; avatarUrl: string }) => {
+      const trimmed = (profile.name ?? '').trim().slice(0, 32);
+      setState((prev) => ({
+        ...prev,
+        userName: trimmed || undefined,
+        userGender: profile.gender,
+        userAvatarUrl: profile.avatarUrl,
+        namePromptDismissed: true,
+        onboardingCompleted: true,
+      }));
+    },
+    []
+  );
+
+  const setUserName = useCallback((name: string) => {
+    const trimmed = name.trim().slice(0, 32);
+    setState((prev) => ({
+      ...prev,
+      userName: trimmed || undefined,
+      namePromptDismissed: true,
+      onboardingCompleted: true,
+    }));
+  }, []);
+
+  const skipNamePrompt = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      namePromptDismissed: true,
+      onboardingCompleted: true,
+    }));
+  }, []);
+
   const addRecentSearch = useCallback((query: string) => {
     const trimmed = query.trim();
     if (!trimmed) return;
@@ -1063,10 +1149,20 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       continueWatching: state.continueWatching,
       likedItems: state.likedItems,
       downloads: state.downloads,
+      viewedItems: state.viewedItems,
+      sessionCount: state.sessionCount ?? 1,
       recentSearches: state.recentSearches,
       publicStorageRootUri: state.publicStorageRootUri,
       publicStorageLabel: state.publicStorageLabel,
       storagePromptDismissed: Boolean(state.storagePromptDismissed),
+      isHydrated: hydrated,
+      userName: state.userName ?? '',
+      userGender: state.userGender ?? 'other',
+      userAvatarUrl: state.userAvatarUrl ?? '',
+      hasCompletedOnboarding: Boolean(state.onboardingCompleted),
+      saveUserProfile,
+      setUserName,
+      skipNamePrompt,
       tasteProfile,
       rotationSeed,
       sessionShownSnapshot,
@@ -1082,6 +1178,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       recordView,
       recordCategorySignal,
       removeContinueWatching,
+      removeFromWatchHistory,
       isDownloaded,
       addDownload,
       updateDownloadPublicInfo,
@@ -1097,10 +1194,20 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       state.continueWatching,
       state.likedItems,
       state.downloads,
+      state.viewedItems,
+      state.sessionCount,
       state.recentSearches,
       state.publicStorageRootUri,
       state.publicStorageLabel,
       state.storagePromptDismissed,
+      hydrated,
+      state.userName,
+      state.userGender,
+      state.userAvatarUrl,
+      state.onboardingCompleted,
+      saveUserProfile,
+      setUserName,
+      skipNamePrompt,
       tasteProfile,
       rotationSeed,
       sessionShownSnapshot,
@@ -1116,6 +1223,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       recordView,
       recordCategorySignal,
       removeContinueWatching,
+      removeFromWatchHistory,
       isDownloaded,
       addDownload,
       updateDownloadPublicInfo,

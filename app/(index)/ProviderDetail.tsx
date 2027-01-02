@@ -429,7 +429,7 @@ const styles = StyleSheet.create({
   contentItem: {
     flexDirection: 'row',
     backgroundColor: '#141414',
-    borderRadius: 6,
+    borderRadius: 18,
     padding: 10,
     marginBottom: 10,
     gap: 12,
@@ -437,7 +437,7 @@ const styles = StyleSheet.create({
   posterImage: {
     width: 84,
     height: 126,
-    borderRadius: 4,
+    borderRadius: 12,
     backgroundColor: '#1C1C1C',
   },
   contentCol: {

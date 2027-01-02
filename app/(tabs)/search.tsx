@@ -597,11 +597,11 @@ const styles = StyleSheet.create({
   searchBar: {
     flex: 1,
     height: 42,
-    borderRadius: 6,
+    borderRadius: 18,
     backgroundColor: '#262626',
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     gap: 8,
   },
   searchInput: {
@@ -689,7 +689,7 @@ const styles = StyleSheet.create({
   gridCard: {
     width: GRID_ITEM_WIDTH,
     height: GRID_ITEM_HEIGHT,
-    borderRadius: 4,
+    borderRadius: 18,
     overflow: 'hidden',
     backgroundColor: '#1C1C1C',
     position: 'relative',
@@ -704,8 +704,8 @@ const styles = StyleSheet.create({
   },
   myListBtn: {
     position: 'absolute',
-    bottom: 5,
-    right: 5,
+    bottom: 8,
+    right: 8,
     width: 24,
     height: 24,
     borderRadius: 12,

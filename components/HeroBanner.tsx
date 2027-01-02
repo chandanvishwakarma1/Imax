@@ -145,7 +145,7 @@ const styles = StyleSheet.create({
   card: {
     width: CARD_WIDTH,
     height: HERO_CARD_HEIGHT,
-    borderRadius: 14,
+    borderRadius: 18,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.16)',

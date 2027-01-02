@@ -1,10 +1,11 @@
+import OnboardingModal from '@/components/OnboardingModal';
 import NetflixSplashOverlay from '@/components/NetflixSplashOverlay';
 import SafeScreen from '@/components/SafeScreen';
 import ServerDownloadRunnerModal from '@/components/ServerDownloadRunnerModal';
 import { AppUpdatesProvider } from '@/hooks/useAppUpdates';
 import { DeveloperAccessProvider } from '@/hooks/useDeveloperAccess';
 import { DownloadManagerProvider } from '@/hooks/useDownloadManager';
-import { LibraryProvider } from '@/hooks/useLibrary';
+import { LibraryProvider, useLibrary } from '@/hooks/useLibrary';
 import {
   applyAppNavigationBarTheme,
   getOptionalNavigationBarComponent,
@@ -53,6 +54,33 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+function StartupNamePromptGate({ splashActive }: { splashActive: boolean }) {
+  const {
+    isHydrated,
+    hasCompletedOnboarding,
+    userName,
+    userGender,
+    userAvatarUrl,
+    saveUserProfile,
+  } = useLibrary();
+
+  const shouldShow =
+    !splashActive && isHydrated && !hasCompletedOnboarding;
+
+  if (!shouldShow) return null;
+
+  return (
+    <OnboardingModal
+      visible
+      initialStep={0}
+      initialName={userName}
+      initialGender={userGender}
+      initialAvatarUrl={userAvatarUrl}
+      onComplete={saveUserProfile}
+    />
+  );
+}
 
 export default function RootLayout() {
   const [showStartupSplash, setShowStartupSplash] = useState(
@@ -103,6 +131,7 @@ export default function RootLayout() {
                   />
                 </SafeScreen>
                 <ServerDownloadRunnerModal />
+                <StartupNamePromptGate splashActive={showStartupSplash} />
                 {showStartupSplash && (
                   <NetflixSplashOverlay onFinish={handleSplashFinish} />
                 )}
