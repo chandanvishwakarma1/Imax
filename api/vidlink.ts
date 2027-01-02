@@ -5,6 +5,8 @@ import type {
   ImaxSubtitleTrack,
 } from '@/api/anilist';
 import { resolveAnimeSaltStreams } from '@/api/animesalt';
+import { resolveHindiLinks4uStreams } from '@/api/hindilinks4u';
+import { resolveToonStreamStreams } from '@/api/toonstream';
 import { getImdbRating } from '@/api/getProviders';
 import { decryptAes256GcmBase64Url, hexToUint8Array } from '@/utils/aesGcm';
 import { getDevAuthBaseUrl } from '@/utils/developerAuth';
@@ -12,6 +14,12 @@ import {
   normalizeSubtitleTracks,
   resolveSubtitleLanguage,
 } from '@/utils/subtitleTracks';
+import {
+  consumePrefetch,
+  getMediaPrefetchKey,
+  hasPrefetch,
+  registerPrefetch,
+} from '@/utils/streamPrefetch';
 
 // Public XSalsa20-Poly1305 key embedded in VidLink's player JS (ported from autoflix-cli goldenms.py)
 const VIDLINK_KEY_HEX =
@@ -908,7 +916,13 @@ async function probeAndRankMirrors(
   );
 
   const healthy = checks
-    .filter((c) => c.probe.ok)
+    .filter(
+      (c) =>
+        c.probe.ok ||
+        c.stream.provider === 'AnimeSalt' ||
+        c.stream.provider === 'ToonStream' ||
+        c.stream.provider === 'HindiLinks4U'
+    )
     .sort((a, b) => {
       const rankDiff = (b.stream._rank || 0) - (a.stream._rank || 0);
       if (rankDiff !== 0) return rankDiff;
@@ -948,27 +962,49 @@ export async function resolveMediaStreamsFallback(params: {
     return imdbMeta?.imdbId ?? null;
   };
 
-  const [vidLinkRes, vidRockRes, kivaroRes, dramaHqRes, animeSaltRes, imdbResolved] =
-    await Promise.allSettled([
-      resolveVidLinkStreams(params),
-      resolveVidRockStreams(params),
-      params.title
-        ? resolveKivaroStreams({ title: params.title, episode: params.episode })
-        : Promise.resolve({ streams: [], subtitles: [] }),
-      params.title
-        ? resolveDramaHQStreams(params)
-        : Promise.resolve({ streams: [], subtitles: [] }),
-      params.title
-        ? resolveAnimeSaltStreams(params)
-        : Promise.resolve({ streams: [], subtitles: [] }),
-      resolveImdb(),
-    ]);
+  const [
+    vidLinkRes,
+    vidRockRes,
+    kivaroRes,
+    dramaHqRes,
+    animeSaltRes,
+    toonStreamRes,
+    hindiLinksRes,
+    imdbResolved,
+  ] = await Promise.allSettled([
+    resolveVidLinkStreams(params),
+    resolveVidRockStreams(params),
+    params.title
+      ? resolveKivaroStreams({ title: params.title, episode: params.episode })
+      : Promise.resolve({ streams: [], subtitles: [] }),
+    params.title
+      ? resolveDramaHQStreams(params)
+      : Promise.resolve({ streams: [], subtitles: [] }),
+    params.title
+      ? resolveAnimeSaltStreams(params)
+      : Promise.resolve({ streams: [], subtitles: [] }),
+    params.title
+      ? resolveToonStreamStreams(params)
+      : Promise.resolve({ streams: [], subtitles: [] }),
+    params.title && params.mediaType === 'movie'
+      ? resolveHindiLinks4uStreams(params)
+      : Promise.resolve({ streams: [], subtitles: [] }),
+    resolveImdb(),
+  ]);
 
   const rawStreams: RankedStream[] = [];
   const subtitles: ImaxSubtitleTrack[] = [];
   const seenSubUrls = new Set<string>();
 
-  for (const settled of [kivaroRes, dramaHqRes, animeSaltRes, vidLinkRes, vidRockRes]) {
+  for (const settled of [
+    kivaroRes,
+    dramaHqRes,
+    animeSaltRes,
+    toonStreamRes,
+    vidLinkRes,
+    vidRockRes,
+    hindiLinksRes,
+  ]) {
     if (settled.status !== 'fulfilled' || !settled.value) continue;
     rawStreams.push(...settled.value.streams);
     for (const sub of settled.value.subtitles) {
@@ -1038,6 +1074,37 @@ export async function resolveMediaStreamsFallback(params: {
                 (s) => s.provider === 'AnimeSalt' && s.probeOk !== false
               ).length,
             } satisfies ImaxProviderStatus,
+            {
+              provider: 'ToonStream',
+              status:
+                toonStreamRes.status === 'rejected'
+                  ? 'error'
+                  : streams.some((s) => s.provider === 'ToonStream')
+                    ? 'ready'
+                    : 'empty',
+              mirrorCount: streams.filter((s) => s.provider === 'ToonStream').length,
+              healthyCount: streams.filter(
+                (s) => s.provider === 'ToonStream' && s.probeOk !== false
+              ).length,
+            } satisfies ImaxProviderStatus,
+            ...(params.mediaType === 'movie'
+              ? [
+                  {
+                    provider: 'HindiLinks4U',
+                    status:
+                      hindiLinksRes.status === 'rejected'
+                        ? 'error'
+                        : streams.some((s) => s.provider === 'HindiLinks4U')
+                          ? 'ready'
+                          : 'empty',
+                    mirrorCount: streams.filter((s) => s.provider === 'HindiLinks4U')
+                      .length,
+                    healthyCount: streams.filter(
+                      (s) => s.provider === 'HindiLinks4U' && s.probeOk !== false
+                    ).length,
+                  } satisfies ImaxProviderStatus,
+                ]
+              : []),
           ]
         : []),
       {
@@ -1074,7 +1141,7 @@ export const resolveVidLinkFallback = resolveMediaStreamsFallback;
  * Resolves direct DASH/HLS streams & subtitles for Movies/TV/K-Drama via Vercel `/api/media/streams`,
  * with automatic fallback to client-side multi-provider parallel resolution.
  */
-export async function fetchImaxMediaStreams(params: {
+async function fetchImaxMediaStreamsUncached(params: {
   mediaType: 'movie' | 'tv';
   tmdbId: number;
   imdbId?: string | null;
@@ -1097,7 +1164,7 @@ export async function fetchImaxMediaStreams(params: {
         query.set('season', String(Math.max(1, params.season || 1)));
         query.set('episode', String(Math.max(1, params.episode || 1)));
       }
-      const [res, animeSaltRes] = await Promise.all([
+      const [res, animeSaltRes, toonStreamRes, hindiLinksRes] = await Promise.all([
         fetchWithTimeout(
           `${baseUrl}/api/media/streams?${query.toString()}`,
           { headers: { Accept: 'application/json' } },
@@ -1112,13 +1179,41 @@ export async function fetchImaxMediaStreams(params: {
               streams: [] as ImaxDirectStream[],
               subtitles: [] as ImaxSubtitleTrack[],
             }),
+        params.title
+          ? resolveToonStreamStreams(params).catch(() => ({
+              streams: [] as ImaxDirectStream[],
+              subtitles: [] as ImaxSubtitleTrack[],
+            }))
+          : Promise.resolve({
+              streams: [] as ImaxDirectStream[],
+              subtitles: [] as ImaxSubtitleTrack[],
+            }),
+        params.title && params.mediaType === 'movie'
+          ? resolveHindiLinks4uStreams(params).catch(() => ({
+              streams: [] as ImaxDirectStream[],
+              subtitles: [] as ImaxSubtitleTrack[],
+            }))
+          : Promise.resolve({
+              streams: [] as ImaxDirectStream[],
+              subtitles: [] as ImaxSubtitleTrack[],
+            }),
       ]);
       const payload = res ? await res.json().catch(() => ({})) : {};
       const serverStreams: ImaxDirectStream[] =
         res?.ok && Array.isArray(payload?.streams)
-          ? payload.streams.filter((s: ImaxDirectStream) => s.provider !== 'AnimeSalt')
+          ? payload.streams.filter(
+              (s: ImaxDirectStream) =>
+                s.provider !== 'AnimeSalt' &&
+                s.provider !== 'ToonStream' &&
+                s.provider !== 'HindiLinks4U'
+            )
           : [];
-      const mergedStreams = [...animeSaltRes.streams, ...serverStreams];
+      const mergedStreams = [
+        ...animeSaltRes.streams,
+        ...toonStreamRes.streams,
+        ...serverStreams,
+        ...hindiLinksRes.streams,
+      ];
       if (mergedStreams.length > 0) {
         const defaultVerification = {
           matchedBy: 'tmdb_id' as const,
@@ -1129,7 +1224,10 @@ export async function fetchImaxMediaStreams(params: {
         };
         const serverStatuses = Array.isArray(payload.providerStatuses)
           ? (payload.providerStatuses as ImaxProviderStatus[]).filter(
-              (st) => st.provider !== 'AnimeSalt'
+              (st) =>
+                st.provider !== 'AnimeSalt' &&
+                st.provider !== 'ToonStream' &&
+                st.provider !== 'HindiLinks4U'
             )
           : [];
         return {
@@ -1150,6 +1248,23 @@ export async function fetchImaxMediaStreams(params: {
                     mirrorCount: animeSaltRes.streams.length,
                     healthyCount: animeSaltRes.streams.length,
                   } satisfies ImaxProviderStatus,
+                  {
+                    provider: 'ToonStream',
+                    status: toonStreamRes.streams.length > 0 ? 'ready' : 'empty',
+                    mirrorCount: toonStreamRes.streams.length,
+                    healthyCount: toonStreamRes.streams.length,
+                  } satisfies ImaxProviderStatus,
+                  ...(params.mediaType === 'movie'
+                    ? [
+                        {
+                          provider: 'HindiLinks4U',
+                          status:
+                            hindiLinksRes.streams.length > 0 ? 'ready' : 'empty',
+                          mirrorCount: hindiLinksRes.streams.length,
+                          healthyCount: hindiLinksRes.streams.length,
+                        } satisfies ImaxProviderStatus,
+                      ]
+                    : []),
                 ]
               : []),
           ],
@@ -1161,4 +1276,41 @@ export async function fetchImaxMediaStreams(params: {
   }
 
   return resolveMediaStreamsFallback(params);
+}
+
+export async function fetchImaxMediaStreams(params: {
+  mediaType: 'movie' | 'tv';
+  tmdbId: number;
+  imdbId?: string | null;
+  season?: number;
+  episode?: number;
+  title?: string;
+  isKDrama?: boolean;
+}): Promise<ImaxStreamBundle> {
+  const key = getMediaPrefetchKey(params);
+  const prefetched = consumePrefetch<ImaxStreamBundle>(key);
+  if (prefetched) return prefetched;
+  return fetchImaxMediaStreamsUncached(params);
+}
+
+export function prefetchImaxMediaStreams(params: {
+  mediaType: 'movie' | 'tv';
+  tmdbId: number;
+  imdbId?: string | null;
+  season?: number;
+  episode?: number;
+  title?: string;
+  isKDrama?: boolean;
+}): string {
+  const key = getMediaPrefetchKey(params);
+  if (!hasPrefetch(key)) {
+    void registerPrefetch(
+      key,
+      fetchImaxMediaStreamsUncached(params).catch(() => ({
+        streams: [],
+        subtitles: [],
+      }))
+    );
+  }
+  return key;
 }

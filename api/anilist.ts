@@ -4,10 +4,17 @@ import {
   resolveMiruroStreamsFallback,
 } from '@/api/miruro';
 import { resolveAnimeSaltStreams } from '@/api/animesalt';
+import { resolveToonStreamStreams } from '@/api/toonstream';
 import { getDevAuthBaseUrl } from '@/utils/developerAuth';
 import { mapGenreNamesToIds } from '@/constants/Genres';
 import type { StreamVerificationSourceMeta } from '@/utils/streamVerification';
 import { normalizeSubtitleTracks } from '@/utils/subtitleTracks';
+import {
+  consumePrefetch,
+  getAnimePrefetchKey,
+  hasPrefetch,
+  registerPrefetch,
+} from '@/utils/streamPrefetch';
 import {
   filterSafeContent,
   isDeveloperNsfwUnlocked,
@@ -1061,7 +1068,7 @@ function attachDefaultAnimeVerification(
  * Fetches direct HLS/MP4 anime streams & subtitles from `vercel-api` `/api/anime/streams`,
  * with automatic fallback to direct Miruro resolution if the Vercel route isn't deployed yet.
  */
-export async function fetchImaxAnimeStreams(params: {
+async function fetchImaxAnimeStreamsUncached(params: {
   title: string;
   englishTitle?: string;
   romajiTitle?: string;
@@ -1108,7 +1115,7 @@ export async function fetchImaxAnimeStreams(params: {
             }))
         : Promise.resolve(null);
 
-      const [res, hmExtra, animeSaltExtra] = await Promise.all([
+      const [res, hmExtra, animeSaltExtra, toonStreamExtra] = await Promise.all([
         fetch(`${baseUrl}/api/anime/streams?${query.toString()}`, {
           headers: { Accept: 'application/json' },
           signal: controller.signal,
@@ -1117,6 +1124,15 @@ export async function fetchImaxAnimeStreams(params: {
           .finally(() => clearTimeout(timer)),
         hmPromise,
         resolveAnimeSaltStreams({
+          mediaType: 'tv',
+          title: params.englishTitle || params.title || params.romajiTitle,
+          englishTitle: params.englishTitle,
+          romajiTitle: params.romajiTitle,
+          synonyms: params.synonyms,
+          season: 1,
+          episode: params.episode,
+        }).catch(() => ({ streams: [] as ImaxDirectStream[], subtitles: [] as ImaxSubtitleTrack[] })),
+        resolveToonStreamStreams({
           mediaType: 'tv',
           title: params.englishTitle || params.title || params.romajiTitle,
           englishTitle: params.englishTitle,
@@ -1134,7 +1150,8 @@ export async function fetchImaxAnimeStreams(params: {
               .filter(
                 (s: ImaxDirectStream) =>
                   (allowAdultServers || s.provider !== 'HentaiMama') &&
-                  s.provider !== 'AnimeSalt'
+                  s.provider !== 'AnimeSalt' &&
+                  s.provider !== 'ToonStream'
               )
               .map((s: ImaxDirectStream) => attachDefaultAnimeVerification(s, params))
           : [];
@@ -1142,7 +1159,8 @@ export async function fetchImaxAnimeStreams(params: {
         ? payload.providerStatuses.filter(
             (st: ImaxProviderStatus) =>
               (allowAdultServers || st.provider !== 'HentaiMama') &&
-              st.provider !== 'AnimeSalt'
+              st.provider !== 'AnimeSalt' &&
+              st.provider !== 'ToonStream'
           )
         : [];
       const hasServerHm = serverStreams.some((s) => s.provider === 'HentaiMama');
@@ -1151,7 +1169,11 @@ export async function fetchImaxAnimeStreams(params: {
           ? serverStreams
           : [...(hmExtra?.streams || []), ...serverStreams]
         : serverStreams;
-      const combinedStreams = [...(animeSaltExtra?.streams || []), ...baseCombined];
+      const combinedStreams = [
+        ...(animeSaltExtra?.streams || []),
+        ...(toonStreamExtra?.streams || []),
+        ...baseCombined,
+      ];
 
       const combinedStatuses: ImaxProviderStatus[] = [
         ...serverStatuses,
@@ -1161,6 +1183,13 @@ export async function fetchImaxAnimeStreams(params: {
           mirrorCount: animeSaltExtra.streams.length,
           healthyCount: animeSaltExtra.streams.length,
           detail: animeSaltExtra.streams.length > 0 ? '1/1 online' : 'No mirrors found',
+        },
+        {
+          provider: 'ToonStream',
+          status: toonStreamExtra.streams.length > 0 ? 'ready' : 'empty',
+          mirrorCount: toonStreamExtra.streams.length,
+          healthyCount: toonStreamExtra.streams.length,
+          detail: toonStreamExtra.streams.length > 0 ? '1/1 online' : 'No mirrors found',
         },
       ];
       if (
@@ -1219,7 +1248,7 @@ export async function fetchImaxAnimeStreams(params: {
     }
   }
 
-  const [miruroRes, animeSaltRes] = await Promise.allSettled([
+  const [miruroRes, animeSaltRes, toonStreamRes] = await Promise.allSettled([
     resolveMiruroStreamsFallback({
       ...params,
       includeAdultServers: allowAdultServers,
@@ -1227,6 +1256,18 @@ export async function fetchImaxAnimeStreams(params: {
     resolveAnimeSaltStreams({
       mediaType: 'tv',
       title: params.englishTitle || params.title || params.romajiTitle,
+      englishTitle: params.englishTitle,
+      romajiTitle: params.romajiTitle,
+      synonyms: params.synonyms,
+      season: 1,
+      episode: params.episode,
+    }),
+    resolveToonStreamStreams({
+      mediaType: 'tv',
+      title: params.englishTitle || params.title || params.romajiTitle,
+      englishTitle: params.englishTitle,
+      romajiTitle: params.romajiTitle,
+      synonyms: params.synonyms,
       season: 1,
       episode: params.episode,
     }),
@@ -1240,8 +1281,16 @@ export async function fetchImaxAnimeStreams(params: {
     animeSaltRes.status === 'fulfilled'
       ? animeSaltRes.value
       : { streams: [], subtitles: [] };
+  const toonStreamBundle =
+    toonStreamRes.status === 'fulfilled'
+      ? toonStreamRes.value
+      : { streams: [], subtitles: [] };
 
-  const fallbackStreams = [...miruroBundle.streams, ...animeSaltBundle.streams];
+  const fallbackStreams = [
+    ...miruroBundle.streams,
+    ...animeSaltBundle.streams,
+    ...toonStreamBundle.streams,
+  ];
   const fallbackStatuses: ImaxProviderStatus[] = [
     ...(miruroBundle.providerStatuses || []),
     {
@@ -1255,6 +1304,17 @@ export async function fetchImaxAnimeStreams(params: {
       mirrorCount: animeSaltBundle.streams.length,
       healthyCount: animeSaltBundle.streams.length,
     },
+    {
+      provider: 'ToonStream',
+      status:
+        toonStreamRes.status === 'rejected'
+          ? 'error'
+          : toonStreamBundle.streams.length > 0
+            ? 'ready'
+            : 'empty',
+      mirrorCount: toonStreamBundle.streams.length,
+      healthyCount: toonStreamBundle.streams.length,
+    },
   ];
 
   return {
@@ -1265,4 +1325,61 @@ export async function fetchImaxAnimeStreams(params: {
     ]),
     providerStatuses: fallbackStatuses,
   };
+}
+
+export async function fetchImaxAnimeStreams(params: {
+  title: string;
+  englishTitle?: string;
+  romajiTitle?: string;
+  nativeTitle?: string;
+  synonyms?: string[];
+  isAdult?: boolean;
+  includeAdultServers?: boolean;
+  malId?: number;
+  anilistId?: number;
+  tmdbId?: number;
+  episode?: number;
+  mode?: 'sub' | 'dub';
+}): Promise<ImaxStreamBundle> {
+  const key = getAnimePrefetchKey({
+    anilistId: params.anilistId,
+    title: params.title,
+    episode: params.episode,
+    mode: params.mode,
+  });
+  const prefetched = consumePrefetch<ImaxStreamBundle>(key);
+  if (prefetched) return prefetched;
+  return fetchImaxAnimeStreamsUncached(params);
+}
+
+export function prefetchImaxAnimeStreams(params: {
+  title: string;
+  englishTitle?: string;
+  romajiTitle?: string;
+  nativeTitle?: string;
+  synonyms?: string[];
+  isAdult?: boolean;
+  includeAdultServers?: boolean;
+  malId?: number;
+  anilistId?: number;
+  tmdbId?: number;
+  episode?: number;
+  mode?: 'sub' | 'dub';
+}): string {
+  const key = getAnimePrefetchKey({
+    anilistId: params.anilistId,
+    title: params.title,
+    episode: params.episode,
+    mode: params.mode,
+  });
+  if (!hasPrefetch(key)) {
+    void registerPrefetch(
+      key,
+      fetchImaxAnimeStreamsUncached(params).catch(() => ({
+        streams: [],
+        subtitles: [],
+      }))
+    );
+  }
+  return key;
 }

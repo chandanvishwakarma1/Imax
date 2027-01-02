@@ -1,3 +1,5 @@
+import { prefetchImaxAnimeStreams } from '@/api/anilist';
+import { prefetchImaxMediaStreams } from '@/api/vidlink';
 import {
   CastMember,
   ContentItem,
@@ -14,6 +16,7 @@ import VideoPlayerModal from '@/components/VideoPlayerModal';
 import { GENRE_NAMES } from '@/constants/Genres';
 import { useLibrary } from '@/hooks/useLibrary';
 import { isAnimeContentItem } from '@/utils/contentFilter';
+import { clearPrefetch } from '@/utils/streamPrefetch';
 import {
   useAnimeMeta,
   useContentCredits,
@@ -41,7 +44,7 @@ import {
   User,
   X,
 } from 'lucide-react-native';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
@@ -320,7 +323,7 @@ const EpisodesTab = React.memo(function EpisodesTab({
 
       {isLoading ? (
         <View style={styles.loaderBox}>
-          <ActivityIndicator size="small" color="#E50914" />
+          <ActivityIndicator size="small" color="#84CC16" />
         </View>
       ) : isError ? (
         <Text style={styles.mutedCenter}>Unable to load episodes.</Text>
@@ -376,7 +379,7 @@ const MoreLikeThisTab = React.memo(function MoreLikeThisTab({
   if (isLoading) {
     return (
       <View style={styles.loaderBox}>
-        <ActivityIndicator size="small" color="#E50914" />
+        <ActivityIndicator size="small" color="#84CC16" />
       </View>
     );
   }
@@ -465,7 +468,7 @@ const TrailersTab = React.memo(function TrailersTab({
   if (isLoading) {
     return (
       <View style={styles.loaderBox}>
-        <ActivityIndicator size="small" color="#E50914" />
+        <ActivityIndicator size="small" color="#84CC16" />
       </View>
     );
   }
@@ -656,7 +659,7 @@ const SeasonPickerModal = React.memo(function SeasonPickerModal({
                     </Text>
                   </View>
 
-                  {active && <Check size={20} color="#E50914" strokeWidth={2.8} />}
+                  {active && <Check size={20} color="#84CC16" strokeWidth={2.8} />}
                 </Pressable>
               );
             })}
@@ -752,9 +755,13 @@ export default function ContentDetail() {
       : 'Resume'
     : 'Play';
 
+  const didLaunchPlayerRef = useRef(false);
+  const activePrefetchKeyRef = useRef<string | null>(null);
+
   const handlePlay = useCallback(
     (seasonNum = 1, episodeNum = 1) => {
       if (!content) return;
+      didLaunchPlayerRef.current = true;
       setInlineTrailerActive(false);
       setActiveEpisode({ season: seasonNum, episode: episodeNum });
       recordWatch(content, isSeries ? seasonNum : undefined, isSeries ? episodeNum : undefined);
@@ -846,6 +853,67 @@ export default function ContentDetail() {
       ? content.title
       : content.name || content.title
     : '';
+
+  useEffect(() => {
+    if (!content || playerVisible) return;
+    if (isAniListItem && !resolvedTmdb && !animeMeta) return;
+
+    const itemForCheck = enrichedContent ?? content;
+    const timer = setTimeout(() => {
+      if (didLaunchPlayerRef.current) return;
+      if (isAnimeContentItem(itemForCheck)) {
+        activePrefetchKeyRef.current = prefetchImaxAnimeStreams({
+          title: displayTitle,
+          englishTitle: itemForCheck.english_title,
+          romajiTitle: itemForCheck.romaji_title,
+          nativeTitle: itemForCheck.native_title,
+          synonyms: itemForCheck.title_synonyms,
+          isAdult: itemForCheck.adult,
+          malId: itemForCheck.mal_id,
+          anilistId: itemForCheck.anilist_id,
+          tmdbId: resolvedTmdb?.id ?? (isAniListItem ? undefined : content.id),
+          episode: isSeries ? primaryResumeEpisode : 1,
+          mode: 'sub',
+        });
+      } else if (tmdbId > 0) {
+        activePrefetchKeyRef.current = prefetchImaxMediaStreams({
+          mediaType: isSeries ? 'tv' : 'movie',
+          tmdbId,
+          imdbId: isSeries ? seriesDetails?.imdb_id : movieDetails?.imdb_id,
+          season: isSeries ? primaryResumeSeason : 1,
+          episode: isSeries ? primaryResumeEpisode : 1,
+          title: displayTitle,
+        });
+      }
+    }, 700);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [
+    content,
+    enrichedContent,
+    playerVisible,
+    isAniListItem,
+    resolvedTmdb,
+    animeMeta,
+    displayTitle,
+    isSeries,
+    primaryResumeSeason,
+    primaryResumeEpisode,
+    tmdbId,
+    seriesDetails?.imdb_id,
+    movieDetails?.imdb_id,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (!didLaunchPlayerRef.current && activePrefetchKeyRef.current) {
+        clearPrefetch(activePrefetchKeyRef.current);
+        activePrefetchKeyRef.current = null;
+      }
+    };
+  }, []);
 
   const animeAliases = useMemo(() => {
     if (!content) return [] as { label: string; value: string }[];
@@ -1085,8 +1153,8 @@ export default function ContentDetail() {
             >
               <ThumbsUp
                 size={21}
-                color={liked ? '#E50914' : '#FFFFFF'}
-                fill={liked ? '#E50914' : 'transparent'}
+                color={liked ? '#84CC16' : '#FFFFFF'}
+                fill={liked ? '#84CC16' : 'transparent'}
               />
               <Text style={[styles.iconActionLabel, liked && { color: '#FFFFFF' }]}>
                 {liked ? 'Rated' : 'Rate'}
@@ -1482,7 +1550,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   aliasItemLabel: {
-    color: '#E50914',
+    color: '#84CC16',
     fontSize: 10.5,
     fontWeight: '800',
     textTransform: 'uppercase',
@@ -1577,7 +1645,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   tabIndicatorActive: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   tabLabel: {
     fontSize: 14,
@@ -1633,8 +1701,8 @@ const styles = StyleSheet.create({
     borderColor: '#292929',
   },
   rangePillActive: {
-    backgroundColor: '#E50914',
-    borderColor: '#E50914',
+    backgroundColor: '#65A30D',
+    borderColor: '#65A30D',
   },
   rangePillText: {
     color: '#A3A3A3',
@@ -1748,8 +1816,8 @@ const styles = StyleSheet.create({
     zIndex: 5,
   },
   myListBadgeBtnActive: {
-    backgroundColor: '#E50914',
-    borderColor: '#E50914',
+    backgroundColor: '#65A30D',
+    borderColor: '#65A30D',
   },
   thumbFallback: {
     backgroundColor: '#1C1C1C',
@@ -1819,7 +1887,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   trailerTypeBadge: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingHorizontal: 7,
     paddingVertical: 2.5,
     borderRadius: 3,
@@ -1862,12 +1930,12 @@ const styles = StyleSheet.create({
     padding: 32,
   },
   errorText: {
-    color: '#E50914',
+    color: '#84CC16',
     fontSize: 16,
     marginBottom: 14,
   },
   retryBtn: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingHorizontal: 22,
     paddingVertical: 10,
     borderRadius: 4,
@@ -1905,7 +1973,7 @@ const styles = StyleSheet.create({
     borderColor: '#262626',
   },
   seasonCardOptionActive: {
-    borderColor: '#E50914',
+    borderColor: '#65A30D',
     backgroundColor: '#1E1113',
   },
   seasonCardPoster: {

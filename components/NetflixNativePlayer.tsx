@@ -301,6 +301,16 @@ export default function NetflixNativePlayer({
   const [unlockNoticeVisible, setUnlockNoticeVisible] = useState(false);
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>('none');
   const [isPlaying, setIsPlaying] = useState(true);
+  const [bufferingState, setBufferingState] = useState<{ url: string; buffering: boolean }>({
+    url: '',
+    buffering: true,
+  });
+  const [slowServerUrl, setSlowServerUrl] = useState<string | null>(null);
+  const autoSwitchedUrlsRef = useRef<Set<string>>(new Set());
+  const isBuffering =
+    bufferingState.url === stream.url ? bufferingState.buffering : true;
+  const slowServerPromptVisible =
+    slowServerUrl === stream.url && isBuffering;
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [scrubFraction, setScrubFraction] = useState<number | null>(null);
@@ -600,12 +610,14 @@ export default function NetflixNativePlayer({
     return osResults.filter((r) => r.language === osLangFilter);
   }, [osResults, osLangFilter]);
 
-  const playerContentType: 'dash' | 'hls' | 'auto' =
+  const playerContentType: 'dash' | 'hls' | 'progressive' | 'auto' =
     stream.format === 'dash'
       ? 'dash'
       : stream.format === 'hls'
         ? 'hls'
-        : 'auto';
+        : stream.format === 'mp4'
+          ? 'progressive'
+          : 'auto';
 
   const videoSource = useMemo(
     () => ({
@@ -622,6 +634,11 @@ export default function NetflixNativePlayer({
       instance.loop = false;
       instance.timeUpdateEventInterval = 0.25;
       instance.playbackRate = playbackSpeed;
+      instance.bufferOptions = {
+        minBufferForPlayback: 1,
+        preferredForwardBufferDuration: 35,
+        prioritizeTimeOverSizeThreshold: true,
+      };
       if (resumeAtSecRef.current > 5) {
         suppressEarlySaveUntilRef.current = Date.now() + 1800;
         instance.currentTime = resumeAtSecRef.current;
@@ -796,6 +813,27 @@ export default function NetflixNativePlayer({
   }, [seekFlash]);
 
   useEffect(() => {
+    if (!isBuffering) return;
+    const total = streams.length;
+    if (total <= 1) return;
+    const warnTimer = setTimeout(() => {
+      setSlowServerUrl(stream.url);
+    }, 7000);
+    const autoSwitchTimer = setTimeout(() => {
+      if (!autoSwitchedUrlsRef.current.has(stream.url)) {
+        autoSwitchedUrlsRef.current.add(stream.url);
+        const nextIdx = (mirrorIndex + 1) % total;
+        setSlowServerUrl(null);
+        onSelectMirror(nextIdx);
+      }
+    }, 11000);
+    return () => {
+      clearTimeout(warnTimer);
+      clearTimeout(autoSwitchTimer);
+    };
+  }, [isBuffering, stream.url, streams.length, mirrorIndex, onSelectMirror]);
+
+  useEffect(() => {
     if (!resumedBanner) return;
     const timer = setTimeout(() => {
       setResumedBanner(null);
@@ -838,7 +876,8 @@ export default function NetflixNativePlayer({
           : [];
         let readyActiveAudio = player.audioTrack ?? null;
         if (
-          streamProviderRef.current === 'AnimeSalt' &&
+          (streamProviderRef.current === 'AnimeSalt' ||
+            streamProviderRef.current === 'ToonStream') &&
           !didAutoSelectHindiRef.current &&
           readyAudioTracks.length > 1
         ) {
@@ -883,10 +922,15 @@ export default function NetflixNativePlayer({
             setResumedBanner(`Resumed from ${formatClock(targetResume)}`);
           }
         }
+        setBufferingState({ url: streamUrlRef.current, buffering: false });
+        setSlowServerUrl(null);
         onReady();
       } else if (payload.status === 'loading') {
+        setBufferingState({ url: streamUrlRef.current, buffering: true });
         onLoading();
       } else if (payload.status === 'error') {
+        setBufferingState({ url: streamUrlRef.current, buffering: false });
+        setSlowServerUrl(null);
         onStreamError(payload.error?.message || 'Direct stream playback failed.');
       }
     });
@@ -1300,7 +1344,7 @@ export default function NetflixNativePlayer({
             {swipeHud.kind === 'brightness' ? (
               <Sun size={18} color="#FFFFFF" />
             ) : swipeHud.value <= 0.01 ? (
-              <VolumeX size={18} color="#E50914" />
+              <VolumeX size={18} color="#EF4444" />
             ) : (
               <Volume2 size={18} color="#FFFFFF" />
             )}
@@ -1324,7 +1368,7 @@ export default function NetflixNativePlayer({
           pointerEvents="none"
           style={[styles.speedHoldPillWrap, { top: Math.max(insets.top, 14) + 12 }]}
         >
-          <FastForward size={14} color="#E50914" />
+          <FastForward size={14} color="#84CC16" />
           <Text style={styles.speedHoldPillText}>2x Speed</Text>
         </View>
       )}
@@ -1355,6 +1399,24 @@ export default function NetflixNativePlayer({
         >
           <Text style={styles.resumedBannerText}>{resumedBanner}</Text>
         </View>
+      )}
+
+      {slowServerPromptVisible && !isHolding2x && streams.length > 1 && (
+        <Pressable
+          onPress={() => {
+            Haptics.selectionAsync().catch(() => {});
+            autoSwitchedUrlsRef.current.add(stream.url);
+            setSlowServerUrl(null);
+            onSelectMirror((mirrorIndex + 1) % streams.length);
+          }}
+          style={[
+            styles.slowServerPillWrap,
+            { top: Math.max(insets.top, 14) + (resumedBanner ? 48 : 12) },
+          ]}
+        >
+          <Server size={13} color="#84CC16" />
+          <Text style={styles.resumedBannerText}>Slow server • Switch Mirror</Text>
+        </Pressable>
       )}
 
       {ccEnabled && activeSubtitle ? (
@@ -1482,7 +1544,7 @@ export default function NetflixNativePlayer({
                 style={styles.hudPill}
                 accessibilityLabel="Open downloader"
               >
-                <Download size={13} color={grabbedCount > 0 ? '#E50914' : '#FFFFFF'} />
+                <Download size={13} color={grabbedCount > 0 ? '#84CC16' : '#FFFFFF'} />
                 {grabbedCount > 0 && (
                   <View style={styles.grabDotBadge}>
                     <Text style={styles.grabDotBadgeText}>{grabbedCount}</Text>
@@ -1728,7 +1790,7 @@ export default function NetflixNativePlayer({
                         style={styles.sheetOptionRow}
                       >
                         <View style={styles.sheetCheckSlot}>
-                          {selected && <Check size={16} color="#E50914" />}
+                          {selected && <Check size={16} color="#84CC16" />}
                         </View>
                         <Text
                           style={[
@@ -1795,7 +1857,7 @@ export default function NetflixNativePlayer({
                     style={styles.sheetOptionRow}
                   >
                     <View style={styles.sheetCheckSlot}>
-                      {!ccEnabled && <Check size={16} color="#E50914" />}
+                      {!ccEnabled && <Check size={16} color="#84CC16" />}
                     </View>
                     <Text
                       style={[
@@ -1826,7 +1888,7 @@ export default function NetflixNativePlayer({
                         style={styles.sheetOptionRow}
                       >
                         <View style={styles.sheetCheckSlot}>
-                          {selected && <Check size={16} color="#E50914" />}
+                          {selected && <Check size={16} color="#84CC16" />}
                         </View>
                         <Text
                           style={[
@@ -2106,7 +2168,7 @@ export default function NetflixNativePlayer({
 
             {osLoading ? (
               <View style={styles.osCenterState}>
-                <ActivityIndicator color="#E50914" size="small" />
+                <ActivityIndicator color="#84CC16" size="small" />
                 <Text style={styles.osStateText}>Searching OpenSubtitles...</Text>
               </View>
             ) : osError && filteredOsResults.length === 0 ? (
@@ -2138,7 +2200,7 @@ export default function NetflixNativePlayer({
                           {item.fileName}
                         </Text>
                       </View>
-                      {isActive && <Check size={16} color="#E50914" />}
+                      {isActive && <Check size={16} color="#84CC16" />}
                     </Pressable>
                   );
                 })}
@@ -2288,7 +2350,7 @@ export default function NetflixNativePlayer({
                       </Text>
                     </View>
                     {(maxQualityHeight === null || qualityChoices.length === 0) && (
-                      <Check size={16} color="#E50914" />
+                      <Check size={16} color="#84CC16" />
                     )}
                   </Pressable>
 
@@ -2313,7 +2375,7 @@ export default function NetflixNativePlayer({
                             <Text style={styles.qualitySubText}>{opt.bitrate}</Text>
                           )}
                         </View>
-                        {selected && <Check size={16} color="#E50914" />}
+                        {selected && <Check size={16} color="#84CC16" />}
                       </Pressable>
                     );
                   })}
@@ -2437,37 +2499,6 @@ export default function NetflixNativePlayer({
               nestedScrollEnabled
               showsVerticalScrollIndicator
             >
-              {providerStatuses.length > 0 && (
-                <>
-                  <Text style={styles.sectionSubLabel}>Queried Servers Status</Text>
-                  <View style={styles.chipWrap}>
-                    {providerStatuses.map((ps) => {
-                      const dotColor =
-                        ps.status === 'ready' && ps.healthyCount > 0
-                          ? '#22C55E'
-                          : ps.status === 'ready'
-                            ? '#F59E0B'
-                            : ps.status === 'error'
-                              ? '#EF4444'
-                              : '#737373';
-                      return (
-                        <View key={`ps-${ps.provider}`} style={styles.providerStatusPill}>
-                          <View style={[styles.serverStatusDot, { backgroundColor: dotColor }]} />
-                          <Text style={styles.providerStatusText}>
-                            {ps.provider} •{' '}
-                            {ps.mirrorCount > 0
-                              ? `${ps.healthyCount}/${ps.mirrorCount} online`
-                              : ps.status === 'error'
-                                ? 'Error'
-                                : '0 mirrors'}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-                </>
-              )}
-
               {streams.length > 0 && (
                 <>
                   <Text style={styles.sectionSubLabel}>
@@ -2520,6 +2551,37 @@ export default function NetflixNativePlayer({
                             {evaluation.badgeLabel}
                           </Text>
                         </Pressable>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+
+              {providerStatuses.length > 0 && (
+                <>
+                  <Text style={styles.sectionSubLabel}>Queried Servers Status</Text>
+                  <View style={styles.chipWrap}>
+                    {providerStatuses.map((ps) => {
+                      const dotColor =
+                        ps.status === 'ready' && ps.healthyCount > 0
+                          ? '#22C55E'
+                          : ps.status === 'ready'
+                            ? '#F59E0B'
+                            : ps.status === 'error'
+                              ? '#EF4444'
+                              : '#737373';
+                      return (
+                        <View key={`ps-${ps.provider}`} style={styles.providerStatusPill}>
+                          <View style={[styles.serverStatusDot, { backgroundColor: dotColor }]} />
+                          <Text style={styles.providerStatusText}>
+                            {ps.provider} •{' '}
+                            {ps.mirrorCount > 0
+                              ? `${ps.healthyCount}/${ps.mirrorCount} online`
+                              : ps.status === 'error'
+                                ? 'Error'
+                                : '0 mirrors'}
+                          </Text>
+                        </View>
                       );
                     })}
                   </View>
@@ -2968,7 +3030,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(245, 158, 11, 0.5)',
   },
   verifyBadgeMismatch: {
-    backgroundColor: 'rgba(229, 9, 20, 0.24)',
+    backgroundColor: 'rgba(101, 163, 13, 0.24)',
     borderColor: 'rgba(239, 68, 68, 0.72)',
   },
   verifyTextVerified: {
@@ -3002,7 +3064,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.14)',
   },
   grabDotBadge: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     minWidth: 16,
     height: 16,
     borderRadius: 8,
@@ -3086,14 +3148,14 @@ const styles = StyleSheet.create({
   },
   seekTrackFill: {
     height: '100%',
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   seekThumb: {
     position: 'absolute',
     width: 14,
     height: 14,
     borderRadius: 7,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     marginLeft: -7,
     top: 7,
   },
@@ -3224,7 +3286,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   sheetOptionRowActive: {
-    backgroundColor: 'rgba(229, 9, 20, 0.16)',
+    backgroundColor: 'rgba(101, 163, 13, 0.16)',
     borderRadius: 8,
     paddingHorizontal: 10,
   },
@@ -3277,7 +3339,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#262626',
   },
   speedPillActive: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   speedPillText: {
     color: '#D4D4D4',
@@ -3300,7 +3362,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   epBtnActive: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   epBtnText: {
     color: '#D4D4D4',
@@ -3357,7 +3419,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   serverChipActive: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   serverChipOffline: {
     opacity: 0.65,
@@ -3462,7 +3524,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     paddingVertical: 7,
     paddingHorizontal: 10,
     borderRadius: 6,
@@ -3492,9 +3554,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   openSubsRowBadge: {
-    backgroundColor: 'rgba(229, 9, 20, 0.18)',
+    backgroundColor: 'rgba(101, 163, 13, 0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(229, 9, 20, 0.45)',
+    borderColor: 'rgba(101, 163, 13, 0.45)',
     borderRadius: 4,
     paddingHorizontal: 6,
     paddingVertical: 2,
@@ -3544,7 +3606,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 12,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   subDoneBtnText: {
     color: '#FFFFFF',
@@ -3606,7 +3668,7 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   subColorSwatchSelected: {
-    borderColor: '#E50914',
+    borderColor: '#65A30D',
     backgroundColor: '#2F1518',
   },
   subColorSwatch: {
@@ -3680,7 +3742,7 @@ const styles = StyleSheet.create({
     height: 36,
     paddingHorizontal: 12,
     borderRadius: 8,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   osSearchSubmitText: {
     color: '#FFFFFF',
@@ -3704,7 +3766,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#242424',
   },
   osLangChipActive: {
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   osLangChipText: {
     color: '#D4D4D4',
@@ -3741,14 +3803,14 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   osResultRowActive: {
-    backgroundColor: 'rgba(229, 9, 20, 0.12)',
+    backgroundColor: 'rgba(101, 163, 13, 0.12)',
   },
   osResultMeta: {
     flex: 1,
     gap: 2,
   },
   osResultLang: {
-    color: '#E50914',
+    color: '#84CC16',
     fontSize: 11,
     fontWeight: '700',
   },
@@ -3773,6 +3835,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
+  slowServerPillWrap: {
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(18, 18, 18, 0.92)',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#65A30D',
+  },
   speedHoldPillWrap: {
     position: 'absolute',
     alignSelf: 'center',
@@ -3785,7 +3861,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(229, 9, 20, 0.7)',
+    borderColor: 'rgba(101, 163, 13, 0.7)',
   },
   speedHoldPillText: {
     color: '#FFFFFF',
@@ -3828,7 +3904,7 @@ const styles = StyleSheet.create({
   swipeBarFill: {
     width: '100%',
     borderRadius: 3,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
   },
   swipeHudPercent: {
     color: '#FFFFFF',
@@ -3889,8 +3965,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(245, 158, 11, 0.08)',
   },
   verifyVerdictMismatch: {
-    borderLeftColor: '#E50914',
-    backgroundColor: 'rgba(229, 9, 20, 0.12)',
+    borderLeftColor: '#65A30D',
+    backgroundColor: 'rgba(101, 163, 13, 0.12)',
   },
   verifyVerdictLeft: {
     flex: 1,
@@ -3980,7 +4056,7 @@ const styles = StyleSheet.create({
     borderColor: '#2E2E2E',
   },
   verifyMirrorChipActive: {
-    backgroundColor: '#E50914',
-    borderColor: '#E50914',
+    backgroundColor: '#65A30D',
+    borderColor: '#65A30D',
   },
 });
