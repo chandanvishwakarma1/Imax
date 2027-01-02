@@ -86,6 +86,7 @@ export default function RootLayout() {
   const [showStartupSplash, setShowStartupSplash] = useState(
     !hasPlayedStartupSplash
   );
+  const [isSplashReplay, setIsSplashReplay] = useState(false);
 
   useEffect(() => {
     void applyAppNavigationBarTheme();
@@ -95,6 +96,7 @@ export default function RootLayout() {
       }
     });
     const replaySub = DeviceEventEmitter.addListener('imax:replaySplash', () => {
+      setIsSplashReplay(true);
       setShowStartupSplash(true);
     });
     const fallback = setTimeout(() => {
@@ -109,6 +111,7 @@ export default function RootLayout() {
 
   const handleSplashFinish = useCallback(() => {
     hasPlayedStartupSplash = true;
+    setIsSplashReplay(false);
     setShowStartupSplash(false);
   }, []);
 
@@ -133,7 +136,10 @@ export default function RootLayout() {
                 <ServerDownloadRunnerModal />
                 <StartupNamePromptGate splashActive={showStartupSplash} />
                 {showStartupSplash && (
-                  <NetflixSplashOverlay onFinish={handleSplashFinish} />
+                  <NetflixSplashOverlay
+                    onFinish={handleSplashFinish}
+                    isReplay={isSplashReplay}
+                  />
                 )}
               </GestureHandlerRootView>
             </AppUpdatesProvider>
