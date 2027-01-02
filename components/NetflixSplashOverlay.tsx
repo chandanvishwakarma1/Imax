@@ -24,10 +24,6 @@ const MARK_BOX_H = 35;
 // Final lowercase "i" dimensions (never animated via width/height -> 0 layout passes)
 const CAP_W = 9.5;
 const CAP_H = 35;
-const CAP_HI_RES_MULT = 3.2 / 1.45; // ~2.2069x so cold-start Cap I renders crisp at 112dp without 3.2x upscaling
-const CAP_HI_RES_W = CAP_W * CAP_HI_RES_MULT;
-const CAP_HI_RES_H = CAP_H * CAP_HI_RES_MULT;
-const CAP_BASE_SCALE = 1 / CAP_HI_RES_MULT;
 const DOT_SIZE = 9;
 const STEM_W = 8;
 const STEM_H = 21;
@@ -37,22 +33,17 @@ const MORPH_EASING = Easing.bezier(0.37, 0, 0.63, 1);
 
 interface NetflixSplashOverlayProps {
   onFinish: () => void;
-  isReplay?: boolean;
 }
 
 /**
- * UI-thread ~2.05s "imax" startup splash animation:
- * - On cold start (!isReplay), begins at full opacity and scale 3.2 (~112dp)
- *   matching the native Android splash icon in boot_real.mp4 so the OS splash
- *   merges seamlessly into Stage 1 without any flash, jump, or vanish.
- * - Stage 1 (0–380ms): Capital "I" glides smoothly 3.2 -> 1.45 (or 0.55 -> 1.45 on replay).
- * - Stage 2 (520–830ms): Splits into #84CC16 dot (gentle -2px bounce) + lowercase stem.
- * - Stage 3 (960–1450ms): "i" glides left (450ms expo-out, 1.45->1.0) as m, a, x rise.
- * - Exit (1980ms): Smooth 400ms ease fade out into Home.
+ * UI-thread ~2.15s "imax" startup splash animation matching imax-cap-i-splash.webm:
+ * Stage 1 (0–300ms): Capital "I" fades & scales smoothly 0.55 -> 1.45, holds until 610ms.
+ * Stage 2 (610–920ms): Splits into #84CC16 dot (gentle -2px bounce 680–960ms) + lowercase stem.
+ * Stage 3 (1060–1590ms): "i" glides left (450ms expo-out, 1.45->1.0) as m, a, x rise at 1040/1135/1230ms.
+ * Exit (2150ms): Smooth 400ms ease fade out into Home.
  */
 export default function NetflixSplashOverlay({
   onFinish,
-  isReplay = false,
 }: NetflixSplashOverlayProps) {
   const reduceMotion = useReducedMotion();
   const [fontsLoaded] = useFonts({
@@ -76,10 +67,9 @@ export default function NetflixSplashOverlay({
   }, []);
 
   const containerOpacity = useSharedValue(1);
-  const glowOpacity = useSharedValue(isReplay ? 0 : 0.35);
-  const markOpacity = useSharedValue(isReplay ? 0 : 1);
-  const markScale = useSharedValue(isReplay ? 0.55 : 1.45);
-  const capScale = useSharedValue(isReplay ? CAP_BASE_SCALE : 1);
+  const glowOpacity = useSharedValue(0);
+  const markOpacity = useSharedValue(0);
+  const markScale = useSharedValue(0.55);
   const morphProgress = useSharedValue(0); // 0 = Capital "I", 1 = lowercase "i"
   const dotBounceY = useSharedValue(0);
   const centerOffsetX = useSharedValue(0);
@@ -138,7 +128,6 @@ export default function NetflixSplashOverlay({
     if (reduceMotion) {
       markOpacity.value = 1;
       markScale.value = 1;
-      capScale.value = CAP_BASE_SCALE;
       morphProgress.value = 1;
       dotBounceY.value = 0;
       slideToWordProgress.value = 1;
@@ -164,73 +153,52 @@ export default function NetflixSplashOverlay({
 
     // Soft radial olive glow behind the mark, blooming slightly as wordmark locks
     glowOpacity.value = withSequence(
-      withTiming(0.85, {
-        duration: 460,
+      withTiming(0.8, {
+        duration: 560,
         easing: Easing.out(Easing.quad),
       }),
       withDelay(
-        460,
+        480,
         withTiming(1, {
-          duration: 480,
+          duration: 500,
           easing: Easing.inOut(Easing.quad),
         })
       )
     );
 
-    // Stage 1: Cold start glides seamlessly from native splash size (capScale 1.0 -> CAP_BASE_SCALE at 1.45x);
-    // replay fades/scales in (0.55 -> 1.45), then glides 1.45 -> 1.0 in Stage 3.
-    const stage1Duration = isReplay ? 300 : 380;
-    const splitDelay = isReplay ? 610 : 520;
-    const glideDelay = isReplay ? 1060 : 960;
-    const mDelay = isReplay ? 1040 : 940;
-    const aDelay = isReplay ? 1135 : 1035;
-    const xDelay = isReplay ? 1230 : 1130;
-    const exitDelay = isReplay ? 2150 : 1980;
+    // Stage 1 (0–300ms): Capital "I" fades & scales smoothly 0.55 -> 1.45,
+    // holds steady until 1060ms, then scales 1.45 -> 1.0 during Stage 3 glide
+    markOpacity.value = withTiming(1, {
+      duration: 180,
+      easing: Easing.out(Easing.quad),
+    });
 
-    if (isReplay) {
-      markOpacity.value = withTiming(1, {
-        duration: 180,
-        easing: Easing.out(Easing.quad),
-      });
-      markScale.value = withSequence(
-        withTiming(1.45, {
-          duration: stage1Duration,
-          easing: GLIDE_EASING,
-        }),
-        withDelay(
-          glideDelay - stage1Duration,
-          withTiming(1.0, {
-            duration: 450,
-            easing: GLIDE_EASING,
-          })
-        )
-      );
-    } else {
-      capScale.value = withTiming(CAP_BASE_SCALE, {
-        duration: stage1Duration,
+    markScale.value = withSequence(
+      withTiming(1.45, {
+        duration: 300,
         easing: GLIDE_EASING,
-      });
-      markScale.value = withDelay(
-        glideDelay,
+      }),
+      withDelay(
+        760,
         withTiming(1.0, {
           duration: 450,
           easing: GLIDE_EASING,
         })
-      );
-    }
+      )
+    );
 
-    // Stage 2: Splits cleanly into #84CC16 dot + stem
+    // Stage 2 (610–920ms): Splits cleanly into #84CC16 dot + stem
     morphProgress.value = withDelay(
-      splitDelay,
+      610,
       withTiming(1, {
         duration: 310,
         easing: MORPH_EASING,
       })
     );
 
-    // Subtle smooth micro-bounce on the dot as it separates and settles
+    // Subtle smooth micro-bounce on the dot as it separates and settles (680–960ms)
     dotBounceY.value = withDelay(
-      splitDelay + 70,
+      680,
       withSequence(
         withTiming(-2.0, {
           duration: 130,
@@ -243,9 +211,9 @@ export default function NetflixSplashOverlay({
       )
     );
 
-    // Stage 3: "i" glides left (450ms expo-out) while m, a, x rise
+    // Stage 3 (1060–1590ms): "i" glides left (450ms expo-out) while m, a, x rise (95ms stagger, 360ms each)
     slideToWordProgress.value = withDelay(
-      glideDelay,
+      1060,
       withTiming(1, {
         duration: 450,
         easing: GLIDE_EASING,
@@ -253,21 +221,21 @@ export default function NetflixSplashOverlay({
     );
 
     letterM.value = withDelay(
-      mDelay,
+      1040,
       withTiming(1, { duration: 360, easing: GLIDE_EASING })
     );
     letterA.value = withDelay(
-      aDelay,
+      1135,
       withTiming(1, { duration: 360, easing: GLIDE_EASING })
     );
     letterX.value = withDelay(
-      xDelay,
+      1230,
       withTiming(1, { duration: 360, easing: GLIDE_EASING })
     );
 
-    // Exit: Smooth 400ms ease fade out into Home
+    // Exit (2150ms): Smooth 400ms ease fade out into Home
     containerOpacity.value = withDelay(
-      exitDelay,
+      2150,
       withTiming(
         0,
         { duration: 400, easing: Easing.out(Easing.cubic) },
@@ -282,14 +250,12 @@ export default function NetflixSplashOverlay({
 
     return () => clearTimeout(safetyTimer);
   }, [
-    capScale,
     centerOffsetX,
     completeOnce,
     containerOpacity,
     dotBounceY,
     glowOpacity,
     isReadyToAnimate,
-    isReplay,
     letterA,
     letterM,
     letterX,
@@ -317,10 +283,9 @@ export default function NetflixSplashOverlay({
     ],
   }));
 
-  // Single seamless crisp Capital "I" visible until split begins (0 -> 0.18)
+  // Single seamless Capital "I" visible until split begins (0 -> 0.18)
   const solidCapStyle = useAnimatedStyle(() => ({
     opacity: interpolate(morphProgress.value, [0, 0.18], [1, 0], 'clamp'),
-    transform: [{ scale: capScale.value }],
   }));
 
   const dotGlowStyle = useAnimatedStyle(() => ({
@@ -495,10 +460,10 @@ const styles = StyleSheet.create({
   },
   solidCap: {
     position: 'absolute',
-    top: (CAP_H - CAP_HI_RES_H) / 2,
-    width: CAP_HI_RES_W,
-    height: CAP_HI_RES_H,
-    borderRadius: 3.5 * CAP_HI_RES_MULT,
+    top: 0,
+    width: CAP_W,
+    height: CAP_H,
+    borderRadius: 3.5,
     backgroundColor: '#F7F8F3',
   },
   dotGlowWrap: {

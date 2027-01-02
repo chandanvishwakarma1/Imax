@@ -76,7 +76,7 @@
     },
     "extra": {
       "router": {},
-      "otaMessage": "• Initialize expo-observe and clean up cached update APKs on startup\n• Rebrand app icon, native splash, splash animation, rebuilt tabs, and olive UI palette to imax",
+      "otaMessage": "• Merge native Android splash seamlessly into high-res JS imax animation\n• Simplify download label and equalize AppUpdateModal button widths",
       "devAuthUrl": "https://imax-dev-auth.vercel.app",
       "eas": {
         "projectId": "d7834859-8c89-497d-a2aa-0de08d243027"

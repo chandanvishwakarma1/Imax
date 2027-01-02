@@ -3,7 +3,6 @@ import { CuteAvatar } from '@/components/CuteAvatar';
 import { DeveloperUnlockModal } from '@/components/DeveloperUnlockModal';
 import EditProfileModal from '@/components/EditProfileModal';
 import { HorizontalSection } from '@/components/HorizontalSection';
-import OnboardingModal from '@/components/OnboardingModal';
 import { NetflixRibbon } from '@/components/NetflixBrand';
 import { ContinueWatchingCard, POSTER_GAP } from '@/components/NetflixCard';
 import AnimeVideoPlayerModal from '@/components/AnimeVideoPlayerModal';
@@ -33,7 +32,7 @@ import {
   Tv,
 } from 'lucide-react-native';
 import React, { ComponentRef, useCallback, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, DeviceEventEmitter, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const IS_EXPO_GO =
@@ -65,7 +64,6 @@ export default function ImaxProfileScreen() {
   const appUpdates = useAppUpdates();
   const [devModalVisible, setDevModalVisible] = useState(false);
   const [editNameVisible, setEditNameVisible] = useState(false);
-  const [replayOnboardingVisible, setReplayOnboardingVisible] = useState(false);
   const devTapCountRef = useRef(0);
   const devTapResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -414,38 +412,20 @@ export default function ImaxProfileScreen() {
           </Pressable>
         </View>
 
-        {/* Replay Splash & Onboarding (Expo Go only, excluded from standalone/OTA builds) */}
+        {/* Preview App Assets (Expo Go only, excluded from standalone/OTA builds) */}
         {IS_EXPO_GO && (
           <View style={styles.menuGroup}>
             <Pressable
-              onPress={() => DeviceEventEmitter.emit('imax:replaySplash')}
-              style={({ pressed }) => [styles.menuRow, pressed && styles.menuRowPressed]}
-            >
-              <View style={styles.menuIconSquare}>
-                <Play size={15} color="#84CC16" />
-              </View>
-              <View style={styles.menuTextCol}>
-                <Text style={styles.menuTitle}>Replay Splash Animation</Text>
-                <Text style={styles.menuSubtitle} numberOfLines={1}>
-                  Preview startup animation
-                </Text>
-              </View>
-              <ChevronRight size={17} color="#636A5D" />
-            </Pressable>
-
-            <View style={styles.menuDivider} />
-
-            <Pressable
-              onPress={() => setReplayOnboardingVisible(true)}
+              onPress={() => router.push('/AssetsPreview')}
               style={({ pressed }) => [styles.menuRow, pressed && styles.menuRowPressed]}
             >
               <View style={styles.menuIconSquare}>
                 <Sparkles size={15} color="#84CC16" />
               </View>
               <View style={styles.menuTextCol}>
-                <Text style={styles.menuTitle}>Replay Onboarding</Text>
+                <Text style={styles.menuTitle}>Preview App Assets</Text>
                 <Text style={styles.menuSubtitle} numberOfLines={1}>
-                  Preview onboarding slides & avatar picker
+                  Splash animation, onboarding & APK install look
                 </Text>
               </View>
               <ChevronRight size={17} color="#636A5D" />
@@ -602,20 +582,6 @@ export default function ImaxProfileScreen() {
             setEditNameVisible(false);
           }}
           onClose={() => setEditNameVisible(false)}
-        />
-      )}
-      {replayOnboardingVisible && (
-        <OnboardingModal
-          visible
-          initialStep={0}
-          initialName={userName}
-          initialGender={userGender}
-          initialAvatarUrl={userAvatarUrl}
-          onComplete={(profile) => {
-            saveUserProfile(profile);
-            setReplayOnboardingVisible(false);
-          }}
-          onClose={() => setReplayOnboardingVisible(false)}
         />
       )}
     </View>
