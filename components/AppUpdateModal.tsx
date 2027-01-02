@@ -30,12 +30,16 @@ export type ActiveUpdatePrompt =
 
 interface AppUpdateModalProps {
   prompt: ActiveUpdatePrompt | null;
+  isDownloadingApk?: boolean;
+  apkDownloadProgress?: number | null;
   onUpdateNow: () => void;
   onLater: () => void;
 }
 
 export default function AppUpdateModal({
   prompt,
+  isDownloadingApk = false,
+  apkDownloadProgress = null,
   onUpdateNow,
   onLater,
 }: AppUpdateModalProps) {
@@ -86,7 +90,7 @@ export default function AppUpdateModal({
         <View style={[styles.backdrop, { paddingBottom: Math.max(20, insets.bottom) }]}>
           <View style={styles.card}>
             <LinearGradient
-              colors={['rgba(229, 9, 20, 0.24)', 'rgba(20, 20, 20, 0)']}
+              colors={['rgba(101, 163, 13, 0.24)', 'rgba(20, 20, 20, 0)']}
               start={{ x: 0, y: 0 }}
               end={{ x: 0, y: 1 }}
               style={styles.headerGradient}
@@ -121,7 +125,7 @@ export default function AppUpdateModal({
 
             <View style={styles.body}>
               <View style={styles.versionPill}>
-                <Sparkles size={13} color="#E50914" />
+                <Sparkles size={13} color="#84CC16" />
                 <Text style={styles.versionPillText} numberOfLines={2}>
                   {versionBadge}
                 </Text>
@@ -138,25 +142,68 @@ export default function AppUpdateModal({
                 <Text style={styles.notesText}>{notesText}</Text>
               </ScrollView>
 
-              {isApk && (
+              {isApk && isDownloadingApk && (
+                <View style={styles.progressSection}>
+                  <View style={styles.progressHeader}>
+                    <Text style={styles.progressLabel}>
+                      {apkDownloadProgress != null && apkDownloadProgress >= 1
+                        ? 'Opening Android installer...'
+                        : 'Downloading APK inside app...'}
+                    </Text>
+                    <Text style={styles.progressPct}>
+                      {typeof apkDownloadProgress === 'number'
+                        ? `${Math.round(apkDownloadProgress * 100)}%`
+                        : '0%'}
+                    </Text>
+                  </View>
+                  <View style={styles.progressTrack}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        {
+                          width: `${Math.round(
+                            Math.min(1, Math.max(0, apkDownloadProgress ?? 0)) * 100
+                          )}%`,
+                        },
+                      ]}
+                    />
+                  </View>
+                </View>
+              )}
+
+              {isApk && !isDownloadingApk && (
                 <Text style={styles.helperHint}>
-                  Android will download {prompt.info.assetName} and ask for your confirmation before installing.
+                  Downloads {prompt.info.assetName} inside the app and opens Android&apos;s installer directly.
                 </Text>
               )}
 
               <View style={styles.actions}>
                 <Pressable
                   onPress={onLater}
-                  style={({ pressed }) => [styles.laterBtn, pressed && { opacity: 0.82 }]}
+                  disabled={isApk && isDownloadingApk}
+                  style={({ pressed }) => [
+                    styles.laterBtn,
+                    isApk && isDownloadingApk && { opacity: 0.45 },
+                    pressed && { opacity: 0.82 },
+                  ]}
                 >
                   <Text style={styles.laterText}>Later</Text>
                 </Pressable>
                 <Pressable
                   onPress={onUpdateNow}
-                  style={({ pressed }) => [styles.updateBtn, pressed && { opacity: 0.88 }]}
+                  disabled={isApk && isDownloadingApk}
+                  style={({ pressed }) => [
+                    styles.updateBtn,
+                    isApk && isDownloadingApk && { opacity: 0.65 },
+                    pressed && { opacity: 0.88 },
+                  ]}
                 >
                   <Text style={styles.updateText}>
-                    {isApk ? 'Update Now' : 'Restart Now'}
+                    {isApk
+                      ? isDownloadingApk
+                        ? 'Downloading...'
+                        : 'Update Now'
+                      : 'Restart Now'}
                   </Text>
                 </Pressable>
               </View>
@@ -209,7 +256,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -233,9 +280,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    backgroundColor: 'rgba(229, 9, 20, 0.12)',
+    backgroundColor: 'rgba(101, 163, 13, 0.12)',
     borderWidth: 1,
-    borderColor: 'rgba(229, 9, 20, 0.35)',
+    borderColor: 'rgba(101, 163, 13, 0.35)',
     borderRadius: 8,
     paddingHorizontal: 11,
     paddingVertical: 8,
@@ -277,6 +324,36 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     marginBottom: 14,
   },
+  progressSection: {
+    marginBottom: 14,
+    gap: 6,
+  },
+  progressHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  progressLabel: {
+    color: '#D4D4D4',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  progressPct: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#262626',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: '#65A30D',
+    borderRadius: 3,
+  },
   actions: {
     flexDirection: 'row',
     gap: 10,
@@ -296,7 +373,7 @@ const styles = StyleSheet.create({
   },
   updateBtn: {
     flex: 1.35,
-    backgroundColor: '#E50914',
+    backgroundColor: '#65A30D',
     borderRadius: 8,
     paddingVertical: 12,
     alignItems: 'center',

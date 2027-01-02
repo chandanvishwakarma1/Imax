@@ -2,6 +2,8 @@ import AppUpdateModal, { ActiveUpdatePrompt } from '@/components/AppUpdateModal'
 import {
   ApkUpdateInfo,
   checkForApkUpdate,
+  cleanupCachedApks,
+  downloadAndInstallApk,
   getApkUpdateRepoConfig,
   getInstalledAndroidVersionCode,
   isStandaloneAndroidBinary,
@@ -81,6 +83,8 @@ export function AppUpdatesProvider({ children }: { children: React.ReactNode }) 
   const updates = Updates.useUpdates();
 
   const [pendingApkUpdate, setPendingApkUpdate] = useState<ApkUpdateInfo | null>(null);
+  const [apkDownloadProgress, setApkDownloadProgress] = useState<number | null>(null);
+  const [isDownloadingApk, setIsDownloadingApk] = useState(false);
   const [dismissedApkVersion, setDismissedApkVersion] = useState<number | null>(null);
   const [dismissedOtaId, setDismissedOtaId] = useState<string | null>(null);
   const [previewPrompt, setPreviewPrompt] = useState<ActiveUpdatePrompt | null>(null);
@@ -138,6 +142,10 @@ export function AppUpdatesProvider({ children }: { children: React.ReactNode }) 
       apkInFlightRef.current = false;
     }
   }, [isApkSupported]);
+
+  useEffect(() => {
+    void cleanupCachedApks();
+  }, []);
 
   useEffect(() => {
     if (!isOtaSupported && !isApkSupported) return;
@@ -229,19 +237,45 @@ export function AppUpdatesProvider({ children }: { children: React.ReactNode }) 
     }
 
     if (activePrompt.kind === 'apk') {
+      if (isDownloadingApk) return;
       const targetUrl = activePrompt.info.downloadUrl;
-      setDismissedApkVersion(activePrompt.info.remoteVersionCode);
-      Linking.openURL(targetUrl).catch(() => {
-        Alert.alert(
-          'Unable to Open Browser',
-          `Open this link manually to download the update:\n${targetUrl}`
-        );
-      });
+      const assetName = activePrompt.info.assetName;
+      setIsDownloadingApk(true);
+      setApkDownloadProgress(0);
+      void (async () => {
+        try {
+          const res = await downloadAndInstallApk(
+            targetUrl,
+            assetName,
+            (fraction) => setApkDownloadProgress(fraction)
+          );
+          setDismissedApkVersion(activePrompt.info.remoteVersionCode);
+          if (res.fallbackBrowser) {
+            await Linking.openURL(targetUrl);
+          }
+        } catch (err) {
+          const msg =
+            err instanceof Error ? err.message : 'Unable to download APK update.';
+          Alert.alert('Update Download Failed', msg, [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Open in Browser',
+              onPress: () => {
+                setDismissedApkVersion(activePrompt.info.remoteVersionCode);
+                Linking.openURL(targetUrl).catch(() => {});
+              },
+            },
+          ]);
+        } finally {
+          setIsDownloadingApk(false);
+          setApkDownloadProgress(null);
+        }
+      })();
       return;
     }
 
     void Updates.reloadAsync();
-  }, [activePrompt]);
+  }, [activePrompt, isDownloadingApk]);
 
   const previewUpdateModal = useCallback(
     (kind: 'apk' | 'ota' = 'apk') => {
@@ -368,6 +402,12 @@ export function AppUpdatesProvider({ children }: { children: React.ReactNode }) 
         ? ` ${Math.round(updates.downloadProgress * 100)}%`
         : '';
     statusLabel = `Downloading OTA update${pct}...`;
+  } else if (isDownloadingApk) {
+    const pct =
+      typeof apkDownloadProgress === 'number'
+        ? ` ${Math.round(apkDownloadProgress * 100)}%`
+        : '';
+    statusLabel = `Downloading APK update${pct}...`;
   } else if (shouldShowApk && pendingApkUpdate) {
     statusLabel = `New APK available • Build ${pendingApkUpdate.remoteVersionCode}`;
   } else if (updates.isUpdatePending) {
@@ -413,6 +453,8 @@ export function AppUpdatesProvider({ children }: { children: React.ReactNode }) 
       {children}
       <AppUpdateModal
         prompt={activePrompt}
+        isDownloadingApk={isDownloadingApk}
+        apkDownloadProgress={apkDownloadProgress}
         onUpdateNow={handleUpdateNow}
         onLater={handleLater}
       />

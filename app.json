@@ -20,12 +20,12 @@
       }
     },
     "androidNavigationBar": {
-      "backgroundColor": "#000000",
+      "backgroundColor": "#090A07",
       "barStyle": "light-content"
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#000000",
+        "backgroundColor": "#090A07",
         "foregroundImage": "./assets/icon/adaptive-icon.png",
         "monochromeImage": "./assets/icon/monochrome-icon.png"
       },
@@ -35,6 +35,7 @@
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
         "android.permission.POST_NOTIFICATIONS",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
         "android.permission.WAKE_LOCK"
       ]
     },
@@ -49,9 +50,9 @@
           "image": "./assets/splash-icon-dark.png",
           "imageWidth": 182,
           "resizeMode": "contain",
-          "backgroundColor": "#000000",
+          "backgroundColor": "#090A07",
           "dark": {
-            "backgroundColor": "#000000",
+            "backgroundColor": "#090A07",
             "image": "./assets/splash-icon-light.png"
           }
         }
@@ -66,7 +67,8 @@
         }
       ],
       "./plugins/withNativeStreamGrabber",
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-observe"
     ],
     "experiments": {
       "typedRoutes": true,
@@ -74,7 +76,7 @@
     },
     "extra": {
       "router": {},
-      "otaMessage": "• Add AnimeSalt Hindi Multi-Audio provider with imax fallback, portrait WebView orientation, and guarded native modules\n• List and switch live HLS audio tracks in native player and default AnimeSalt to Hindi\n• Show OpenSubtitles active pill and row badge in Audio & Subtitles sheet",
+      "otaMessage": "• Initialize expo-observe and clean up cached update APKs on startup\n• Rebrand app icon, native splash, splash animation, rebuilt tabs, and olive UI palette to imax",
       "devAuthUrl": "https://imax-dev-auth.vercel.app",
       "eas": {
         "projectId": "d7834859-8c89-497d-a2aa-0de08d243027"

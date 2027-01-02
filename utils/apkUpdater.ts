@@ -1,5 +1,7 @@
+import { requireOptionalNativeModule } from 'expo';
 import * as Application from 'expo-application';
 import Constants from 'expo-constants';
+import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 
 export interface ApkUpdateRepoConfig {
@@ -237,5 +239,82 @@ export async function checkForApkUpdate(options?: {
   } finally {
     clearTimeout(timeoutId);
     options?.signal?.removeEventListener('abort', forwardAbort);
+  }
+}
+
+export async function downloadAndInstallApk(
+  downloadUrl: string,
+  assetName = 'imax.apk',
+  onProgress?: (fraction: number) => void
+): Promise<{ fallbackBrowser: boolean }> {
+  if (Platform.OS !== 'android') {
+    return { fallbackBrowser: true };
+  }
+
+  if (!requireOptionalNativeModule('ExpoIntentLauncher')) {
+    return { fallbackBrowser: true };
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const IntentLauncher = require('expo-intent-launcher') as typeof import('expo-intent-launcher');
+
+  const baseDir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory;
+  if (!baseDir) {
+    return { fallbackBrowser: true };
+  }
+
+  const safeName = assetName.replace(/[^a-zA-Z0-9._-]/g, '_') || 'imax.apk';
+  const destUri = `${baseDir}${safeName}`;
+  await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
+
+  const downloadResumable = FileSystem.createDownloadResumable(
+    downloadUrl,
+    destUri,
+    {},
+    (progress) => {
+      if (progress.totalBytesExpectedToWrite > 0) {
+        const fraction = Math.min(
+          1,
+          Math.max(0, progress.totalBytesWritten / progress.totalBytesExpectedToWrite)
+        );
+        onProgress?.(fraction);
+      }
+    }
+  );
+
+  const result = await downloadResumable.downloadAsync();
+  if (!result?.uri || (result.status !== 200 && result.status !== 201)) {
+    throw new Error(`APK download failed (HTTP ${result?.status ?? 'unknown'})`);
+  }
+
+  onProgress?.(1);
+  const contentUri = await FileSystem.getContentUriAsync(result.uri);
+
+  await IntentLauncher.startActivityAsync('android.intent.action.INSTALL_PACKAGE', {
+    data: contentUri,
+    flags: 1, // Intent.FLAG_GRANT_READ_URI_PERMISSION
+    type: 'application/vnd.android.package-archive',
+  });
+
+  return { fallbackBrowser: false };
+}
+
+export async function cleanupCachedApks(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  const baseDir = FileSystem.cacheDirectory;
+  if (!baseDir) return;
+  try {
+    const entries = await FileSystem.readDirectoryAsync(baseDir);
+    await Promise.all(
+      entries
+        .filter((name) => name.toLowerCase().endsWith('.apk'))
+        .map((name) =>
+          FileSystem.deleteAsync(`${baseDir}${name}`, { idempotent: true }).catch(
+            () => {}
+          )
+        )
+    );
+  } catch {
+    // Ignore cache directory cleanup errors
   }
 }
